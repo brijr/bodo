@@ -699,7 +699,7 @@ export function App() {
           "bodo-header sticky top-0 z-30 select-none border-b transition-[border-color] duration-(--duration-state)",
           scrolled ? "border-border/70" : "border-transparent"
         )}
-        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+        style={{ paddingTop: "var(--bodo-header-inset)" }}
       >
         <div
           aria-hidden="true"
@@ -800,7 +800,7 @@ export function App() {
       <div
         aria-hidden={ptr.pullPx === 0 && !ptr.refreshing}
         className="pointer-events-none fixed inset-x-0 z-20 flex justify-center select-none"
-        style={{ top: "calc(3.25rem + env(safe-area-inset-top, 0px))" }}
+        style={{ top: "calc(3.25rem + var(--bodo-header-inset))" }}
       >
         <div
           className={cn(

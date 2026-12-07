@@ -46,6 +46,7 @@
 
 :root {
   color-scheme: light;
+  --bodo-header-inset: env(safe-area-inset-top, 0px);
   --background: oklch(0.978 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -207,7 +208,7 @@
     touch-action: manipulation;
   }
   [data-nav-item] {
-    scroll-margin-top: calc(4.5rem + env(safe-area-inset-top, 0px));
+    scroll-margin-top: calc(4.5rem + var(--bodo-header-inset));
   }
   .theme-switching *,
   .theme-switching *::before,
@@ -359,6 +360,12 @@
 /* Give WebKit an opaque edge to sample for the Home Screen app's status bar. */
 @supports (-webkit-touch-callout: none) {
   @media (display-mode: standalone) {
+    :root {
+      /* Earlier installs can extend under the status bar. Keep the controls
+         below its blur, with zero extra spacing when iOS reserves that area. */
+      --bodo-header-inset: calc(env(safe-area-inset-top, 0px) + min(40px, env(safe-area-inset-top, 0px)));
+    }
+
     .bodo-header {
       background-color: var(--background);
     }
