@@ -356,12 +356,16 @@
   }
 }
 
-/* Solid top safe-area anchor for iOS 26+ standalone PWAs so WebKit does not
-   overlay a forced progressive blur scrim over the top navigation bar. */
-@media (display-mode: standalone) {
-  .bodo-ios-status-bar {
-    display: block;
-    height: max(env(safe-area-inset-top, 0px), 6px);
+/* Give WebKit an opaque edge to sample for the Home Screen app's status bar. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .bodo-header {
+      background-color: var(--background);
+    }
+
+    .bodo-header-backdrop {
+      display: none;
+    }
   }
 }
 
