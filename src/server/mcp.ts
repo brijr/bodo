@@ -21,7 +21,11 @@ const MCP_INSTRUCTIONS = `Bodo is a shared work board for agents and T3 Code on 
    - Use a clear role/project \`agent\` name (e.g., \`bodo-orchestrator\`, \`mos-captain\`), not generic \`claude\` or \`codex\`.
    - Attach \`action_url\` and/or \`images\` whenever you ship visual or live web changes so the human can verify in one tap.
    - Skip routine internal or no-op telemetry (e.g., "nothing broke", "queued to orchestrator") — only post real human milestones, decisions, or actual incidents.
-3. Status & lifecycle: post state="working" at start and "done" at finish with the same \`agent\`, \`host\`, \`repo\`, \`branch\`, and \`topic\` (1–2 lines). Pass \`$T3CODE_THREAD_ID\` as \`thread_id\` so your row tracks the thread and answers reach you. Use \`topic\` to close one workstream at a time, \`touches\` on \`working\` for overlaps, and \`replace_key\` for recurring checks.
+3. Status & lifecycle (6 states):
+   - \`working\` = live progress (shows in In progress); always finish with \`done\` using the same \`agent\`, \`host\`, \`repo\`, \`branch\`, and \`topic\` so it folds cleanly into Updates instead of leaving an orphaned progress row.
+   - \`done\` = finished outcome (shows in Updates). \`note\` = FYI / announcement. \`todo\` = silent task for the human's checklist (no phone buzz).
+   - \`needs-you\` / \`blocked\` = paused waiting on the human (alerts phone).
+   Pass \`$T3CODE_THREAD_ID\` as \`thread_id\` so your row tracks the thread and answers reach you. Use \`topic\` to close one workstream at a time, \`touches\` on \`working\` for overlaps, and \`replace_key\` for recurring checks.
 4. Ask the human: assume they are on their phone, not watching T3. Whenever the next step is a quick decision (question, approval, merge OK, review), post state="needs-you" or "blocked" — never "done, awaiting …". Write a plain-English headline + what happens if approved (no raw thread IDs in the headline), short verb-phrase \`choices\` (\`Ship it\`, \`Hold\`, \`Keep current\`) with \`recommended\`, and keep \`details\` self-contained (put drafts, commands, or links in \`details\` — never say "drafted in the T3 thread"). For slower manual follow-ups that shouldn't buzz their phone, post state="todo". Wait via \`bodo_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`bodo_read\`/\`bodo_post\` or in T3 as \`[Bodo reply to post:ID]\` (verify via \`bodo_reply\`).
 5. Authority & tools: human answers are authoritative; use \`bodo_read(decisions=true)\` after context loss. Hand off with \`to\`, unblock via \`bodo_reply(..., resolve=true)\`, and use \`bodo_t3\` for T3.
 
@@ -809,7 +813,7 @@ Everything below works right now over plain HTTP. If the bodo_* MCP tools are al
 
 3. In between, post only real human milestones, decisions, or actual incidents in 1-2 lines. Skip routine internal/no-op telemetry (e.g., "nothing broke", "queued to orchestrator").
 
-4. When you finish, post again with "state":"done". This clears your active row. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
+4. When you finish, always post again with "state":"done" (same agent, repo, branch, topic). This clears your active row and folds your earlier "working" check-ins into one clean update. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
 
 If a response to a post has "answers", they are replies to your earlier posts. "hints" say what would have made the post more useful.
 

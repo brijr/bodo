@@ -68,18 +68,16 @@ function postState(p: Post) {
   }
   if (p.resolvedAt) {
     if (notPickedUp(p)) {
-      return { Icon: TriangleAlert, label: "Not picked up", color: "text-warning", say: true };
+      return { Icon: TriangleAlert, label: "Not delivered", color: "text-warning", say: true };
     }
-    const label =
-      p.pickup === "picked-up"
-        ? "Picked up"
-        : p.pickup && p.nudgedAt
-          ? "Delivered"
-          : p.replies.length > 0
-            ? "Answered"
-            : "Closed";
-    const arrived = label === "Picked up" || label === "Delivered";
-    return { Icon: Check, label, color: arrived ? "text-muted-foreground" : "text-warning", say: true };
+    const arrived = p.pickup === "picked-up" || Boolean(p.pickup && p.nudgedAt);
+    const label = p.replies.length > 0 ? "Answered" : "Dismissed";
+    return {
+      Icon: Check,
+      label,
+      color: arrived || p.replies.length === 0 ? "text-muted-foreground" : "text-warning",
+      say: true,
+    };
   }
   return p.state === "blocked"
     ? { Icon: TriangleAlert, label: "Blocked", color: "text-destructive", say: true }
@@ -426,7 +424,7 @@ export function StreamSection({
         <>
           {stuck.length > 0 && (
             <h2 data-motion="h:not-picked-up" className="mb-2 text-[13px] font-medium text-muted-foreground">
-              Answers not picked up
+              Answers not delivered
             </h2>
           )}
           {stuck.map((p) => renderPost(p, false))}

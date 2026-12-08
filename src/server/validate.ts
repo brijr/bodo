@@ -32,7 +32,12 @@ const postFields: Spec = {
   message: { type: "string", required: true, description: "Plain-English 1–2 line outcome or decision (name what shipped; put SHAs, test counts, and plumbing in `details`)." },
   details: { type: "string", description: "Plumbing (SHAs, test counts, logs) plus self-contained draft, command, context, or links for phone review." },
   agent: { type: "string", required: true, description: "Stable role/project agent name (e.g. bodo-orchestrator, mos-captain; avoid generic claude/codex)." },
-  state: { type: "string", enum: STATES, description: "Default 'note'. Use 'todo' for a silent task on the human's list." },
+  state: {
+    type: "string",
+    enum: STATES,
+    description:
+      "working (live progress; follow with done when finished), needs-you (decision/question, alerts phone), blocked (urgent stop, alerts phone), todo (silent human task), done (finished outcome), note (FYI, default).",
+  },
   host: { type: "string" },
   repo: { type: "string" },
   branch: { type: "string" },
