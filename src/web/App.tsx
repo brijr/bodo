@@ -713,7 +713,7 @@ export function App() {
         id,
         tone: "live",
         title: plainText(a.message),
-        meta: meta("Working", a.repo, a.agent),
+        meta: meta("Running", a.repo, a.agent),
       });
     }
     for (const t of state?.now.t3Threads ?? []) {

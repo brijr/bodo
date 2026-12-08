@@ -272,7 +272,7 @@ export function NowSection({
       key: a.key,
       motionId: agentMotionId(a),
       tone: working ? "live" : "neutral",
-      status: a.quiet ? "Quiet" : working ? "Working" : "Answered",
+      status: a.quiet ? "Quiet" : working ? "Running" : "Answered",
       title: plainText(a.message),
       meta: [
         !repoFilter && a.repo && withIcon(<ProjectIcon name={a.repo} />, a.repo),
@@ -402,7 +402,7 @@ export function NowSection({
   return (
     <section className="mb-8" aria-labelledby="in-progress">
       <h2 id="in-progress" data-motion="h:in-progress" className="mb-2 scroll-mt-16 text-[13px] font-medium text-muted-foreground">
-        In progress
+        Active agents
       </h2>
       <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
         {rows.map((r, idx) => (
