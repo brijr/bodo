@@ -28,6 +28,13 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "./components/ui/empty";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
@@ -446,7 +453,9 @@ export function App() {
       if (t.isSubagent) continue;
       const liveOrFailed =
         isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0 || isFailedT3Status(t.runStatus);
-      add(t.projectTitle, liveOrFailed);
+      // Only surface projects that actually have a visible row (skip idle/settled threads)
+      if (!liveOrFailed) continue;
+      add(t.projectTitle, true);
       if (t.post) add(t.post.repo, true);
     }
     for (const p of state.stream) add(p.repo);
@@ -503,6 +512,14 @@ export function App() {
     }
     return map;
   }, [state, openNeedsYou, orderedNeedsYou]);
+
+  const repoItems = useMemo(
+    () => [
+      { value: ALL_REPOS, label: "All projects" },
+      ...repos.map((r) => ({ value: r, label: r })),
+    ],
+    [repos]
+  );
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
@@ -860,6 +877,48 @@ export function App() {
             )}
           </div>
           <div className="flex min-w-0 items-center gap-1">
+            {repos.length > 1 && (
+              <div className="hidden sm:block">
+                <Select
+                  items={repoItems}
+                  value={repoFilter}
+                  onValueChange={(v) => v && setRepoFilter(v)}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Project"
+                    className="max-w-44 min-w-0 border-transparent text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {repoItems.map((r) => {
+                      const pulse = r.value === ALL_REPOS ? null : repoPulse.get(r.value.toLowerCase());
+                      const waiting = pulse?.waiting ?? 0;
+                      const failed = pulse?.failed ?? 0;
+                      const running = pulse?.running ?? 0;
+                      return (
+                        <SelectItem key={r.value} value={r.value}>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {r.value !== ALL_REPOS && <ProjectIcon name={r.value} />}
+                            <span className="truncate">{r.label}</span>
+                          </span>
+                          {waiting > 0 ? (
+                            <span className="ml-auto text-[12px] text-warning tabular-nums">
+                              {formatCount(waiting)} waiting
+                            </span>
+                          ) : failed > 0 ? (
+                            <StatusDot tone="danger" className="ml-auto h-3 w-2" />
+                          ) : running > 0 ? (
+                            <StatusDot tone="live" pulse className="ml-auto h-3 w-2" />
+                          ) : null}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {state && (
               <Button
                 variant="ghost"
@@ -1015,7 +1074,7 @@ export function App() {
                 <div
                   role="tablist"
                   aria-label="Filter by repository"
-                  className="-mx-5 mb-3.5 flex items-center gap-1.5 overflow-x-auto px-5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+                  className="-mx-5 mb-3.5 flex items-center gap-1.5 overflow-x-auto px-5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:hidden"
                 >
                   <button
                     type="button"
@@ -1221,6 +1280,14 @@ export function App() {
               activePostIds={activePostIds}
               repoFilter={activeRepo}
               searchQuery={searchQuery}
+              hasOtherItems={
+                filtered.needsYou.length +
+                  filtered.todos.length +
+                  filtered.agents.length +
+                  filtered.working +
+                  filtered.failed >
+                0
+              }
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
               onRefresh={() => void fetchState()}

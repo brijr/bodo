@@ -34,6 +34,7 @@ interface StreamSectionProps {
   activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
   searchQuery?: string;
+  hasOtherItems?: boolean;
   seenBefore?: number | null;
   onMarkSeen?: () => void;
   onRefresh: () => void;
@@ -90,6 +91,7 @@ export function StreamSection({
   activePostIds,
   repoFilter,
   searchQuery,
+  hasOtherItems = false,
   seenBefore,
   onMarkSeen,
   onRefresh,
@@ -407,6 +409,8 @@ export function StreamSection({
       </Collapsible>
     );
   }
+
+  if (posts.length === 0 && !searchQuery?.trim() && hasOtherItems) return null;
 
   return (
     <section className="mb-8">
