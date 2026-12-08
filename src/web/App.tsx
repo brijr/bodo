@@ -629,30 +629,18 @@ export function App() {
         (p.state === "done" || (p.state === "todo" && p.resolvedAt !== null)) &&
         new Date(p.createdAt).toDateString() === todayStr
     ).length;
-    const isHumanTarget = (to: string | null) =>
-      Boolean(to && /^(you|human|bridger)$/i.test(to.trim()));
+    const activeStreamPostIds = new Set<string>([
+      ...agents.map((a) => a.postId),
+      ...threads.filter((t) => t.post).map((t) => t.post!.postId),
+    ]);
     const newUpdates =
       seenBefore == null
         ? 0
-        : stream.filter((p) => {
-            if (Date.parse(p.createdAt) <= seenBefore) return false;
-            if (p.state === "working") return false;
-            if (p.to && p.source !== "human" && !isHumanTarget(p.to)) return false;
-            if (
-              p.state === "note" &&
-              p.source !== "human" &&
-              p.replies.length === 0 &&
-              /(monitor|watcher)/i.test(p.agent)
-            ) {
-              return false;
-            }
-            return (
-              p.state === "done" ||
-              p.state === "note" ||
-              (p.state === "todo" && p.resolvedAt !== null) ||
-              ((p.state === "needs-you" || p.state === "blocked") && p.resolvedAt !== null)
-            );
-          }).length;
+        : stream.filter(
+            (p) =>
+              Date.parse(p.createdAt) > seenBefore &&
+              !(p.state === "working" && activeStreamPostIds.has(p.id))
+          ).length;
 
     return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday, newUpdates };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, seenBefore, searchQuery]);

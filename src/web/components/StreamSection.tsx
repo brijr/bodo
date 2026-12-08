@@ -103,7 +103,7 @@ export function StreamSection({
   const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState<"updates" | "links" | "all">("updates");
+  const [filter, setFilter] = useState<"all" | "updates" | "links">("all");
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
@@ -138,16 +138,18 @@ export function StreamSection({
   const updateRows = grouped.rows.filter(isUpdateRow);
   const linkRows = grouped.rows.filter(isLinkRow);
 
-  const filterOptions: Array<{ id: "updates" | "links" | "all"; label: string }> = [
-    { id: "updates", label: "Updates" },
+  const filterOptions: Array<{ id: "all" | "updates" | "links"; label: string }> = [
+    { id: "all", label: "All" },
+    ...(updateRows.length > 0 && updateRows.length < grouped.rows.length
+      ? [{ id: "updates" as const, label: "Updates" }]
+      : []),
     ...(linkRows.length > 0 && linkRows.length < grouped.rows.length
       ? [{ id: "links" as const, label: "Links" }]
       : []),
-    ...(updateRows.length < grouped.rows.length ? [{ id: "all" as const, label: "All" }] : []),
   ];
-  const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "updates";
+  const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "all";
   const rows =
-    activeFilter === "links" ? linkRows : activeFilter === "all" ? grouped.rows : updateRows;
+    activeFilter === "updates" ? updateRows : activeFilter === "links" ? linkRows : grouped.rows;
 
   const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
   const newCount = rows.filter(isNewPost).length;
