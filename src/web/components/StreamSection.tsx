@@ -418,52 +418,57 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               </div>
             </div>
           ))}
-          {rows.length > visible && (
-            <Button
-              variant="ghost"
-              size="sm"
-              data-motion="more-updates"
-              className="mt-1 -ml-2.5 flex text-muted-foreground"
-              onClick={() => animateLayout(() => setVisible((v) => v + 20))}
-            >
-              Show older
-            </Button>
-          )}
-          {others.length > 0 && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                data-motion="other-updates"
-                aria-expanded={showOthers}
-                className="mt-4 -ml-2.5 flex text-muted-foreground"
-                onClick={() => animateLayout(() => setShowOthers((v) => !v))}
-              >
-                {showOthers
-                  ? "Hide other updates"
-                  : `${others.length} other ${others.length === 1 ? "update" : "updates"}`}
-                <ChevronRight
-                  aria-hidden="true"
-                  data-icon="inline-end"
-                  className={cn("size-3.5 transition-transform", showOthers && "rotate-90")}
-                />
-              </Button>
-              {showOthers && (
-                <div className="mt-2 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
-                  {others.map((p, idx) => (
-                    <React.Fragment key={p.id}>
-                      {idx > 0 && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
-                        />
-                      )}
-                      {renderPost(p, true)}
-                    </React.Fragment>
-                  ))}
-                </div>
+          {(rows.length > visible || others.length > 0) && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              {rows.length > visible && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-motion="more-updates"
+                  className="-ml-2.5 text-muted-foreground"
+                  onClick={() => animateLayout(() => setVisible((v) => v + 20))}
+                >
+                  Show older
+                </Button>
               )}
-            </>
+              {others.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-motion="other-updates"
+                  aria-expanded={showOthers}
+                  title="Answered questions, unfinished starts, and agent handoffs"
+                  className={cn(
+                    "text-muted-foreground",
+                    rows.length > visible ? "-mr-2.5 ml-auto" : "-ml-2.5"
+                  )}
+                  onClick={() => animateLayout(() => setShowOthers((v) => !v))}
+                >
+                  Activity log
+                  <span className="tabular-nums text-muted-foreground/70">{others.length}</span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    data-icon="inline-end"
+                    className={cn("size-3.5 transition-transform", showOthers && "rotate-90")}
+                  />
+                </Button>
+              )}
+            </div>
+          )}
+          {others.length > 0 && showOthers && (
+            <div className="mt-2 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+              {others.map((p, idx) => (
+                <React.Fragment key={p.id}>
+                  {idx > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                    />
+                  )}
+                  {renderPost(p, true)}
+                </React.Fragment>
+              ))}
+            </div>
           )}
         </>
       )}
