@@ -193,7 +193,7 @@ export function NowSection({
         }}
         className="relative scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50 data-closed:active:bg-muted/75"
       >
-        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-2.5">
+        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-3 py-2.5">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
@@ -254,7 +254,7 @@ export function NowSection({
         </div>
         {isExpanded && (
           <CollapsiblePanel>
-            <div className="flex flex-col gap-3 pt-2 pr-4 pb-3 pl-11">{children}</div>
+            <div className="flex flex-col gap-3 pt-2 pr-3 pb-3 pl-10">{children}</div>
           </CollapsiblePanel>
         )}
       </Collapsible>
@@ -405,7 +405,7 @@ export function NowSection({
             {idx > 0 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
               />
             )}
             {r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)}

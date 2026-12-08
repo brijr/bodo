@@ -84,7 +84,7 @@ export function TodoSection({
             {idx > 0 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
               />
             )}
           <SwipeCard
@@ -104,7 +104,7 @@ export function TodoSection({
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
             className="scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50 data-closed:active:bg-muted/75"
           >
-            <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3.5 py-3">
+            <div className="relative grid grid-cols-[1.125rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3 py-2.5">
               <button
                 type="button"
                 data-done=""
@@ -163,7 +163,7 @@ export function TodoSection({
 
             {isExpanded && (
               <CollapsiblePanel>
-                <div className="flex flex-col gap-3 pt-1 pr-4 pb-3 pl-11">
+                <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-10">
                   {hasBody &&
                     (p.details ? (
                       <ClampedMarkdown
@@ -180,7 +180,7 @@ export function TodoSection({
                     ))}
 
                   {p.images.length > 0 && (
-                    <Gallery images={p.images} bleed="-mr-4 pr-4 scroll-px-4" />
+                    <Gallery images={p.images} bleed="-mr-3 pr-3 scroll-px-3" />
                   )}
 
                   {p.actionUrl && (

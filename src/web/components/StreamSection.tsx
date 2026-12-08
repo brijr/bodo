@@ -202,7 +202,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             : "mb-1.5 rounded-2xl shadow-(--elevation-card) data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover) data-closed:active:bg-muted/75"
         )}
       >
-        <div className={cn("relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-2.5", !grouped && "rounded-2xl")}>
+        <div className={cn("relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-3 py-2.5", !grouped && "rounded-2xl")}>
           {/* Covers the row; links, and text once it is open, sit above it */}
           <CollapsibleTrigger
             data-toggle=""
@@ -349,7 +349,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
         </div>
         {open && (
           <CollapsiblePanel>
-            <div className="pt-1 pr-4 pb-3 pl-11">
+            <div className="pt-1 pr-3 pb-3 pl-10">
               <ReplyForm
                 label={`Reply to ${p.agent}`}
                 placeholder={`Reply to ${p.agent}…`}
@@ -409,7 +409,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                     {idx > 0 && (
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                        className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
                       />
                     )}
                     {renderPost(p, true)}
@@ -462,7 +462,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                   {idx > 0 && (
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+                      className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
                     />
                   )}
                   {renderPost(p, true)}
