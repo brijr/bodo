@@ -53,7 +53,7 @@ function postState(p: Post) {
     return { Icon: Check, label: "Task done", color: "text-success" };
   }
   if (p.state === "working") {
-    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70" };
+    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70", say: true };
   }
   if (p.state === "note") {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground", say: true };
@@ -101,7 +101,7 @@ export function StreamSection({
   const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [showOthers, setShowOthers] = useState(false);
+  const [filter, setFilter] = useState<"all" | "shipped">("all");
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
@@ -115,20 +115,19 @@ export function StreamSection({
   const { partsBy } = folded;
   const grouped = groupRepeats(folded.rows, held);
   const { earlierBy } = grouped;
-  // Human-facing finished work and notes stay in the primary Updates list; agent-to-agent
-  // handoffs, routine monitor notes, unfinished Started rows, and loose questions tuck below.
   const isHumanTarget = (to: string | null) =>
     Boolean(to && /^(you|human|bridger)$/i.test(to.trim()));
   const isAgentHandoff = (p: Post) =>
     Boolean(p.to) && p.source !== "human" && !isHumanTarget(p.to);
   const isRoutineMonitorNote = (p: Post) =>
     p.state === "note" && p.source !== "human" && p.replies.length === 0 && /(monitor|watcher)/i.test(p.agent);
-  const isMainRow = (p: Post) =>
+  const isShippedRow = (p: Post) =>
     !isAgentHandoff(p) &&
     !isRoutineMonitorNote(p) &&
     (p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null));
-  const rows = grouped.rows.filter(isMainRow);
-  const others = grouped.rows.filter((p) => !isMainRow(p));
+  const shippedRows = grouped.rows.filter(isShippedRow);
+  const hasSecondaryActivity = shippedRows.length < grouped.rows.length;
+  const rows = filter === "shipped" && hasSecondaryActivity ? shippedRows : grouped.rows;
 
   const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
   const newCount = rows.filter(isNewPost).length;
@@ -404,13 +403,51 @@ export function StreamSection({
           )}
           {stuck.map((p) => renderPost(p, false))}
           <div className={cn("mb-2 flex items-center justify-between gap-2", stuck.length > 0 && "mt-6")}>
-            <h2
-              id="updates"
-              data-motion="h:done"
-              className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
-            >
-              Updates
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2
+                id="updates"
+                data-motion="h:done"
+                className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
+              >
+                Activity
+              </h2>
+              {hasSecondaryActivity && (
+                <div
+                  role="tablist"
+                  aria-label="Filter activity"
+                  className="inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === "all"}
+                    onClick={() => animateLayout(() => setFilter("all"))}
+                    className={cn(
+                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      filter === "all"
+                        ? "bg-card text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === "shipped"}
+                    onClick={() => animateLayout(() => setFilter("shipped"))}
+                    className={cn(
+                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      filter === "shipped"
+                        ? "bg-card text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Shipped
+                  </button>
+                </div>
+              )}
+            </div>
             {newCount > 0 && onMarkSeen && (
               <Button
                 variant="ghost"
@@ -424,7 +461,7 @@ export function StreamSection({
           </div>
           {rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
-              Nothing finished yet.
+              {filter === "shipped" ? "Nothing shipped yet." : "No activity yet."}
             </p>
           )}
           {days.map((day, i) => (
@@ -453,57 +490,16 @@ export function StreamSection({
               </div>
             </div>
           ))}
-          {(rows.length > visible || others.length > 0) && (
-            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-              {rows.length > visible && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-motion="more-updates"
-                  className="-ml-2.5 text-muted-foreground"
-                  onClick={() => animateLayout(() => setVisible((v) => v + 20))}
-                >
-                  Show older
-                </Button>
-              )}
-              {others.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-motion="other-updates"
-                  aria-expanded={showOthers}
-                  title="Answered questions, unfinished starts, and agent handoffs"
-                  className={cn(
-                    "text-muted-foreground",
-                    rows.length > visible ? "-mr-2.5 ml-auto" : "-ml-2.5"
-                  )}
-                  onClick={() => animateLayout(() => setShowOthers((v) => !v))}
-                >
-                  Activity log
-                  <span className="tabular-nums text-muted-foreground/70">{others.length}</span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    data-icon="inline-end"
-                    className={cn("size-3.5 transition-transform", showOthers && "rotate-90")}
-                  />
-                </Button>
-              )}
-            </div>
-          )}
-          {others.length > 0 && showOthers && (
-            <div className="mt-2 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
-              {others.map((p, idx) => (
-                <React.Fragment key={p.id}>
-                  {idx > 0 && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
-                    />
-                  )}
-                  {renderPost(p, true)}
-                </React.Fragment>
-              ))}
-            </div>
+          {rows.length > visible && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-motion="more-updates"
+              className="mt-1.5 -ml-2.5 flex text-muted-foreground"
+              onClick={() => animateLayout(() => setVisible((v) => v + 20))}
+            >
+              Show older
+            </Button>
           )}
         </>
       )}
