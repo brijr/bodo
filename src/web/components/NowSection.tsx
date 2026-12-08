@@ -53,6 +53,10 @@ const isFailedRow = (r: Row) => r.kind === "thread" && isFailed(r.thread);
 /** A thread named for the work ("Fix webhook retry backoff…"), not for the agent ("bodo orchestrator"). */
 const namedForTask = (title: string) =>
   title.trim().split(/\s+/).length >= 5 && !/orchestrator|agent|monitor|worker|reviewer/i.test(title);
+/** Cron/system instructions shouldn't leak verbatim as a human task title. */
+const looksLikePrompt = (text: string) =>
+  /^(run one\b|you are\b|strictly\b|act as\b|do not\b|<system)/i.test(text.trim()) ||
+  /strictly read-only/i.test(text);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
 
 function threadStatus(t: T3Thread): { tone: StatusTone; label: string } {
@@ -294,12 +298,13 @@ export function NowSection({
     const { tone, label } = threadStatus(t);
     // What it is doing: the thread's name if it names the work, else its latest update or what
     // it was asked. Then the thread's name says who.
+    const askText = t.latestAsk ? plainText(t.latestAsk) : null;
     const task = namedForTask(t.title)
       ? null
       : t.post
         ? plainText(t.post.message)
-        : t.latestAsk
-          ? plainText(t.latestAsk)
+        : askText && !looksLikePrompt(askText)
+          ? askText
           : null;
     return renderRow({
       key,
@@ -396,7 +401,7 @@ export function NowSection({
 
   return (
     <section className="mb-8" aria-labelledby="in-progress">
-      <h2 id="in-progress" data-motion="h:in-progress" className="mb-2 text-[13px] font-medium text-muted-foreground">
+      <h2 id="in-progress" data-motion="h:in-progress" className="mb-2 scroll-mt-16 text-[13px] font-medium text-muted-foreground">
         In progress
       </h2>
       <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">

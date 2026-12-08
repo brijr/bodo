@@ -45,7 +45,7 @@ export function TodoSection({
         <h2
           id="your-tasks"
           data-motion="h:your-tasks"
-          className="text-[13px] font-medium text-muted-foreground"
+          className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
         >
           Your tasks
         </h2>

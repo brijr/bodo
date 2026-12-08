@@ -528,3 +528,68 @@ export function useDrafts(storageKey: string) {
 
   return [drafts, setDraft] as const;
 }
+
+const LAST_SEEN_KEY = "bodo:lastSeenAt";
+const AWAY_THRESHOLD_MS = 60_000;
+
+/**
+ * Tracks when the user last viewed the board so Updates that landed while they
+ * were away get a quiet "New" dot. First visit initializes to now (no noise).
+ */
+export function useLastSeen() {
+  const [seenBefore, setSeenBefore] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_SEEN_KEY);
+      if (raw) {
+        const ts = Number(raw);
+        if (Number.isFinite(ts) && ts > 0) return ts;
+      }
+      localStorage.setItem(LAST_SEEN_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  const hiddenAtRef = useRef<number | null>(null);
+
+  const stampNow = useCallback(() => {
+    const now = Date.now();
+    try {
+      localStorage.setItem(LAST_SEEN_KEY, String(now));
+    } catch {
+      // Ignore storage errors
+    }
+    return now;
+  }, []);
+
+  const markSeen = useCallback(() => {
+    const now = stampNow();
+    setSeenBefore(now);
+  }, [stampNow]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAtRef.current = stampNow();
+      } else if (hiddenAtRef.current !== null) {
+        const leftAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (Date.now() - leftAt >= AWAY_THRESHOLD_MS) {
+          setSeenBefore(leftAt);
+        }
+      }
+    };
+    const onHide = () => {
+      hiddenAtRef.current = stampNow();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onHide);
+    };
+  }, [stampNow]);
+
+  return { seenBefore, markSeen };
+}

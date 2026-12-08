@@ -33,6 +33,8 @@ interface StreamSectionProps {
   /** Posts whose agent is still shown as working. In progress shows those. */
   activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
+  seenBefore?: number | null;
+  onMarkSeen?: () => void;
   onRefresh: () => void;
 }
 
@@ -82,7 +84,14 @@ function postState(p: Post) {
     : { Icon: TriangleAlert, label: "Needs you", color: "text-warning", say: true };
 }
 
-export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: StreamSectionProps) {
+export function StreamSection({
+  posts,
+  activePostIds,
+  repoFilter,
+  seenBefore,
+  onMarkSeen,
+  onRefresh,
+}: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
@@ -120,6 +129,9 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
     (p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null));
   const rows = grouped.rows.filter(isMainRow);
   const others = grouped.rows.filter((p) => !isMainRow(p));
+
+  const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
+  const newCount = rows.filter(isNewPost).length;
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, visible)) {
@@ -161,9 +173,10 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
     }
   }
 
-  function renderPost(p: Post, grouped = false) {
+  function renderPost(p: Post, grouped = false, highlightNew = false) {
     const { Icon, label, color, say } = postState(p);
     const open = openId === p.id;
+    const isNew = highlightNew && isNewPost(p);
     const parts = open ? partsBy.get(p.id) : undefined;
     const earlier = earlierBy.get(p.id) ?? [];
     const asked = (partsBy.get(p.id) ?? []).filter((s) => s.state === "needs-you" || s.state === "blocked").length;
@@ -290,8 +303,17 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             })}
           </div>
           <span className="pointer-events-none relative flex select-none items-center gap-1.5 self-start font-mono text-[12px] leading-[22px] text-muted-foreground tabular-nums">
+            {isNew && (
+              <span
+                aria-label="New"
+                title="New since last visit"
+                className="size-1.5 shrink-0 rounded-full bg-info"
+              />
+            )}
             {/* Wide enough for any age, so the message never rewraps as it ticks */}
-            <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
+            <span className={cn("min-w-7 text-right", isNew && "text-foreground/80")}>
+              {timeAgo(p.createdAt)}
+            </span>
             <ChevronRight
               aria-hidden="true"
               className={cn(
@@ -381,12 +403,25 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
             </h2>
           )}
           {stuck.map((p) => renderPost(p, false))}
-          <h2
-            data-motion="h:done"
-            className={cn("mb-2 text-[13px] font-medium text-muted-foreground", stuck.length > 0 && "mt-6")}
-          >
-            Updates
-          </h2>
+          <div className={cn("mb-2 flex items-center justify-between gap-2", stuck.length > 0 && "mt-6")}>
+            <h2
+              id="updates"
+              data-motion="h:done"
+              className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
+            >
+              Updates
+            </h2>
+            {newCount > 0 && onMarkSeen && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="-mr-2 text-muted-foreground"
+                onClick={onMarkSeen}
+              >
+                Mark read
+              </Button>
+            )}
+          </div>
           {rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
               Nothing finished yet.
@@ -412,7 +447,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                         className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
                       />
                     )}
-                    {renderPost(p, true)}
+                    {renderPost(p, true, true)}
                   </React.Fragment>
                 ))}
               </div>

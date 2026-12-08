@@ -28,18 +28,12 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "./components/ui/empty";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./components/ui/select";
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
   useBoardHotkeys,
   useKeyboardInset,
+  useLastSeen,
   useNewestFirst,
   usePullToRefresh,
   useStableOrder,
@@ -438,7 +432,9 @@ export function App() {
     for (const a of state.now.agents) add(a.repo, true);
     for (const t of state.now.t3Threads) {
       if (t.isSubagent) continue;
-      add(t.projectTitle);
+      const liveOrFailed =
+        isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0 || isFailedT3Status(t.runStatus);
+      add(t.projectTitle, liveOrFailed);
       if (t.post) add(t.post.repo, true);
     }
     for (const p of state.stream) add(p.repo);
@@ -454,23 +450,47 @@ export function App() {
   }, [state, repoFilter]);
   const repos = useStableOrder(repoNames, (r) => r.toLowerCase());
 
-  const needsYouByRepo = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const i of openNeedsYou) {
-      if (!i.repo) continue;
-      const id = i.repo.toLowerCase();
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    return counts;
-  }, [openNeedsYou]);
+  const { seenBefore, markSeen } = useLastSeen();
 
-  const repoItems = useMemo(
-    () => [
-      { value: ALL_REPOS, label: "All repos" },
-      ...repos.map((r) => ({ value: r, label: r })),
-    ],
-    [repos]
-  );
+  const repoPulse = useMemo(() => {
+    const map = new Map<string, { waiting: number; running: number; failed: number }>();
+    const get = (repo: string | null) => {
+      if (!repo) return null;
+      const id = repo.toLowerCase();
+      let entry = map.get(id);
+      if (!entry) {
+        entry = { waiting: 0, running: 0, failed: 0 };
+        map.set(id, entry);
+      }
+      return entry;
+    };
+    const needsYouPostIds = new Set<string>();
+    const needsYouThreads = new Set<string>();
+    for (const i of orderedNeedsYou) {
+      if (i.kind === "post") needsYouPostIds.add(i.postId);
+      else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
+    }
+    for (const i of openNeedsYou) {
+      const entry = get(i.repo);
+      if (entry) entry.waiting += 1;
+    }
+    for (const a of state?.now.agents ?? []) {
+      if (needsYouPostIds.has(a.postId) || a.state !== "working" || a.quiet) continue;
+      const entry = get(a.repo);
+      if (entry) entry.running += 1;
+    }
+    for (const t of state?.now.t3Threads ?? []) {
+      if (t.isSubagent || needsYouThreads.has(`${t.host}:${t.id}`)) continue;
+      const repo = t.post?.repo || t.projectTitle;
+      const live = isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
+      const failed = !live && isFailedT3Status(t.runStatus);
+      const entry = get(repo);
+      if (!entry) continue;
+      if (live) entry.running += 1;
+      else if (failed) entry.failed += 1;
+    }
+    return map;
+  }, [state, openNeedsYou, orderedNeedsYou]);
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
@@ -538,9 +558,27 @@ export function App() {
         (p.state === "done" || (p.state === "todo" && p.resolvedAt !== null)) &&
         new Date(p.createdAt).toDateString() === todayStr
     ).length;
+    const isHumanTarget = (to: string | null) =>
+      Boolean(to && /^(you|human|bridger)$/i.test(to.trim()));
+    const newUpdates =
+      seenBefore == null
+        ? 0
+        : stream.filter((p) => {
+            if (Date.parse(p.createdAt) <= seenBefore) return false;
+            if (p.to && p.source !== "human" && !isHumanTarget(p.to)) return false;
+            if (
+              p.state === "note" &&
+              p.source !== "human" &&
+              p.replies.length === 0 &&
+              /(monitor|watcher)/i.test(p.agent)
+            ) {
+              return false;
+            }
+            return p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null);
+          }).length;
 
-    return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday };
-  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden]);
+    return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday, newUpdates };
+  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, seenBefore]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -659,6 +697,14 @@ export function App() {
     setBanners((prev) => [...fresh, ...prev.filter((b) => !freshIds.has(b.id))].slice(0, 3));
   };
 
+  const jumpToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    haptic("light");
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  };
+
   const openBanner = (id: string) => {
     const find = () => rowFor(id);
     const go = () => {
@@ -752,38 +798,6 @@ export function App() {
             )}
           </div>
           <div className="flex min-w-0 items-center gap-1">
-            {repos.length > 1 && (
-              <div className="hidden sm:block">
-              <Select
-                items={repoItems}
-                value={repoFilter}
-                onValueChange={(v) => v && setRepoFilter(v)}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label="Repo"
-                  className="max-w-44 min-w-0 border-transparent text-muted-foreground hover:bg-muted dark:bg-transparent dark:hover:bg-muted hover:text-foreground"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {repoItems.map((r) => {
-                    const count = needsYouByRepo.get(r.value.toLowerCase());
-                    return (
-                      <SelectItem key={r.value} value={r.value}>
-                        {r.label}
-                        {count ? (
-                          <span className="ml-auto text-[13px] text-warning tabular-nums">
-                            {count} waiting
-                          </span>
-                        ) : null}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-              </div>
-            )}
             <Button
               variant="ghost"
               size="sm"
@@ -887,12 +901,12 @@ export function App() {
             </Empty>
           ) : (
           <>
-            <div className="mb-5 select-none">
+            <div className="mb-4 select-none">
               {repos.length > 1 && (
                 <div
                   role="tablist"
                   aria-label="Filter by repository"
-                  className="-mx-5 mb-4 flex items-center gap-1.5 overflow-x-auto px-5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:hidden"
+                  className="-mx-5 mb-3.5 flex items-center gap-1.5 overflow-x-auto px-5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
                 >
                   <button
                     type="button"
@@ -903,17 +917,20 @@ export function App() {
                       setRepoFilter(ALL_REPOS);
                     }}
                     className={cn(
-                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97]",
+                      "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50",
                       repoFilter === ALL_REPOS
                         ? "bg-foreground text-background"
-                        : "bg-card text-muted-foreground shadow-(--elevation-card)"
+                        : "bg-card text-muted-foreground shadow-(--elevation-card) hover:text-foreground"
                     )}
                   >
                     All
                   </button>
                   {repos.map((r) => {
                     const active = repoFilter === r;
-                    const count = needsYouByRepo.get(r.toLowerCase()) ?? 0;
+                    const pulse = repoPulse.get(r.toLowerCase());
+                    const waiting = pulse?.waiting ?? 0;
+                    const failed = pulse?.failed ?? 0;
+                    const running = pulse?.running ?? 0;
                     return (
                       <button
                         key={r}
@@ -925,15 +942,15 @@ export function App() {
                           setRepoFilter(r);
                         }}
                         className={cn(
-                          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97]",
+                          "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50",
                           active
                             ? "bg-foreground text-background"
-                            : "bg-card text-muted-foreground shadow-(--elevation-card)"
+                            : "bg-card text-muted-foreground shadow-(--elevation-card) hover:text-foreground"
                         )}
                       >
                         <ProjectIcon name={r} />
                         <span className="max-w-36 truncate">{r}</span>
-                        {count > 0 && (
+                        {waiting > 0 ? (
                           <span
                             className={cn(
                               "inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums",
@@ -942,9 +959,13 @@ export function App() {
                                 : "bg-warning/15 text-warning"
                             )}
                           >
-                            {formatCount(count)}
+                            {formatCount(waiting)}
                           </span>
-                        )}
+                        ) : failed > 0 ? (
+                          <StatusDot tone="danger" className="h-3 w-2" />
+                        ) : running > 0 ? (
+                          <StatusDot tone="live" pulse className="h-3 w-2" />
+                        ) : null}
                       </button>
                     );
                   })}
@@ -969,41 +990,71 @@ export function App() {
                     </svg>
                   </span>
                 )}
-                <p className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums">
+                <p className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums sm:text-[26px]">
                   {filtered.needsYou.length > 0
                     ? `${formatCount(filtered.needsYou.length)} waiting on you`
                     : justCleared
                       ? "All clear"
-                      : "Nothing needs you"}
+                      : filtered.failed > 0
+                        ? `${formatCount(filtered.failed)} ${filtered.failed === 1 ? "run failed" : "runs failed"}`
+                        : filtered.todos.length > 0
+                          ? `${formatCount(filtered.todos.length)} ${filtered.todos.length === 1 ? "task for you" : "tasks for you"}`
+                          : "Nothing needs you"}
                 </p>
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px] font-medium tabular-nums">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] font-medium tabular-nums">
                 {filtered.working > 0 ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-success">
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("in-progress")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-success transition-[background-color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-success/18 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
                     <StatusDot tone="live" pulse className="h-3 w-2.5" />
                     {formatCount(filtered.working)} running
-                  </span>
+                  </button>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
                     Standing by
                   </span>
                 )}
                 {filtered.failed > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/12 px-2.5 py-1 text-destructive">
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("in-progress")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-destructive/12 px-2.5 py-1 text-destructive transition-[background-color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-destructive/18 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
                     <StatusDot tone="danger" className="h-3 w-2.5" />
                     {formatCount(filtered.failed)} failed
-                  </span>
+                  </button>
                 )}
                 {filtered.todos.length > 0 && (
-                  <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("your-tasks")}
+                    className="inline-flex cursor-pointer items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-muted hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
                     {formatCount(filtered.todos.length)} {filtered.todos.length === 1 ? "task" : "tasks"}
-                  </span>
+                  </button>
+                )}
+                {filtered.newUpdates > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("updates")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-info/12 px-2.5 py-1 text-info transition-[background-color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-info/18 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+                    {formatCount(filtered.newUpdates)} new
+                  </button>
                 )}
                 {filtered.doneToday > 0 && (
-                  <span className="inline-flex items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground">
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("updates")}
+                    className="inline-flex cursor-pointer items-center rounded-full bg-muted/80 px-2.5 py-1 text-muted-foreground transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:bg-muted hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
                     {formatCount(filtered.doneToday)} done today
-                  </span>
+                  </button>
                 )}
               </div>
             </div>
@@ -1013,7 +1064,7 @@ export function App() {
               onRefresh={() => void fetchState()}
               defer={defer}
             />
-            <div ref={composerBarRef} className="mb-8 flex items-center gap-2" data-motion="composer">
+            <div ref={composerBarRef} className="mb-6 flex items-center gap-2" data-motion="composer">
               <button
                 type="button"
                 data-shortcut="c"
@@ -1060,6 +1111,8 @@ export function App() {
               posts={filtered.stream}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
+              seenBefore={seenBefore}
+              onMarkSeen={markSeen}
               onRefresh={() => void fetchState()}
             />
             <Button

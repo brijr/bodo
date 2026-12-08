@@ -501,6 +501,15 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const top = items[0]!;
   // Two cards show behind the top one; more than that would just be a thicker edge
   const behind = stacked ? items.slice(1, 3) : [];
+  const behindLabels = stacked
+    ? [...new Set(items.slice(1).map((i) => i.repo || i.actor).filter(Boolean))]
+    : [];
+  const behindPreview =
+    behindLabels.length > 0
+      ? behindLabels.length <= 3
+        ? behindLabels.join(", ")
+        : `${behindLabels.slice(0, 2).join(", ")} +${behindLabels.length - 2}`
+      : "";
 
   return (
     <section className="mb-6" aria-label="Needs you">
@@ -533,12 +542,17 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           <Button
             variant="ghost"
             size="sm"
-            className="mt-1 -ml-2.5 text-muted-foreground"
+            className="mt-1 -ml-2.5 max-w-full text-muted-foreground"
             aria-expanded={false}
             onClick={() => setSpreadAnimated(true)}
           >
-            {`Show all ${items.length}`}
-            <ChevronDown data-icon="inline-end" className="size-3.5" />
+            <span className="truncate">
+              {`Show all ${items.length}`}
+              {behindPreview && (
+                <span className="font-normal text-muted-foreground/75">{` · ${behindPreview}`}</span>
+              )}
+            </span>
+            <ChevronDown data-icon="inline-end" className="size-3.5 shrink-0" />
           </Button>
         </>
       ) : (
