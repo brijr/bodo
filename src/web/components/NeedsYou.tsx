@@ -466,7 +466,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           <ReplyForm
             label={`Reply to ${item.actor}`}
             placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
-            className="bg-background dark:bg-card"
+            className="bg-card dark:bg-background/60 dark:focus-within:bg-background/80"
             value={drafts[item.id] || ""}
             onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
             onSend={() => void sendDraft(item)}

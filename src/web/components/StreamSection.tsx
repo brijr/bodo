@@ -352,7 +352,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
               <ReplyForm
                 label={`Reply to ${p.agent}`}
                 placeholder={`Reply to ${p.agent}…`}
-                className="bg-background dark:bg-card"
+                className="bg-background/70 focus-within:bg-card dark:bg-background/55 dark:focus-within:bg-background/75"
                 value={drafts[p.id] || ""}
                 onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
                 onSend={() => void sendReply(p)}
