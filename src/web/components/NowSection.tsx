@@ -218,7 +218,7 @@ export function NowSection({
               )}
             />
           </span>
-          <div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1.5 text-[13px] leading-5 text-muted-foreground">
+          <div className="col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[13px] leading-5 text-muted-foreground">
             <span className="flex min-w-0 items-center">
               <span
                 className={cn(

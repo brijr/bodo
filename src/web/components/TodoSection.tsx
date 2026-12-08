@@ -143,7 +143,7 @@ export function TodoSection({
 
               {(meta.some(Boolean) || (!isExpanded && p.actionUrl)) && (
                 <div className="pointer-events-none relative col-span-2 col-start-2 flex min-w-0 items-center justify-between gap-3 text-[13px] leading-5 text-muted-foreground">
-                  <span className="flex min-w-0 items-baseline gap-1">
+                  <span className="flex min-w-0 items-center">
                     {meta.some(Boolean) && <Meta parts={meta} />}
                   </span>
                   {!isExpanded && p.actionUrl && (
