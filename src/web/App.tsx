@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, Loader2, Plus } from "lucide-react";
+import { ArrowDown, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
@@ -84,6 +84,17 @@ export function App() {
   const [composerHandoff, setComposerHandoff] = useState<Post | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }, []);
+  const clearSearch = useCallback(() => {
+    setSearchQuery("");
+    setSearchOpen(false);
+  }, []);
   const [alertsHint, setAlertsHint] = useState("");
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
@@ -341,6 +352,7 @@ export function App() {
     enabled: Boolean(state) && !composerOpen && !connectOpen && !shortcutsOpen,
     onCompose: () => openComposer(),
     onNewTask: () => openComposer("task"),
+    onSearch: openSearch,
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
   });
@@ -516,10 +528,21 @@ export function App() {
     const matchRepo = (r: string | null) =>
       !activeRepo || (r !== null && r.toLowerCase() === activeRepo.toLowerCase());
 
+    const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matchText = (...fields: Array<string | null | undefined>) => {
+      if (tokens.length === 0) return true;
+      const hay = fields.filter(Boolean).join(" ").toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    };
+
     const inRepo = (i: NeedsYouItem) =>
       (i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo);
 
-    const needsYou = openNeedsYou.filter(inRepo);
+    const needsYou = openNeedsYou.filter(
+      (i) =>
+        inRepo(i) &&
+        matchText(i.title, i.message, i.actor, i.repo, i.host, i.kind === "post" ? i.details : null)
+    );
 
     // Anything in Needs You is shown only there, including while its answer can still be undone.
     const needsYouPostIds = new Set<string>();
@@ -530,20 +553,51 @@ export function App() {
     }
 
     const todos = (state.todos ?? []).filter(
-      (p) => matchRepo(p.repo) && !hidden.has(`todo:${p.id}`)
+      (p) =>
+        matchRepo(p.repo) &&
+        !hidden.has(`todo:${p.id}`) &&
+        matchText(p.message, p.details, p.repo, p.agent, p.topic, p.actionUrl)
     );
     const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
 
     const agents = state.now.agents.filter(
-      (a) => matchRepo(a.repo) && !needsYouPostIds.has(a.postId)
+      (a) =>
+        matchRepo(a.repo) &&
+        !needsYouPostIds.has(a.postId) &&
+        matchText(a.message, a.repo, a.agent, a.branch, a.host)
     );
 
     const t3Threads = state.now.t3Threads.filter(
-      (t) => (matchRepo(t.projectTitle) || (t.post && matchRepo(t.post.repo))) && !needsYouThreads.has(`${t.host}:${t.id}`)
+      (t) =>
+        (matchRepo(t.projectTitle) || (t.post && matchRepo(t.post.repo))) &&
+        !needsYouThreads.has(`${t.host}:${t.id}`) &&
+        matchText(
+          t.title,
+          t.projectTitle,
+          t.branch,
+          t.provider,
+          t.latestAsk,
+          t.latestMessage,
+          t.post?.message,
+          t.post?.agent
+        )
     );
 
     const stream = state.stream.filter(
-      (p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id) && !openTodoIds.has(p.id)
+      (p) =>
+        matchRepo(p.repo) &&
+        !needsYouPostIds.has(p.id) &&
+        !openTodoIds.has(p.id) &&
+        matchText(
+          p.message,
+          p.details,
+          p.repo,
+          p.agent,
+          p.topic,
+          p.branch,
+          p.actionUrl,
+          ...p.replies.map((r) => `${r.author} ${r.message}`)
+        )
     );
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
@@ -572,7 +626,7 @@ export function App() {
           ).length;
 
     return { needsYou, todos, t3Threads, agents, stream, working, failed, doneToday, newUpdates };
-  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, seenBefore]);
+  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, seenBefore, searchQuery]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -722,9 +776,11 @@ export function App() {
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
   }, [pendingItem, openNeedsYou]);
 
+  const hasSearch = searchQuery.trim().length > 0;
   const isBrandNewEmpty =
     filtered &&
     !activeRepo &&
+    !hasSearch &&
     filtered.needsYou.length === 0 &&
     filtered.todos.length === 0 &&
     filtered.agents.length === 0 &&
@@ -792,6 +848,25 @@ export function App() {
             )}
           </div>
           <div className="flex min-w-0 items-center gap-1">
+            {state && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Filter board"
+                aria-expanded={searchOpen || hasSearch}
+                className={cn(
+                  "gap-1.5 text-muted-foreground",
+                  (searchOpen || hasSearch) && "bg-muted text-foreground"
+                )}
+                onClick={() => (searchOpen && !hasSearch ? setSearchOpen(false) : openSearch())}
+              >
+                <Search className="size-3.5" aria-hidden="true" />
+                <span className="max-sm:hidden">Filter</span>
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden max-sm:hidden">
+                  /
+                </Kbd>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -896,6 +971,34 @@ export function App() {
           ) : (
           <>
             <div className="mb-4 select-none">
+              {(searchOpen || hasSearch) && (
+                <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
+                  <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    aria-label="Filter board"
+                    placeholder="Filter tasks, agents, updates, PRs…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        clearSearch();
+                      }
+                    }}
+                    className="h-7 w-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px] [&::-webkit-search-cancel-button]:hidden"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Close filter"
+                    onClick={clearSearch}
+                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {repos.length > 1 && (
                 <div
                   role="tablist"
@@ -1105,6 +1208,7 @@ export function App() {
               posts={filtered.stream}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
+              searchQuery={searchQuery}
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
               onRefresh={() => void fetchState()}

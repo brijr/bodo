@@ -173,6 +173,7 @@ interface HotkeyOptions {
   enabled: boolean;
   onCompose: () => void;
   onNewTask: () => void;
+  onSearch: () => void;
   onUndo: () => void;
   onHelp: () => void;
 }
@@ -184,9 +185,9 @@ const NAV_ITEM = "[data-nav-item]";
  * actions with data-choice, data-done, data-reply and data-toggle, so keys do
  * exactly what the visible control does.
  */
-export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp }: HotkeyOptions) {
-  const opts = useRef({ enabled, onCompose, onNewTask, onUndo, onHelp });
-  opts.current = { enabled, onCompose, onNewTask, onUndo, onHelp };
+export function useBoardHotkeys({ enabled, onCompose, onNewTask, onSearch, onUndo, onHelp }: HotkeyOptions) {
+  const opts = useRef({ enabled, onCompose, onNewTask, onSearch, onUndo, onHelp });
+  opts.current = { enabled, onCompose, onNewTask, onSearch, onUndo, onHelp };
   const lastAnswerAt = useRef(-Infinity);
 
   useEffect(() => {
@@ -215,7 +216,7 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { enabled, onCompose, onNewTask, onUndo, onHelp } = opts.current;
+      const { enabled, onCompose, onNewTask, onSearch, onUndo, onHelp } = opts.current;
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -253,6 +254,9 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onUndo, onHelp 
       } else if (e.key === "t") {
         e.preventDefault();
         onNewTask();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        onSearch();
       } else if (e.key === "z") {
         e.preventDefault();
         onUndo();

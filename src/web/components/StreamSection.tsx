@@ -33,6 +33,7 @@ interface StreamSectionProps {
   /** Posts whose agent is still shown as working. In progress shows those. */
   activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
+  searchQuery?: string;
   seenBefore?: number | null;
   onMarkSeen?: () => void;
   onRefresh: () => void;
@@ -88,6 +89,7 @@ export function StreamSection({
   posts,
   activePostIds,
   repoFilter,
+  searchQuery,
   seenBefore,
   onMarkSeen,
   onRefresh,
@@ -101,7 +103,7 @@ export function StreamSection({
   const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState<"all" | "shipped">("all");
+  const [filter, setFilter] = useState<"all" | "shipped" | "links" | "qa">("all");
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
@@ -125,9 +127,37 @@ export function StreamSection({
     !isAgentHandoff(p) &&
     !isRoutineMonitorNote(p) &&
     (p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null));
+  const isLinkRow = (p: Post) => Boolean(p.actionUrl);
+  const isQaRow = (p: Post) =>
+    p.state === "needs-you" ||
+    p.state === "blocked" ||
+    (partsBy.get(p.id)?.some((s) => s.state === "needs-you" || s.state === "blocked") ?? false);
+
   const shippedRows = grouped.rows.filter(isShippedRow);
-  const hasSecondaryActivity = shippedRows.length < grouped.rows.length;
-  const rows = filter === "shipped" && hasSecondaryActivity ? shippedRows : grouped.rows;
+  const linkRows = grouped.rows.filter(isLinkRow);
+  const qaRows = grouped.rows.filter(isQaRow);
+
+  const filterOptions: Array<{ id: "all" | "shipped" | "links" | "qa"; label: string }> = [
+    { id: "all", label: "All" },
+    ...(shippedRows.length > 0 && shippedRows.length < grouped.rows.length
+      ? [{ id: "shipped" as const, label: "Shipped" }]
+      : []),
+    ...(linkRows.length > 0 && linkRows.length < grouped.rows.length
+      ? [{ id: "links" as const, label: "Links" }]
+      : []),
+    ...(qaRows.length > 0 && qaRows.length < grouped.rows.length
+      ? [{ id: "qa" as const, label: "Q&A" }]
+      : []),
+  ];
+  const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "all";
+  const rows =
+    activeFilter === "shipped"
+      ? shippedRows
+      : activeFilter === "links"
+        ? linkRows
+        : activeFilter === "qa"
+          ? qaRows
+          : grouped.rows;
 
   const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
   const newCount = rows.filter(isNewPost).length;
@@ -392,7 +422,11 @@ export function StreamSection({
     <section className="mb-8">
       {posts.length === 0 ? (
         <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
-          {repoFilter ? `No updates for ${repoFilter} yet.` : "No updates yet."}
+          {searchQuery?.trim()
+            ? `No matches for “${searchQuery.trim()}”.`
+            : repoFilter
+              ? `No activity for ${repoFilter} yet.`
+              : "No activity yet."}
         </p>
       ) : (
         <>
@@ -402,7 +436,7 @@ export function StreamSection({
             </h2>
           )}
           {stuck.map((p) => renderPost(p, false))}
-          <div className={cn("mb-2 flex items-center justify-between gap-2", stuck.length > 0 && "mt-6")}>
+          <div className={cn("mb-2 flex flex-wrap items-center justify-between gap-2", stuck.length > 0 && "mt-6")}>
             <div className="flex items-center gap-2">
               <h2
                 id="updates"
@@ -411,57 +445,52 @@ export function StreamSection({
               >
                 Activity
               </h2>
-              {hasSecondaryActivity && (
-                <div
-                  role="tablist"
-                  aria-label="Filter activity"
-                  className="inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
+              {newCount > 0 && onMarkSeen && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="-ml-1 text-muted-foreground"
+                  onClick={onMarkSeen}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={filter === "all"}
-                    onClick={() => animateLayout(() => setFilter("all"))}
-                    className={cn(
-                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      filter === "all"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={filter === "shipped"}
-                    onClick={() => animateLayout(() => setFilter("shipped"))}
-                    className={cn(
-                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      filter === "shipped"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    Shipped
-                  </button>
-                </div>
+                  Mark read
+                </Button>
               )}
             </div>
-            {newCount > 0 && onMarkSeen && (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="-mr-2 text-muted-foreground"
-                onClick={onMarkSeen}
+            {filterOptions.length > 1 && (
+              <div
+                role="tablist"
+                aria-label="Filter activity"
+                className="inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
               >
-                Mark read
-              </Button>
+                {filterOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeFilter === opt.id}
+                    onClick={() => animateLayout(() => setFilter(opt.id))}
+                    className={cn(
+                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      activeFilter === opt.id
+                        ? "bg-card text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
           {rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
-              {filter === "shipped" ? "Nothing shipped yet." : "No activity yet."}
+              {activeFilter === "shipped"
+                ? "Nothing shipped yet."
+                : activeFilter === "links"
+                  ? "No updates with links."
+                  : activeFilter === "qa"
+                    ? "No Q&A activity yet."
+                    : "No activity yet."}
             </p>
           )}
           {days.map((day, i) => (

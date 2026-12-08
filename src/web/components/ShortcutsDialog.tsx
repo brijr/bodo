@@ -12,7 +12,8 @@ const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["z"], "Undo last action"],
   [["c"], "New thread or note"],
   [["t"], "New task for you"],
-  [["Esc"], "Leave a reply field"],
+  [["/"], "Filter board"],
+  [["Esc"], "Leave a reply or filter field"],
   [["?"], "Show shortcuts"],
 ];
 
