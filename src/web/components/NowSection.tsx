@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
-import { useNewestFirst } from "../hooks";
+import { useDrafts, useNewestFirst } from "../hooks";
 import {
   ago,
   extractMessagesFromShow,
@@ -75,7 +75,7 @@ export function NowSection({
   const [showAll, setShowAll] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDraft] = useDrafts("bodo:drafts:now");
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const [sendError, setSendError] = useState<Record<string, string>>({});
   const [sendNotice, setSendNotice] = useState<Record<string, string>>({});
@@ -134,7 +134,7 @@ export function NowSection({
         { host: t.host, action: "send", threadId: t.id, message: msg },
         "Failed to send"
       );
-      setDrafts((d) => ({ ...d, [key]: "" }));
+      setDraft(key, "");
       setDetails((d) => ({
         ...d,
         [key]: {
@@ -191,14 +191,14 @@ export function NowSection({
           animateLayout(() => setExpandedId(next ? key : null));
           if (next) onOpen?.();
         }}
-        className="relative mb-1.5 scroll-my-4 overflow-hidden rounded-2xl bg-card shadow-(--elevation-card) transition-[background-color,box-shadow] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/60 data-closed:hover:shadow-(--elevation-card-hover) data-closed:active:bg-muted/75"
+        className="relative scroll-my-4 bg-card transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-muted/50 data-closed:active:bg-muted/75"
       >
-        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 rounded-2xl px-4 py-2.5">
+        <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-2.5">
           <StatusDot tone={tone} pulse={tone === "live"} className="h-[22px] w-4" />
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
-            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
             <span
               className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
@@ -363,7 +363,7 @@ export function NowSection({
             placeholder="Send a message…"
             className="bg-background/70 focus-within:bg-card dark:bg-background/55 dark:focus-within:bg-background/75"
             value={drafts[key] || ""}
-            onChange={(v) => setDrafts((d) => ({ ...d, [key]: v }))}
+            onChange={(v) => setDraft(key, v)}
             onSend={() => void sendToThread(t)}
             busy={sending[key]}
             error={sendError[key]}
@@ -399,7 +399,19 @@ export function NowSection({
       <h2 id="in-progress" data-motion="h:in-progress" className="mb-2 text-[13px] font-medium text-muted-foreground">
         In progress
       </h2>
-      {rows.map((r) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)))}
+      <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+        {rows.map((r, idx) => (
+          <React.Fragment key={r.key}>
+            {idx > 0 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none ml-11 h-(--border-hairline) bg-border/75"
+              />
+            )}
+            {r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)}
+          </React.Fragment>
+        ))}
+      </div>
       {(hiddenCount > 0 || showAll) && (
         <Button
           variant="ghost"

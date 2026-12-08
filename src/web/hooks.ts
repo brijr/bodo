@@ -481,3 +481,50 @@ export function useKeyboardInset(): void {
     };
   }, []);
 }
+
+const MAX_SAVED_DRAFTS = 40;
+
+function readSavedDrafts(storageKey: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.length > 0) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Persists unsent reply drafts in localStorage so iOS PWA reloads never wipe half-typed replies. */
+export function useDrafts(storageKey: string) {
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => readSavedDrafts(storageKey));
+
+  const setDraft = useCallback(
+    (id: string, value: string) => {
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        if (value.length > 0) next[id] = value;
+        const keys = Object.keys(next);
+        if (keys.length > MAX_SAVED_DRAFTS) {
+          for (const old of keys.slice(0, keys.length - MAX_SAVED_DRAFTS)) delete next[old];
+        }
+        try {
+          if (Object.keys(next).length === 0) localStorage.removeItem(storageKey);
+          else localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Ignore quota or private-mode errors
+        }
+        return next;
+      });
+    },
+    [storageKey]
+  );
+
+  return [drafts, setDraft] as const;
+}

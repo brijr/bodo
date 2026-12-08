@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
 import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { haptic } from "../haptics";
-import { useShiftGuard } from "../hooks";
+import { useDrafts, useShiftGuard } from "../hooks";
 import {
   ago,
   extractMessagesFromShow,
@@ -43,7 +43,7 @@ function truncate(text: string, max: number): string {
 }
 
 export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDraft] = useDrafts("bodo:drafts:needs-you");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
@@ -109,7 +109,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
     setErrors((e) => ({ ...e, [item.id]: "" }));
     try {
       await answer(item, text);
-      setDrafts((d) => ({ ...d, [item.id]: "" }));
+      setDraft(item.id, "");
       if (item.kind !== "post") {
         setNotices((n) => ({ ...n, [item.id]: "Sent. Waiting for T3 to sync…" }));
       }
@@ -468,7 +468,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             placeholder={choices.length > 0 ? "Or type another reply…" : "Reply…"}
             className="bg-card dark:bg-background/60 dark:focus-within:bg-background/80"
             value={drafts[item.id] || ""}
-            onChange={(v) => setDrafts((d) => ({ ...d, [item.id]: v }))}
+            onChange={(v) => setDraft(item.id, v)}
             onSend={() => void sendDraft(item)}
             busy={busy[item.id]}
             error={errors[item.id]}

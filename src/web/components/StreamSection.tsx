@@ -16,6 +16,7 @@ import { cn } from "cn";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats } from "../fold";
+import { useDrafts } from "../hooks";
 import { ago, dayLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
@@ -85,7 +86,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
   const animateLayout = useAnimateLayout();
   const [openId, setOpenId] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
   const [busyId, setBusyId] = useState<string | null>(null);
   /** Nudged rows stay put, rather than leaving as you tap. */
   const [nudged, setNudged] = useState<string[]>([]);
@@ -136,7 +137,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
     try {
       // Whatever you add to a question is an answer its agent should get
       await replyToPost(postId, text, state === "needs-you" || state === "blocked");
-      setDrafts((d) => ({ ...d, [postId]: "" }));
+      setDraft(postId, "");
       setOpenId(null);
       onRefresh();
     } catch (err) {
@@ -354,7 +355,7 @@ export function StreamSection({ posts, activePostIds, repoFilter, onRefresh }: S
                 placeholder={`Reply to ${p.agent}…`}
                 className="bg-background/70 focus-within:bg-card dark:bg-background/55 dark:focus-within:bg-background/75"
                 value={drafts[p.id] || ""}
-                onChange={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                onChange={(v) => setDraft(p.id, v)}
                 onSend={() => void sendReply(p)}
                 busy={busyId === p.id}
                 error={errors[p.id]}
