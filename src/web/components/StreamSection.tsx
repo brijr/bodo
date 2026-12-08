@@ -3,11 +3,11 @@ import {
   ArrowUpRight,
   Check,
   ChevronRight,
-  CircleDashed,
   Clock,
   CornerDownRight,
   MessageCircleQuestion,
   MessageSquare,
+  Minus,
   Play,
   Replace,
   TriangleAlert,
@@ -54,7 +54,7 @@ function postState(p: Post) {
     return { Icon: Check, label: "Task done", color: "text-success" };
   }
   if (p.state === "working") {
-    return { Icon: CircleDashed, label: "Started", color: "text-muted-foreground/70", say: true };
+    return { Icon: Minus, label: "Progress", color: "text-muted-foreground/65", say: true };
   }
   if (p.state === "note") {
     return { Icon: MessageSquare, label: "Note", color: "text-muted-foreground", say: true };
@@ -103,7 +103,7 @@ export function StreamSection({
   const [nudged, setNudged] = useState<string[]>([]);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState<"all" | "shipped" | "links" | "qa">("all");
+  const [filter, setFilter] = useState<"updates" | "links" | "all">("updates");
 
   // Your answer went nowhere yet, so it stays in sight however old the question is
   const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
@@ -117,47 +117,37 @@ export function StreamSection({
   const { partsBy } = folded;
   const grouped = groupRepeats(folded.rows, held);
   const { earlierBy } = grouped;
+  // Default view shows outcomes (done, notes, completed tasks, and standalone answered questions)
+  // while keeping past `working` progress check-ins, agent handoffs, and routine monitor notes under "All".
   const isHumanTarget = (to: string | null) =>
     Boolean(to && /^(you|human|bridger)$/i.test(to.trim()));
   const isAgentHandoff = (p: Post) =>
     Boolean(p.to) && p.source !== "human" && !isHumanTarget(p.to);
   const isRoutineMonitorNote = (p: Post) =>
     p.state === "note" && p.source !== "human" && p.replies.length === 0 && /(monitor|watcher)/i.test(p.agent);
-  const isShippedRow = (p: Post) =>
+  const isUpdateRow = (p: Post) =>
     !isAgentHandoff(p) &&
     !isRoutineMonitorNote(p) &&
-    (p.state === "done" || p.state === "note" || (p.state === "todo" && p.resolvedAt !== null));
+    p.state !== "working" &&
+    (p.state === "done" ||
+      p.state === "note" ||
+      (p.state === "todo" && p.resolvedAt !== null) ||
+      ((p.state === "needs-you" || p.state === "blocked") && p.resolvedAt !== null));
   const isLinkRow = (p: Post) => Boolean(p.actionUrl);
-  const isQaRow = (p: Post) =>
-    p.state === "needs-you" ||
-    p.state === "blocked" ||
-    (partsBy.get(p.id)?.some((s) => s.state === "needs-you" || s.state === "blocked") ?? false);
 
-  const shippedRows = grouped.rows.filter(isShippedRow);
+  const updateRows = grouped.rows.filter(isUpdateRow);
   const linkRows = grouped.rows.filter(isLinkRow);
-  const qaRows = grouped.rows.filter(isQaRow);
 
-  const filterOptions: Array<{ id: "all" | "shipped" | "links" | "qa"; label: string }> = [
-    { id: "all", label: "All" },
-    ...(shippedRows.length > 0 && shippedRows.length < grouped.rows.length
-      ? [{ id: "shipped" as const, label: "Shipped" }]
-      : []),
+  const filterOptions: Array<{ id: "updates" | "links" | "all"; label: string }> = [
+    { id: "updates", label: "Updates" },
     ...(linkRows.length > 0 && linkRows.length < grouped.rows.length
       ? [{ id: "links" as const, label: "Links" }]
       : []),
-    ...(qaRows.length > 0 && qaRows.length < grouped.rows.length
-      ? [{ id: "qa" as const, label: "Q&A" }]
-      : []),
+    ...(updateRows.length < grouped.rows.length ? [{ id: "all" as const, label: "All" }] : []),
   ];
-  const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "all";
+  const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "updates";
   const rows =
-    activeFilter === "shipped"
-      ? shippedRows
-      : activeFilter === "links"
-        ? linkRows
-        : activeFilter === "qa"
-          ? qaRows
-          : grouped.rows;
+    activeFilter === "links" ? linkRows : activeFilter === "all" ? grouped.rows : updateRows;
 
   const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
   const newCount = rows.filter(isNewPost).length;
@@ -484,13 +474,7 @@ export function StreamSection({
           </div>
           {rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
-              {activeFilter === "shipped"
-                ? "Nothing shipped yet."
-                : activeFilter === "links"
-                  ? "No updates with links."
-                  : activeFilter === "qa"
-                    ? "No Q&A activity yet."
-                    : "No activity yet."}
+              {activeFilter === "links" ? "No updates with links." : "No activity yet."}
             </p>
           )}
           {days.map((day, i) => (
