@@ -29,6 +29,10 @@ export async function deferToTodo(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks");
 }
 
+export async function dismissItem(id: string): Promise<void> {
+  await post(`/api/items/${encodeURIComponent(id)}/dismiss`, {}, "Could not dismiss");
+}
+
 export async function nudge(postId: string): Promise<void> {
   const path = `/api/posts/${encodeURIComponent(postId)}/nudge`;
   const res = await post(path, {}, "Could not nudge");

@@ -162,6 +162,11 @@ export class BoardDb {
         notified_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS dismissed_items (
+        id TEXT PRIMARY KEY,
+        dismissed_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -1106,6 +1111,23 @@ export class BoardDb {
       .query(`DELETE FROM push_log WHERE sent_at < ?1`)
       .run(cutoff);
     return changes;
+  }
+
+  dismissItem(id: string): void {
+    const now = new Date();
+    this.db
+      .query(
+        `INSERT INTO dismissed_items (id, dismissed_at) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET dismissed_at = excluded.dismissed_at`
+      )
+      .run(id, now.toISOString());
+    const cutoff = new Date(now.getTime() - 7 * 24 * 3_600_000).toISOString();
+    this.db.query(`DELETE FROM dismissed_items WHERE dismissed_at < ?1`).run(cutoff);
+  }
+
+  listDismissedItemIds(): Set<string> {
+    const rows = this.db.query(`SELECT id FROM dismissed_items`).all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => String(r.id)));
   }
 
   private listRepliesForPosts(postIds: string[]): Map<string, Reply[]> {

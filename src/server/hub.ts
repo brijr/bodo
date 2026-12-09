@@ -30,8 +30,10 @@ import {
 const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** Default cooldown between tool-approval alerts for the same T3 thread (10 minutes). */
 const DEFAULT_APPROVAL_COOLDOWN_MS = 10 * 60 * 1000;
-/** Default minutes after a direct human T3 message during which stop alerts are suppressed. */
-const DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES = 15;
+/** Grace minutes after an interactive T3 turn stops before surfacing unanswered questions in Needs you. */
+const DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES = 3;
+/** Turns finishing within 15 minutes of a direct human message are treated as interactive (subject to the grace window). */
+const INTERACTIVE_TURN_WINDOW_MS = 15 * 60 * 1000;
 
 export interface HubEvent {
   type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
@@ -78,6 +80,7 @@ export class BoardHub {
   private deliveryGraceMs: number;
   private approvalCooldownMs: number;
   private humanActiveWindowMinutes: number;
+  private hasGracedStop = false;
   private localT3Refresh: (() => Promise<void>) | null = null;
   readonly db: BoardDb;
   readonly hubHost: string;
@@ -103,9 +106,9 @@ export class BoardHub {
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
     this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
     this.humanActiveWindowMinutes = opts.humanActiveWindowMinutes ?? DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES;
-    // Questions run out of time with nobody posting
+    // Questions expire and graced interactive stops mature with nobody posting
     this.ticker = setInterval(() => {
-      if (this.db.tick()) this.broadcastStateAndAlerts();
+      if (this.db.tick() || this.hasGracedStop) this.broadcastStateAndAlerts();
     }, 20_000);
     this.ticker.unref?.();
   }
@@ -160,6 +163,8 @@ export class BoardHub {
       this.db.listUnresolvedAttentionPosts().flatMap((p) => (p.threadId ? [p.threadId] : []))
     );
     const resolvedOnBoard = this.db.listLatestResolvedAttentionByThread();
+    const dismissedItems = this.db.listDismissedItemIds();
+    let sawGracedStop = false;
 
     const activeCutoffMs = nowMs - this.t3ActiveWindowMinutes * 60 * 1000;
 
@@ -249,28 +254,34 @@ export class BoardHub {
             !t.parentThreadId &&
             !askedOnBoard.has(t.id) &&
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
-            !this.isHumanActiveThread(t) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
             !refersToBodo((t.latestMessageFull || t.latestMessage)!) &&
             waitingPhrase((t.latestMessageFull || t.latestMessage)!)
           ) {
-            // The agent ended its turn on a question in T3 and never asked on the board.
-            needsYou.push({
-              id: stopAlertId(t),
-              kind: "t3-request",
-              host: t.host,
-              repo: t.projectTitle,
-              branch: t.branch,
-              actor: `T3/${t.provider}`,
-              state: "needs-you",
-              title: t.title,
-              message: t.latestMessageFull || closingSentences(t.latestMessage!),
-              createdAt: t.latestMessageAt || t.updatedAt,
-              threadId: t.id,
-              t3Url: t.t3Url,
-              requestKind: "waiting",
-            });
+            const stopId = stopAlertId(t);
+            if (dismissedItems.has(stopId)) {
+              // Human already dismissed this stop card
+            } else if (this.isHumanActiveThread(t, nowMs)) {
+              sawGracedStop = true;
+            } else {
+              // The agent ended its turn on a question in T3 and never asked on the board.
+              needsYou.push({
+                id: stopId,
+                kind: "t3-request",
+                host: t.host,
+                repo: t.projectTitle,
+                branch: t.branch,
+                actor: `T3/${t.provider}`,
+                state: "needs-you",
+                title: t.title,
+                message: t.latestMessageFull || closingSentences(t.latestMessage!),
+                createdAt: t.latestMessageAt || t.updatedAt,
+                threadId: t.id,
+                t3Url: t.t3Url,
+                requestKind: "waiting",
+              });
+            }
           }
         }
       }
@@ -419,6 +430,8 @@ export class BoardHub {
         ...withProvider(p),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
       }));
+
+    if (!filter) this.hasGracedStop = sawGracedStop;
 
     return {
       generatedAt: new Date(nowMs).toISOString(),
@@ -725,6 +738,11 @@ export class BoardHub {
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
     return { post: res.post };
+  }
+
+  dismissItem(id: string): void {
+    this.db.dismissItem(id);
+    this.broadcastStateAndAlerts();
   }
 
   resolvePost(postId: string, by: string | null = null, notify = false): Post | null {
@@ -1133,22 +1151,20 @@ export class BoardHub {
   }
 
   /**
-   * Whether the human is actively chatting directly in this T3 thread.
-   * Compares the thread's stop time (`latestMessageAt || updatedAt`) against `lastHumanMessageAt`
-   * (the most recent direct human message in T3, excluding Bodo replies, PR watches, delegated
-   * completions, and agent-to-agent messages). Because both timestamps are fixed per turn, an
-   * interactive chat stays suppressed even after the window elapses or if T3 later bumps
-   * `threads.updated_at`, while an unattended long-running turn that stops >
-   * `humanActiveWindowMinutes` after the last direct human message still alerts.
-   * Missing `lastHumanMessageAt` (e.g. older relays or autonomous MCP-launched threads) is
-   * treated as not active-human for backwards compatibility.
+   * Whether a stopped T3 turn is still inside its brief post-stop grace period for
+   * active back-and-forth human chat. If the agent replied within 15 minutes of a
+   * direct human message, we wait `humanActiveWindowMinutes` (default 3m) before
+   * surfacing the unanswered question on Bodo — keeping live chat noise-free while
+   * still catching threads the human walked away from. Long unattended runs (>15m)
+   * and autonomous threads surface immediately.
    */
-  private isHumanActiveThread(t: T3Thread): boolean {
+  private isHumanActiveThread(t: T3Thread, nowMs: number): boolean {
     if (!t.lastHumanMessageAt || this.humanActiveWindowMinutes <= 0) return false;
     const stopMs = Date.parse(t.latestMessageAt || t.updatedAt);
     const humanMs = Date.parse(t.lastHumanMessageAt);
     if (!Number.isFinite(stopMs) || !Number.isFinite(humanMs)) return false;
-    return stopMs - humanMs <= this.humanActiveWindowMinutes * 60_000;
+    if (stopMs - humanMs > INTERACTIVE_TURN_WINDOW_MS) return false;
+    return nowMs - stopMs < this.humanActiveWindowMinutes * 60_000;
   }
 
   private sendMacosNotification(item: NeedsYouItem): void {

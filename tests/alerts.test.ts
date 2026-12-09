@@ -223,12 +223,12 @@ describe("approval burst coalescing", () => {
 });
 
 describe("stop alert noise reduction", () => {
-  test("suppresses stop alerts during active human chat, still alerts for unattended threads", () => {
+  test("holds interactive stops for the grace window, surfaces forgotten ones, and respects dismiss", () => {
     const running = startBoardServer({
       port: 0,
       dbPath: ":memory:",
       hubHost: "studio",
-      humanActiveWindowMinutes: 15,
+      humanActiveWindowMinutes: 3,
     });
     try {
       const alerts: NeedsYouItem[] = [];
@@ -240,7 +240,7 @@ describe("stop alert noise reduction", () => {
       const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
 
       syncThreads(running.hub, [
-        // Active human chat: human sent a direct message 2 minutes before stop -> suppressed
+        // Active human chat: stopped 1m ago (inside 3m grace window) -> suppressed
         makeThread("active-chat", {
           runStatus: "completed",
           latestMessage: "Done — want me to set up the Slack bot too?",
@@ -249,16 +249,16 @@ describe("stop alert noise reduction", () => {
           lastHumanMessageAt: iso(-3 * 60_000),
           updatedAt: iso(-60_000),
         }),
-        // Active human chat whose thread metadata updatedAt later bumped -> still suppressed via latestMessageAt
-        makeThread("active-chat-bumped", {
+        // Interactive turn the human walked away from: stopped 5m ago (>3m grace) -> surfaces!
+        makeThread("forgotten-chat", {
           runStatus: "completed",
-          latestMessage: "Want me to push this?",
-          latestMessageId: "msg-bumped-1",
-          latestMessageAt: iso(-2 * 60 * 60_000),
-          lastHumanMessageAt: iso(-2 * 60 * 60_000 - 30_000),
-          updatedAt: iso(-1_000),
+          latestMessage: "Which TB tier feels right to you ($29, $35, $39)?",
+          latestMessageId: "msg-forgotten-1",
+          latestMessageAt: iso(-5 * 60_000),
+          lastHumanMessageAt: iso(-7 * 60_000),
+          updatedAt: iso(-5 * 60_000),
         }),
-        // Long unattended turn: human kicked it off 40 minutes before it stopped -> alerts
+        // Long unattended turn: human kicked it off 40m before it stopped -> alerts immediately
         makeThread("long-autonomous", {
           runStatus: "completed",
           latestMessage: "Migration dry run passed. Ready for your review?",
@@ -267,7 +267,7 @@ describe("stop alert noise reduction", () => {
           lastHumanMessageAt: iso(-40 * 60_000),
           updatedAt: iso(-30_000),
         }),
-        // Autonomous MCP/scheduled thread with no direct human messages -> alerts
+        // Autonomous MCP/scheduled thread with no direct human messages -> alerts immediately
         makeThread("scheduled-watcher", {
           runStatus: "completed",
           latestMessage: "Found 3 items that need your decision. Should I apply them?",
@@ -289,12 +289,29 @@ describe("stop alert noise reduction", () => {
         .needsYou.filter((i) => i.id.startsWith("t3stop:"))
         .map((i) => (i.kind === "t3-request" ? i.threadId : null))
         .sort();
-      expect(stopIds).toEqual(["legacy-relay", "long-autonomous", "scheduled-watcher"]);
-      expect(alerts.map((a) => (a.kind === "t3-request" ? a.threadId : null)).sort()).toEqual([
+      expect(stopIds).toEqual([
+        "forgotten-chat",
         "legacy-relay",
         "long-autonomous",
         "scheduled-watcher",
       ]);
+      expect(alerts.map((a) => (a.kind === "t3-request" ? a.threadId : null)).sort()).toEqual([
+        "forgotten-chat",
+        "legacy-relay",
+        "long-autonomous",
+        "scheduled-watcher",
+      ]);
+
+      // Dismissing a t3stop card removes it cleanly from Needs you
+      const forgottenCard = running.hub
+        .getState()
+        .needsYou.find((i) => i.kind === "t3-request" && i.threadId === "forgotten-chat")!;
+      running.hub.dismissItem(forgottenCard.id);
+      expect(
+        running.hub
+          .getState()
+          .needsYou.some((i) => i.kind === "t3-request" && i.threadId === "forgotten-chat")
+      ).toBe(false);
     } finally {
       running.stop();
     }

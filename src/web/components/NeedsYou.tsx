@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
-import { deferToTodo, errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { deferToTodo, dismissItem, errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { haptic } from "../haptics";
 import { useDrafts, useShiftGuard } from "../hooks";
 import {
@@ -270,7 +270,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 <ArrowUpRight data-icon="inline-end" className="size-3.5" />
               </Button>
             )}
-            {item.kind === "post" && (
+            {item.kind === "post" ? (
               <>
                 <Button
                   variant="ghost"
@@ -295,7 +295,18 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   Dismiss
                 </Button>
               </>
-            )}
+            ) : item.id.startsWith("t3stop:") ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                data-done=""
+                className="text-muted-foreground"
+                disabled={busy[item.id]}
+                onClick={(e) => act(e, item, "Dismissed", () => dismissItem(item.id))}
+              >
+                Dismiss
+              </Button>
+            ) : null}
           </span>
         </div>
 

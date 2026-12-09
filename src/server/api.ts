@@ -501,6 +501,12 @@ export async function handleApiRequest(
     return json(post);
   }
 
+  const dismissItemMatch = pathname.match(/^\/api\/items\/([^/]+)\/dismiss$/);
+  if (dismissItemMatch && req.method === "POST") {
+    hub.dismissItem(decodeURIComponent(dismissItemMatch[1]!));
+    return json({ ok: true });
+  }
+
   const nudgeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/nudge$/);
   if (nudgeMatch && req.method === "POST") {
     const { status, ...result } = await hub.nudge(decodeURIComponent(nudgeMatch[1]!));
