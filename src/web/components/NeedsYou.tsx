@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
 import type { NeedsYouItem } from "../../shared/types";
@@ -51,24 +51,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   const [threadPeeks, setThreadPeeks] = useState<Record<string, ThreadPeek>>({});
   /** Choices ticked on a question that takes several. */
   const [picked, setPicked] = useState<Record<string, string[]>>({});
-  /** Single-choice tap-to-arm state: prevents pocket taps and stray `1` keypresses from auto-submitting. */
-  const [armed, setArmed] = useState<Record<string, string | null>>({});
-  const armTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const armChoice = (id: string, choice: string | null) => {
-    if (armTimerRef.current) clearTimeout(armTimerRef.current);
-    setArmed((a) => ({ ...a, [id]: choice }));
-    if (choice !== null) {
-      haptic("light");
-      armTimerRef.current = setTimeout(() => {
-        setArmed((a) => (a[id] === choice ? { ...a, [id]: null } : a));
-      }, 5000);
-    }
-  };
-  useEffect(() => {
-    return () => {
-      if (armTimerRef.current) clearTimeout(armTimerRef.current);
-    };
-  }, []);
   const toggle = (id: string, choice: string) => {
     haptic("light");
     setPicked((p) => {
@@ -186,7 +168,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
       item.title && item.title !== item.repo && item.title !== item.actor;
     const multi = item.kind === "post" && item.multiSelect;
     const chosen = picked[item.id] ?? [];
-    const armedChoice = !multi ? (armed[item.id] ?? null) : null;
     // In the order they were offered, whatever order they were ticked in
     const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
 
@@ -197,9 +178,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         data-motion={`n:${item.id}`}
         data-nav-item=""
         tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && armedChoice) armChoice(item.id, null);
-        }}
         className={cn(
           "flex scroll-my-4 flex-col gap-3 rounded-2xl p-4 text-left shadow-(--elevation-card) ring-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-5",
           isBlocked
@@ -421,88 +399,57 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
 
         {choices.length > 0 && (
           <div className="flex flex-wrap gap-2 max-sm:flex-col">
-            {choices.map((c, i) => {
-              const isArmed = !multi && armedChoice === c;
-              const isSelected = multi ? chosen.includes(c) : isArmed;
-              return (
-                <Button
-                  key={c}
-                  variant="outline"
-                  size="lg"
-                  data-choice=""
-                  data-send={isArmed ? "" : undefined}
-                  aria-pressed={isSelected}
-                  className={cn(
-                    "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
-                    item.kind === "post" &&
-                      c === item.recommended &&
-                      !isArmed &&
-                      "border-foreground/50 dark:border-foreground/50",
-                    multi &&
-                      chosen.includes(c) &&
-                      "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10",
-                    isArmed &&
-                      "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90"
-                  )}
-                  disabled={busy[item.id]}
-                  onClick={(e) => {
-                    if (multi) {
-                      toggle(item.id, c);
-                      return;
-                    }
-                    if (!isArmed) {
-                      if (e.detail > 0 && guard.justShifted()) return;
-                      armChoice(item.id, c);
-                      return;
-                    }
-                    armChoice(item.id, null);
-                    act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c));
-                  }}
-                >
-                  {multi && (
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
-                        chosen.includes(c)
-                          ? "border-foreground bg-foreground text-background"
-                          : "border-foreground/30"
-                      )}
-                    >
-                      {chosen.includes(c) && <Check className="size-3" strokeWidth={3} />}
+            {choices.map((c, i) => (
+              <Button
+                key={c}
+                variant="outline"
+                size="lg"
+                data-choice=""
+                aria-pressed={multi ? chosen.includes(c) : undefined}
+                className={cn(
+                  "h-auto min-h-10 max-w-full bg-background py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start dark:bg-card",
+                  item.kind === "post" &&
+                    c === item.recommended &&
+                    "border-foreground/50 dark:border-foreground/50",
+                  multi &&
+                    chosen.includes(c) &&
+                    "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
+                )}
+                disabled={busy[item.id]}
+                onClick={(e) =>
+                  multi
+                    ? toggle(item.id, c)
+                    : act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
+                }
+              >
+                {multi && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                      chosen.includes(c)
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-foreground/30"
+                    )}
+                  >
+                    {chosen.includes(c) && <Check className="size-3" strokeWidth={3} />}
+                  </span>
+                )}
+                {i < 9 && (
+                  <Kbd aria-hidden="true" className={cn("pointer-coarse:hidden", !multi && "-ml-1.5")}>
+                    {i + 1}
+                  </Kbd>
+                )}
+                <span className="min-w-0 wrap-anywhere">
+                  {c}{" "}
+                  {item.kind === "post" && c === item.recommended && (
+                    <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
+                      Recommended
                     </span>
                   )}
-                  {i < 9 && (
-                    <Kbd
-                      aria-hidden="true"
-                      className={cn(
-                        "pointer-coarse:hidden",
-                        !multi && "-ml-1.5",
-                        isArmed && "border-background/25 bg-background/15 text-background"
-                      )}
-                    >
-                      {i + 1}
-                    </Kbd>
-                  )}
-                  <span className="min-w-0 wrap-anywhere">
-                    {c}{" "}
-                    {isArmed ? (
-                      <span className="ml-1.5 text-[13px] font-medium whitespace-nowrap text-background/80">
-                        <span className="pointer-fine:hidden">Tap again to send</span>
-                        <span className="pointer-coarse:hidden">Click or ↵ to send</span>
-                      </span>
-                    ) : (
-                      item.kind === "post" &&
-                      c === item.recommended && (
-                        <span className="ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
-                          Recommended
-                        </span>
-                      )
-                    )}
-                  </span>
-                </Button>
-              );
-            })}
+                </span>
+              </Button>
+            ))}
           </div>
         )}
 
