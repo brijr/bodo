@@ -142,7 +142,8 @@ export function formatPostEvent(p: Post): string {
 
 export function formatReplyEvent(r: Reply): string {
   const ts = ansi.gray(clockNow(r.createdAt));
-  return `  ${ts}  ${ansi.cyan("↳")} ${ansi.bold(r.author)}  ${r.message}`;
+  const audit = [r.postId, r.via || r.source].filter(Boolean).join(" · ");
+  return `  ${ts}  ${ansi.cyan("↳")} ${ansi.bold(r.author)}  ${r.message}  ${ansi.dim(`(${audit})`)}`;
 }
 
 export function formatNeedsYouAlert(item: NeedsYouItem): string {

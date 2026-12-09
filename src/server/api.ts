@@ -41,6 +41,27 @@ function fromBrowser(req: Request): boolean {
   return req.headers.has("sec-fetch-site");
 }
 
+function shortClient(ua: string | null): string {
+  if (!ua) return "";
+  if (/curl\//i.test(ua)) return "curl";
+  if (/bun\//i.test(ua)) return "bun";
+  if (/iphone|ipod/i.test(ua)) return /crios/i.test(ua) ? "iOS Chrome" : "iOS Safari";
+  if (/ipad/i.test(ua)) return "iPadOS Safari";
+  if (/android/i.test(ua)) return "Android";
+  if (/edg\//i.test(ua)) return "Edge";
+  if (/firefox\//i.test(ua)) return "Firefox";
+  if (/chrome\//i.test(ua)) return "Chrome";
+  if (/safari\//i.test(ua)) return "Safari";
+  return ua.split(/\s+/)[0]?.slice(0, 24) || "";
+}
+
+async function describeCaller(req: Request, peer: () => Promise<Peer | null>): Promise<string> {
+  const p = await peer().catch(() => null);
+  const host = p?.name || (writtenInBrowser(req) ? "local" : "");
+  const client = shortClient(req.headers.get("user-agent"));
+  return [host, client].filter(Boolean).join(" · ");
+}
+
 async function readJson<T>(req: Request): Promise<T | null> {
   try {
     return (await req.json()) as T;
@@ -446,6 +467,7 @@ export async function handleApiRequest(
     const checked = validate(body, replyInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
     const reply = checked.value as unknown as Omit<CreateReplyInput, "postId">;
+    const via = await describeCaller(req, peer);
     const result = hub.createReply(
       {
         postId,
@@ -455,7 +477,8 @@ export async function handleApiRequest(
         resolve: reply.resolve,
       },
       // Agents can write as anyone; only what was typed on the board speaks for the human in T3
-      writtenInBrowser(req)
+      writtenInBrowser(req),
+      via
     );
     if (!result) return json({ error: "Post not found" }, 404);
     return json(result.post, 201);

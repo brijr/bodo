@@ -694,7 +694,7 @@ export class BoardHub {
   }
 
   /** `deliver` sends an answer on to the T3 thread or webhook that asked. */
-  createReply(input: CreateReplyInput, deliver = false): { post: Post } | null {
+  createReply(input: CreateReplyInput, deliver = false, via?: string): { post: Post } | null {
     const existing = this.db.getPost(input.postId);
     if (!existing) return null;
     const keepWorking =
@@ -722,7 +722,7 @@ export class BoardHub {
       });
     }
     if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post, res.reply.createdAt);
-    this.emit({ type: "reply", data: res.reply });
+    this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
     return { post: res.post };
   }

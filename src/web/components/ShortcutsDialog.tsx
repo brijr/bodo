@@ -4,8 +4,8 @@ import { Kbd } from "./ui/kbd";
 
 const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["j", "k"], "Next / previous item"],
-  [["1", "–", "9"], "Pick an answer, or tick one when several can be picked"],
-  [["Enter"], "Send the ticked answers"],
+  [["1", "–", "9"], "Select an answer"],
+  [["Enter"], "Confirm selected answer"],
   [["r"], "Reply"],
   [["e"], "Dismiss a question or complete a task"],
   [["o"], "Open or close details"],

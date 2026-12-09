@@ -9,6 +9,8 @@ export interface Reply {
   author: string;
   source: PostSource;
   message: string;
+  /** Caller device/client summary for hub audit logs (not stored in SQLite). */
+  via?: string;
 }
 
 /** A picture attached to a post, served at `/api/images/<id>`. */
