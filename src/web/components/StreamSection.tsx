@@ -432,12 +432,26 @@ export function StreamSection({
       ) : (
         <>
           {stuck.length > 0 && (
-            <h2 data-motion="h:not-picked-up" className="mb-2 text-[13px] font-medium text-muted-foreground">
-              Answers not delivered
-            </h2>
+            <div className="mb-8">
+              <h2 data-motion="h:not-picked-up" className="mb-2 text-[13px] font-medium text-muted-foreground">
+                Answers not delivered
+              </h2>
+              <div className="overflow-hidden rounded-2xl bg-card shadow-(--elevation-card)">
+                {stuck.map((p, idx) => (
+                  <React.Fragment key={p.id}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none ml-10 h-(--border-hairline) bg-border/75"
+                      />
+                    )}
+                    {renderPost(p, true)}
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
           )}
-          {stuck.map((p) => renderPost(p, false))}
-          <div className={cn("mb-2 flex flex-wrap items-center justify-between gap-2", stuck.length > 0 && "mt-6")}>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2
                 id="updates"
