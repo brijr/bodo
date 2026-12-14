@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppState, NewTaskInput, Question, Task } from "@shared/types";
+import type { AppState, NewTaskInput, Question, Task, TmuxStatus } from "@shared/types";
 import { api, errorMessage } from "./api";
 import { CommandCenter } from "./components/CommandCenter";
 import { NewTaskModal } from "./components/NewTaskModal";
@@ -13,6 +13,15 @@ type Page = { kind: "cc" } | { kind: "project"; projectId: string };
 type View = Page | { kind: "task"; taskId: string; from: Page };
 
 const QUESTION_POLL_MS = 5000;
+const TMUX_NOTICE_KEY = "bodo.tmuxNoticeDismissed";
+
+function tmuxNoticeDismissed(): boolean {
+  try {
+    return localStorage.getItem(TMUX_NOTICE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function App() {
   const [state, setState] = useState<AppState>({ projects: [], tasks: [] });
@@ -21,6 +30,11 @@ export function App() {
   const [sessionTaskId, setSessionTaskId] = useState<string | null>(null);
   const [newTaskFor, setNewTaskFor] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [tmux, setTmux] = useState<TmuxStatus | null>(null);
+  const [tmuxDismissed, setTmuxDismissed] = useState(tmuxNoticeDismissed);
+  const [updateReady, setUpdateReady] = useState(false);
+
+  useEffect(() => api.onUpdateReady(() => setUpdateReady(true)), []);
 
   const reload = useCallback(() => void api.getState().then(setState), []);
 
@@ -28,6 +42,19 @@ export function App() {
     reload();
     return api.onStateChanged(reload);
   }, [reload]);
+
+  useEffect(() => {
+    void api.tmuxStatus().then(setTmux);
+  }, []);
+
+  const dismissTmuxNotice = (): void => {
+    setTmuxDismissed(true);
+    try {
+      localStorage.setItem(TMUX_NOTICE_KEY, "1");
+    } catch {
+      return;
+    }
+  };
 
   useEffect(() => {
     const load = (): void => void api.questions().then(setQuestions);
@@ -67,6 +94,12 @@ export function App() {
   const answer = (question: Question, message: string): void => {
     setQuestions((qs) => qs.filter((q) => q.id !== question.id));
     guard(api.answer(question.id, message));
+    // An idle task agent only sees Bodo replies when it next reads the board, so also type the answer into its terminal.
+    const agentTask = question.branch ? state.tasks.find((t) => t.branch === question.branch && t.status !== "done") : undefined;
+    if (agentTask) {
+      api.writeSession(agentTask.id, message);
+      window.setTimeout(() => api.writeSession(agentTask.id, "\r"), 150);
+    }
   };
 
   const addProject = (): void =>
@@ -92,7 +125,7 @@ export function App() {
           <Sidebar
             projects={state.projects}
             tasks={state.tasks}
-            waiting={questions.length}
+            waiting={questions.length + state.tasks.filter((t) => t.status === "progress" && t.waitingForUser).length}
             active={page}
             onCommandCenter={() => setView({ kind: "cc" })}
             onProject={(projectId) => setView({ kind: "project", projectId })}
@@ -100,6 +133,20 @@ export function App() {
           />
         )}
         <div className="main">
+          {tmux && !tmux.available && !tmuxDismissed && (
+            <div className="row notice" style={{ gap: 12, padding: "10px 32px", borderBottom: "1px solid var(--border)" }}>
+              <span className="grow">
+                tmux is not installed, so task agents stop when Bodo quits. Install it to keep them running in the background:{" "}
+                <code>{tmux.installCommand}</code>, then restart Bodo.
+              </span>
+              <button className="btn small" onClick={() => void navigator.clipboard.writeText(tmux.installCommand)}>
+                Copy command
+              </button>
+              <button className="btn small ghost" onClick={dismissTmuxNotice}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {error && (
             <div className="row error" style={{ gap: 12, padding: "10px 32px", borderBottom: "1px solid var(--border)" }}>
               <span className="grow">{error}</span>
@@ -145,6 +192,26 @@ export function App() {
         </div>
       </div>
       <TerminalDock task={sessionTask} project={projectFor(sessionTask)} onBackToPm={() => setSessionTaskId(null)} onStart={handlers.onStart} />
+      {updateReady && (
+        <div className="modal-backdrop">
+          <div className="modal" role="dialog" aria-labelledby="update-title">
+            <div id="update-title" style={{ fontWeight: 600, fontSize: 15 }}>
+              Restart Bodo to load the new version
+            </div>
+            <div className="muted" style={{ lineHeight: "20px" }}>
+              A newer build of Bodo is ready. Task agents keep running through the restart; the PM chat starts fresh.
+            </div>
+            <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn ghost" onClick={() => setUpdateReady(false)}>
+                Later
+              </button>
+              <button className="btn primary" autoFocus onClick={() => api.restartApp()}>
+                Restart now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {newTaskFor !== undefined && (
         <NewTaskModal projects={state.projects} defaultProjectId={newTaskFor} onCancel={() => setNewTaskFor(undefined)} onCreate={createTask} />
       )}

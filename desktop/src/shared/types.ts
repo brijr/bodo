@@ -16,6 +16,8 @@ export interface Task {
   status: TaskStatus;
   branch: string | null;
   worktreePath: string | null;
+  /** A running agent stopped to ask a question or is waiting on a permission prompt. */
+  waitingForUser?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -87,6 +89,11 @@ export interface TaskFiles {
 
 export const PM_SESSION_ID = "pm";
 
+export interface TmuxStatus {
+  available: boolean;
+  installCommand: string;
+}
+
 export interface BodoApi {
   getState(): Promise<AppState>;
   addProject(): Promise<Project | null>;
@@ -110,10 +117,16 @@ export interface BodoApi {
   questions(): Promise<Question[]>;
   answer(questionId: string, message: string): Promise<void>;
   ensurePmSession(): Promise<void>;
+  tmuxStatus(): Promise<TmuxStatus>;
   attachSession(sessionId: string): Promise<{ buffer: string; running: boolean }>;
   writeSession(sessionId: string, data: string): void;
   resizeSession(sessionId: string, cols: number, rows: number): void;
+  pathForFile(file: File): string;
+  saveClipboardImage(): Promise<string | null>;
   onSessionData(listener: (sessionId: string, data: string) => void): () => void;
   onSessionExit(listener: (sessionId: string) => void): () => void;
   onStateChanged(listener: () => void): () => void;
+  /** Fires when a newer build of Bodo is on disk than the one running. */
+  onUpdateReady(listener: () => void): () => void;
+  restartApp(): void;
 }

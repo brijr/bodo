@@ -64,6 +64,7 @@ export function ProjectBoard({ project, tasks, onNewTask, onRemove, handlers }: 
                       <span className="dim grow" style={{ fontSize: 12 }}>
                         {timeAgo(task.updatedAt)}
                       </span>
+                      {task.status === "progress" && task.waitingForUser && <span className="badge">Needs you</span>}
                       <TaskActions task={task} handlers={handlers} />
                     </div>
                   </div>

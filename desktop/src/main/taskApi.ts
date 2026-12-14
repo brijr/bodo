@@ -1,11 +1,12 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { NewTaskInput, TaskStatus } from "@shared/types";
 import type { Store } from "./store";
-import type { Tasks } from "./tasks";
+import type { AgentEvent, Tasks } from "./tasks";
 
-export const TASK_API_PORT = 4777;
+export const TASK_API_PORT = Number(process.env.BODO_TASK_API_PORT) || 4777;
 
 const STATUSES: TaskStatus[] = ["todo", "progress", "review", "done"];
+const AGENT_EVENTS: AgentEvent[] = ["stop", "notification", "prompt", "activity"];
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
@@ -126,6 +127,11 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       if (parts[0] === "tasks" && parts[1] && parts[2] === "start" && req.method === "POST") {
         return send(200, await tasks.start(parts[1]));
       }
+      if (parts[0] === "tasks" && parts[1] && parts[2] === "agent-event" && req.method === "POST") {
+        const event = (await readJson(req)).event as AgentEvent;
+        if (!AGENT_EVENTS.includes(event)) return send(400, { error: `event must be one of ${AGENT_EVENTS.join(", ")}` });
+        return send(200, tasks.agentEvent(parts[1], event));
+      }
       if (parts[0] === "tasks" && parts[1] && !parts[2] && req.method === "PATCH") {
         const body = await readJson(req);
         const status = body.status as TaskStatus;
@@ -137,6 +143,7 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       return send(500, { error: error instanceof Error ? error.message : String(error) });
     }
   });
+  server.on("error", (error) => console.error(`Task API could not listen on port ${TASK_API_PORT}`, error));
   server.listen(TASK_API_PORT, "127.0.0.1");
   return server;
 }
@@ -147,10 +154,11 @@ You help them plan and track work across their projects, and you create tasks fo
 The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
 - GET /projects  → the projects (repo folders) the user added, with ids
 - POST /projects  {"path","name"}  → add a git repo folder as a project (absolute path; name optional)
-- GET /tasks[?projectId=...]  → tasks with status todo | progress | review | done and their git branch
+- GET /tasks[?projectId=...]  → tasks with status todo | progress | review | done, their git branch, and waitingForUser (true when a running agent stopped to ask the user something)
 - POST /tasks  {"projectId","title","prompt","start"}  → create a task. "start": true immediately starts a Claude Code agent on its own branch; leave it false for tasks the user will do or start later.
 - POST /tasks/<id>/start  → start an agent on an existing task
 - PATCH /tasks/<id>  {"status"}  → move a task
+- POST /tasks/<id>/agent-event  {"event": "stop" | "notification" | "prompt" | "activity"}  → used by task agents' Claude Code hooks to flag when they are waiting on the user (you don't need to call it)
 - GET /tasks/<id>/files  → the task's folder, instructions.md path, attached files and links
 - POST /tasks/<id>/files  multipart/form-data (curl -F file=@/path) or {"path"}  → attach a file (copied into the task folder)
 - POST /tasks/<id>/links  {"title","url"}  → attach a link (DELETE with {"url"} removes it)

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type { BodoApi } from "@shared/types";
 
 function subscribe<Args extends unknown[]>(channel: string, listener: (...args: Args) => void): () => void {
@@ -30,12 +30,17 @@ const api: BodoApi = {
   questions: () => ipcRenderer.invoke("questions:list"),
   answer: (questionId, message) => ipcRenderer.invoke("questions:answer", questionId, message),
   ensurePmSession: () => ipcRenderer.invoke("pm:ensure"),
+  tmuxStatus: () => ipcRenderer.invoke("tmux:status"),
   attachSession: (sessionId) => ipcRenderer.invoke("session:attach", sessionId),
   writeSession: (sessionId, data) => ipcRenderer.send("session:write", sessionId, data),
   resizeSession: (sessionId, cols, rows) => ipcRenderer.send("session:resize", sessionId, cols, rows),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  saveClipboardImage: () => ipcRenderer.invoke("clipboard:save-image"),
   onSessionData: (listener) => subscribe<[string, string]>("session:data", listener),
   onSessionExit: (listener) => subscribe<[string]>("session:exit", listener),
   onStateChanged: (listener) => subscribe<[]>("state:changed", listener),
+  onUpdateReady: (listener) => subscribe<[]>("app:update-ready", listener),
+  restartApp: () => ipcRenderer.send("app:restart"),
 };
 
 contextBridge.exposeInMainWorld("bodo", api);

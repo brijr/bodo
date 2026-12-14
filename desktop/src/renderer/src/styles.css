@@ -109,6 +109,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .terminal-head { display: flex; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); color: var(--muted); font-size: 12px; font-family: var(--mono); }
 .terminal-body { height: 240px; padding: 6px 4px 4px 12px; }
 .terminal-body .xterm { height: 100%; }
+.terminal-drop { border-radius: 4px; outline: 1px dashed transparent; outline-offset: 2px; transition: outline-color 120ms, background 120ms; }
+.terminal-drop.dragging { outline-color: var(--blue); background: rgba(111, 168, 255, 0.06); }
 .terminal-note { height: 240px; display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--dim); font-size: 13px; }
 
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 10; }
@@ -117,6 +119,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .field input, .field textarea, .field select { background: #0b0b0b; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 10px; color: var(--fg); outline: none; font-size: 14px; }
 .field textarea { min-height: 110px; resize: vertical; }
 .error { color: var(--red); font-size: 13px; }
+.notice { color: var(--muted); font-size: 13px; }
+.notice code { color: var(--fg); background: var(--panel); padding: 1px 6px; border-radius: 5px; }
 
 .select { position: relative; }
 .select-trigger { width: 100%; display: flex; align-items: center; gap: 10px; background: #0b0b0b; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 12px; color: var(--fg); font-size: 14px; cursor: pointer; text-align: left; }
