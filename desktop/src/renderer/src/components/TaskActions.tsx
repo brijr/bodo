@@ -25,15 +25,15 @@ export function TaskActions({ task, handlers, showView = true }: { task: Task; h
   }
   return (
     <>
-      {task.status === "review" && (
-        <button className="btn small" onClick={() => handlers.onDone(task)}>
-          Done
-        </button>
-      )}
       <TaskFilesButton task={task} />
       {showView && task.branch && (
         <button className="btn small" onClick={() => handlers.onView(task)}>
           View
+        </button>
+      )}
+      {task.status === "review" && (
+        <button className="btn small" onClick={() => handlers.onDone(task)}>
+          Done
         </button>
       )}
       {showView && task.status === "done" && (
