@@ -10,6 +10,7 @@ interface Props {
   questions: Question[];
   onAnswer: (question: Question, message: string) => void;
   onNewTask: () => void;
+  onRestore: (task: Task) => void;
   handlers: TaskHandlers;
 }
 
@@ -88,9 +89,12 @@ function WaitingTaskCard({ task, project, onOpen }: { task: Task; project: Proje
   );
 }
 
-export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask, handlers }: Props) {
+export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask, onRestore, handlers }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>({ todo: true, progress: true, review: true, done: false });
+  const [showHistory, setShowHistory] = useState(false);
   const projectById = new Map(projects.map((p) => [p.id, p]));
+  const boardTasks = tasks.filter((t) => !t.archivedAt);
+  const archived = tasks.filter((t) => t.archivedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   // Agents asking in their terminal, unless they already asked the same thing on the Bodo board.
   const askedOnBoard = new Set(questions.map((q) => q.branch).filter(Boolean));
   const waitingTasks = tasks.filter((t) => t.status === "progress" && t.waitingForUser && !(t.branch && askedOnBoard.has(t.branch)));
@@ -119,7 +123,7 @@ export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask,
 
       <div className="stack" style={{ gap: 8 }}>
         {SECTIONS.map((section) => {
-          const items = tasks
+          const items = boardTasks
             .filter((t) => section.statuses.includes(t.status))
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           const isOpen = open[section.key] ?? false;
@@ -162,6 +166,45 @@ export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask,
                       </span>
                       <span className="row" style={{ gap: 6, width: 170, justifyContent: "flex-end" }}>
                         <TaskActions task={task} handlers={handlers} />
+                      </span>
+                    </div>
+                  );
+                })}
+              {isOpen && section.key === "done" && archived.length > 0 && (
+                <div className="empty row" style={{ gap: 8 }}>
+                  <button className="history-toggle row" style={{ gap: 6 }} onClick={() => setShowHistory(!showHistory)}>
+                    <ChevronIcon open={showHistory} size={12} />
+                    History · {archived.length} removed from board
+                  </button>
+                </div>
+              )}
+              {isOpen &&
+                section.key === "done" &&
+                showHistory &&
+                archived.map((task) => {
+                  const project = projectById.get(task.projectId);
+                  return (
+                    <div key={task.id} className="task-row" style={{ opacity: 0.75 }}>
+                      <span className="grow ellipsis" style={{ userSelect: "text" }}>
+                        {task.title}
+                      </span>
+                      <span className="row muted" style={{ gap: 6, fontSize: 12, width: 150 }}>
+                        <span className="swatch" style={{ background: project?.color, width: 8, height: 8 }} />
+                        <span className="ellipsis">{project?.name}</span>
+                      </span>
+                      <span className="branch ellipsis" style={{ width: 260 }}>
+                        {task.branch && <BranchIcon style={{ flexShrink: 0 }} />}
+                        <span className="ellipsis" style={{ userSelect: "text" }}>
+                          {task.branch ?? ""}
+                        </span>
+                      </span>
+                      <span className="dim" style={{ fontSize: 12, width: 130, textAlign: "right" }} title={new Date(task.updatedAt).toLocaleString()}>
+                        done · {timeAgo(task.updatedAt)}
+                      </span>
+                      <span className="row" style={{ gap: 6, width: 170, justifyContent: "flex-end" }}>
+                        <button className="btn small" onClick={() => onRestore(task)}>
+                          Restore
+                        </button>
                       </span>
                     </div>
                   );

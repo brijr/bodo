@@ -107,6 +107,7 @@ function registerIpc(): void {
   ipcMain.handle("task:create", (_e, input: NewTaskInput) => tasks.create(input));
   ipcMain.handle("task:start", (_e, taskId: string) => tasks.start(taskId));
   ipcMain.handle("task:status", (_e, taskId: string, status: TaskStatus) => tasks.setStatus(taskId, status));
+  ipcMain.handle("task:archive", (_e, taskId: string, archived: boolean) => tasks.setArchived(taskId, archived));
   ipcMain.handle("task:delete", (_e, taskId: string) => tasks.remove(taskId));
   ipcMain.handle("task:changes", (_e, taskId: string) => {
     const wt = tasks.worktree(taskId);

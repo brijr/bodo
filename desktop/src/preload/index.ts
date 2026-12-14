@@ -14,6 +14,7 @@ const api: BodoApi = {
   createTask: (input) => ipcRenderer.invoke("task:create", input),
   startTask: (taskId) => ipcRenderer.invoke("task:start", taskId),
   setTaskStatus: (taskId, status) => ipcRenderer.invoke("task:status", taskId, status),
+  setTaskArchived: (taskId, archived) => ipcRenderer.invoke("task:archive", taskId, archived),
   deleteTask: (taskId) => ipcRenderer.invoke("task:delete", taskId),
   changes: (taskId) => ipcRenderer.invoke("task:changes", taskId),
   fileDiff: (taskId, path) => ipcRenderer.invoke("task:diff", taskId, path),

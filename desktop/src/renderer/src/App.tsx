@@ -79,6 +79,7 @@ export function App() {
       setSessionTaskId(task.id);
     },
     onDone: (task) => guard(api.setTaskStatus(task.id, "done")),
+    onArchive: (task) => guard(api.setTaskArchived(task.id, true)),
   };
 
   const createTask = async (input: NewTaskInput): Promise<void> => {
@@ -115,6 +116,7 @@ export function App() {
   const projectFor = (task: Task | null) => (task ? (state.projects.find((p) => p.id === task.projectId) ?? null) : null);
   const backLabelFor = (from: Page): string =>
     from.kind === "cc" ? "Command Center" : (state.projects.find((p) => p.id === from.projectId)?.name ?? "Back");
+  const boardTasks = state.tasks.filter((t) => !t.archivedAt);
   const boardProject = view.kind === "project" ? state.projects.find((p) => p.id === view.projectId) : undefined;
 
   return (
@@ -124,7 +126,7 @@ export function App() {
         {view.kind !== "task" && (
           <Sidebar
             projects={state.projects}
-            tasks={state.tasks}
+            tasks={boardTasks}
             waiting={questions.length + state.tasks.filter((t) => t.status === "progress" && t.waitingForUser).length}
             active={page}
             onCommandCenter={() => setView({ kind: "cc" })}
@@ -169,7 +171,7 @@ export function App() {
               {view.kind === "project" && boardProject ? (
                 <ProjectBoard
                   project={boardProject}
-                  tasks={state.tasks.filter((t) => t.projectId === boardProject.id)}
+                  tasks={boardTasks.filter((t) => t.projectId === boardProject.id)}
                   onNewTask={() => setNewTaskFor(boardProject.id)}
                   onRemove={() => {
                     guard(api.removeProject(boardProject.id));
@@ -184,6 +186,7 @@ export function App() {
                   questions={questions}
                   onAnswer={answer}
                   onNewTask={() => setNewTaskFor(null)}
+                  onRestore={(task) => guard(api.setTaskArchived(task.id, false))}
                   handlers={handlers}
                 />
               )}

@@ -62,6 +62,11 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--fg); background: var(--panel); }
 .btn:disabled { opacity: 0.5; cursor: default; }
+.remove-btn { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 0; background: transparent; color: var(--dim); opacity: 0; transition: opacity 0.12s; }
+.remove-btn:hover { color: var(--fg); background: var(--raised); }
+.task-row:hover .remove-btn, .card:hover .remove-btn, .remove-btn:focus-visible { opacity: 1; }
+.history-toggle { border: 0; background: transparent; cursor: pointer; color: var(--muted); font-size: 12px; padding: 0; }
+.history-toggle:hover { color: var(--fg); }
 
 .question { background: #1d1608; border: 1px solid rgba(232, 176, 74, 0.35); border-radius: 12px; padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .question .choice.rec { border-color: rgba(255, 255, 255, 0.45); }

@@ -68,6 +68,12 @@ export const PlusIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const XIcon = (p: IconProps) => (
+  <Svg size={12} {...p}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </Svg>
+);
+
 export const FileIcon = (p: IconProps) => (
   <Svg size={14} {...p}>
     <path d="M7 3h7l4 4v14H7z" />

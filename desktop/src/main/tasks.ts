@@ -170,7 +170,15 @@ export class Tasks {
   }
 
   setStatus(taskId: string, status: TaskStatus): Task {
-    return this.store.updateTask(taskId, { status, waitingForUser: false });
+    // A task moved back out of done belongs on the board again.
+    return this.store.updateTask(taskId, status === "done" ? { status, waitingForUser: false } : { status, waitingForUser: false, archivedAt: undefined });
+  }
+
+  /** Soft delete: hides a done task from the board but keeps the record, branch and worktree. */
+  setArchived(taskId: string, archived: boolean): Task {
+    const task = this.store.task(taskId);
+    if (archived && task.status !== "done") throw new Error("Only done tasks can be removed from the board.");
+    return this.store.updateTask(taskId, { archivedAt: archived ? new Date().toISOString() : undefined }, { touch: false });
   }
 
   /** Claude Code hook events from a task agent (see installAgentHooks). */
