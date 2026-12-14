@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
 import { PM_SESSION_ID, type NewTaskInput, type TaskStatus } from "@shared/types";
 import { answerQuestion, fetchQuestions } from "./bodo";
 import * as git from "./git";
@@ -32,7 +33,29 @@ function safeRelative(path: string): string {
   return path;
 }
 
+async function saveClipboardImage(): Promise<string | null> {
+  // Electron 45 replaced clipboard.readImage() with the async ClipboardItem API.
+  const items = await clipboard.read();
+  const item = items.find((entry) => entry.types.includes("image/png")) ?? items.find((entry) => entry.types.some((type) => type.startsWith("image/")));
+  if (!item) return null;
+  const type = item.types.includes("image/png") ? "image/png" : item.types.find((t) => t.startsWith("image/"))!;
+  const blob = await item.getType(type);
+  if (!(blob instanceof Blob)) return null;
+  let png: Buffer = Buffer.from(await blob.arrayBuffer());
+  if (type !== "image/png") {
+    const image = nativeImage.createFromBuffer(png);
+    if (image.isEmpty()) return null;
+    png = image.toPNG();
+  }
+  const dir = join(tmpdir(), "bodo-screenshots");
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}.png`);
+  await writeFile(path, png);
+  return path;
+}
+
 function registerIpc(): void {
+  ipcMain.handle("clipboard:save-image", () => saveClipboardImage());
   ipcMain.handle("state:get", () => store.snapshot());
   ipcMain.handle("project:add", async () => {
     if (!window) return null;
