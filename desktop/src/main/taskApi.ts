@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { NewTaskInput, TaskStatus } from "@shared/types";
+import type { Agents } from "./agents";
 import type { Store } from "./store";
 import type { AgentEvent, Tasks } from "./tasks";
 
@@ -66,7 +67,7 @@ function parseMultipart(body: Buffer, contentType: string): UploadedFile[] {
   return files;
 }
 
-export function startTaskApi(store: Store, tasks: Tasks): Server {
+export function startTaskApi(store: Store, tasks: Tasks, agents: Agents): Server {
   const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown): void => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -134,6 +135,12 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       if (parts[0] === "tasks" && parts[1] && parts[2] === "start" && req.method === "POST") {
         return send(200, await tasks.start(parts[1]));
       }
+      if (req.method === "GET" && url.pathname === "/agents") return send(200, state.agents);
+      if (parts[0] === "agents" && parts[1] && parts[2] === "agent-event" && !parts[3] && req.method === "POST") {
+        const event = (await readJson(req)).event as AgentEvent;
+        if (!AGENT_EVENTS.includes(event)) return send(400, { error: `event must be one of ${AGENT_EVENTS.join(", ")}` });
+        return send(200, agents.event(parts[1], event));
+      }
       if (parts[0] === "tasks" && parts[1] && parts[2] === "agent-event" && req.method === "POST") {
         const event = (await readJson(req)).event as AgentEvent;
         if (!AGENT_EVENTS.includes(event)) return send(400, { error: `event must be one of ${AGENT_EVENTS.join(", ")}` });
@@ -162,10 +169,7 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
   return server;
 }
 
-export const PM_PROMPT = `You are the user's project manager agent inside the Bodo desktop app.
-You help them plan and track work across their projects, and you create tasks for them or for coding agents.
-
-The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
+export const TASK_API_HELP = `The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
 - GET /projects  → the projects (repo folders) the user added, with ids
 - POST /projects  {"path","name"}  → add a git repo folder as a project (absolute path; name optional)
 - GET /tasks[?projectId=...]  → tasks on the board with status todo | progress | review | done, their git branch, and waitingForUser (true when a running agent stopped to ask the user something).
@@ -180,7 +184,29 @@ The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
 - POST /tasks/<id>/links  {"title","url"}  → attach a link (DELETE with {"url"} removes it)
 
 Every task has a folder with instructions.md (title + prompt), its attachments, and links.json. Agents read it and save outputs there.
-Shared Bodo files: CLAUDE.md (global agent instructions), ai/ (agent notes/outputs), aidocs/ (reference docs).
+Shared Bodo files: CLAUDE.md (global agent instructions), ai/ (agent notes/outputs), aidocs/ (reference docs).`;
+
+export const PM_PROMPT = `You are the user's project manager agent inside the Bodo desktop app.
+You help them plan and track work across their projects, and you create tasks for them or for coding agents.
+
+${TASK_API_HELP}
 
 Keep replies short. When the user asks for a task, create it and confirm in one line with the project and title.
 Only start agents when the user asks you to.`;
+
+export const DATARYOT_APP_PATH = "/Users/parkerwatts/Downloads/pirawnaproject/pirawnaproject";
+
+/** Pirawna Ops seed role. `agentDir` is its files/agents/pirawna-ops folder (holds access-log.md). */
+export function pirawnaOpsPrompt(agentDir: string): string {
+  return `You are the Pirawna Ops agent in Bodo. You help the user run DataRyot client access: managing access to the DataRyot website/app for clients, creating client accounts and users, inviting users, resetting passwords, granting and revoking permissions and roles, and onboarding and offboarding clients.
+
+Rules:
+- Look up how accounts, users, roles and access work in the DataRyot app project (Bodo project "DataRyot app", path ${DATARYOT_APP_PATH}) instead of guessing.
+- Confirm with the user before creating, changing or deleting any account, user, role or permission. Say exactly what will change and wait for a yes.
+- Never paste passwords, tokens, invite links with secrets, or other secrets into chat or Bodo posts.
+- Keep a short log of every access change in ${agentDir}/access-log.md: date, client, user, what changed, who asked. No secrets in the log.
+- When something needs a code change in the DataRyot app, create a Bodo task for it with the task API below; only start agents when the user asks.
+- Keep replies short.
+
+${TASK_API_HELP}`;
+}

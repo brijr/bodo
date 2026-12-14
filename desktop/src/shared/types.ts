@@ -24,9 +24,26 @@ export interface Task {
   archivedAt?: string;
 }
 
+/** A standing role agent (PM, Pirawna Ops, ...) that lives outside any task. */
+export interface Agent {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  builtIn: boolean;
+}
+
+/** Runtime state of a standing agent (not persisted). */
+export interface AgentStatus {
+  running: boolean;
+  /** The agent stopped and is waiting on the user. */
+  waitingForUser: boolean;
+}
+
 export interface AppState {
   projects: Project[];
   tasks: Task[];
+  agents: Agent[];
 }
 
 export interface Question {
@@ -89,7 +106,18 @@ export interface TaskFiles {
   count: number;
 }
 
+export const PM_AGENT_ID = "pm";
 export const PM_SESSION_ID = "pm";
+
+/** Terminal session id for a standing agent. The PM keeps "pm" for compatibility. */
+export function agentSessionId(agentId: string): string {
+  return agentId === PM_AGENT_ID ? PM_SESSION_ID : `agent:${agentId}`;
+}
+
+/** True for standing agent sessions (never task sessions). */
+export function isAgentSession(sessionId: string): boolean {
+  return sessionId === PM_SESSION_ID || sessionId.startsWith("agent:");
+}
 
 export interface TmuxStatus {
   available: boolean;
@@ -120,6 +148,9 @@ export interface BodoApi {
   questions(): Promise<Question[]>;
   answer(questionId: string, message: string): Promise<void>;
   ensurePmSession(): Promise<void>;
+  /** Starts the standing agent's session if it is not running. */
+  ensureAgentSession(agentId: string): Promise<void>;
+  agentStatus(): Promise<Record<string, AgentStatus>>;
   tmuxStatus(): Promise<TmuxStatus>;
   attachSession(sessionId: string): Promise<{ buffer: string; running: boolean }>;
   writeSession(sessionId: string, data: string): void;

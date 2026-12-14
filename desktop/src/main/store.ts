@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AppState, Project, Task } from "@shared/types";
+import type { Agent, AppState, Project, Task } from "@shared/types";
 
 const PROJECT_COLORS = ["#6fa8ff", "#4cd08a", "#e8b04a", "#b78cff", "#ff8a7f", "#5fd4d4", "#a0a0a0"];
 
@@ -13,9 +13,9 @@ export class Store {
   }
 
   private load(): AppState {
-    if (!existsSync(this.file)) return { projects: [], tasks: [] };
+    if (!existsSync(this.file)) return { projects: [], tasks: [], agents: [] };
     const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AppState>;
-    return { projects: parsed.projects ?? [], tasks: parsed.tasks ?? [] };
+    return { projects: parsed.projects ?? [], tasks: parsed.tasks ?? [], agents: parsed.agents ?? [] };
   }
 
   private save(): void {
@@ -58,6 +58,20 @@ export class Store {
   removeProject(id: string): void {
     this.state.projects = this.state.projects.filter((p) => p.id !== id);
     this.state.tasks = this.state.tasks.filter((t) => t.projectId !== id);
+    this.save();
+  }
+
+  agent(id: string): Agent {
+    const agent = this.state.agents.find((a) => a.id === id);
+    if (!agent) throw new Error(`Unknown agent ${id}`);
+    return agent;
+  }
+
+  /** Adds any of these agents that are missing (by id); existing ones are left as the user has them. */
+  seedAgents(agents: Agent[]): void {
+    const missing = agents.filter((a) => !this.state.agents.some((existing) => existing.id === a.id));
+    if (!missing.length) return;
+    this.state.agents.push(...missing);
     this.save();
   }
 

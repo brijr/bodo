@@ -1,15 +1,15 @@
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
-import { PM_SESSION_ID, type NewTaskInput, type TaskLink, type TaskStatus } from "@shared/types";
+import { isAgentSession, PM_AGENT_ID, PM_SESSION_ID, type NewTaskInput, type TaskLink, type TaskStatus } from "@shared/types";
+import { Agents } from "./agents";
 import { answerQuestion, fetchQuestions } from "./bodo";
 import { BodoFiles } from "./files";
 import * as git from "./git";
 import { Sessions } from "./sessions";
 import { Store } from "./store";
-import { PM_PROMPT, startTaskApi } from "./taskApi";
+import { startTaskApi } from "./taskApi";
 import { Tasks } from "./tasks";
 import { Tmux } from "./tmux";
 
@@ -26,13 +26,17 @@ const sessions = new Sessions(
   (id, data) => send("session:data", id, data),
   (id) => {
     send("session:exit", id);
-    if (id !== PM_SESSION_ID) tasks.sessionEnded(id);
+    // Standing agents (PM, Pirawna Ops, ...) never move tasks; only task sessions go to review.
+    if (isAgentSession(id)) agents.sessionEnded(id === PM_SESSION_ID ? PM_AGENT_ID : id.slice("agent:".length));
+    else tasks.sessionEnded(id);
   },
   tmux,
 );
 const files = new BodoFiles(join(app.getPath("userData"), "files"));
 const tasks = new Tasks(store, sessions, join(app.getPath("userData"), "worktrees"), files);
+const agents = new Agents(store, sessions, files.root, app.getPath("userData"));
 store.onChange(() => send("state:changed"));
+agents.onChange(() => send("state:changed"));
 
 function safeRelative(path: string): string {
   if (path.startsWith("/") || path.split("/").includes("..")) throw new Error("Invalid path");
@@ -146,15 +150,9 @@ function registerIpc(): void {
   ipcMain.handle("attachments:reveal", (_e, taskId: string) => shell.showItemInFolder(tasks.attachments(taskId).instructions));
   ipcMain.handle("questions:list", () => fetchQuestions());
   ipcMain.handle("questions:answer", (_e, id: string, message: string) => answerQuestion(id, message));
-  ipcMain.handle("pm:ensure", () => {
-    const pmDir = join(app.getPath("userData"), "pm");
-    mkdirSync(pmDir, { recursive: true });
-    sessions.spawn(PM_SESSION_ID, {
-      cwd: pmDir,
-      command: 'exec claude --append-system-prompt "$BODO_PM_PROMPT"',
-      env: { BODO_PM_PROMPT: PM_PROMPT },
-    });
-  });
+  ipcMain.handle("pm:ensure", () => agents.ensure(PM_AGENT_ID));
+  ipcMain.handle("agent:ensure", (_e, agentId: string) => agents.ensure(agentId));
+  ipcMain.handle("agent:status", () => agents.status());
   ipcMain.handle("tmux:status", () => ({ available: tmux !== null, installCommand: "brew install tmux" }));
   ipcMain.handle("session:attach", (_e, id: string) => sessions.attach(id));
   ipcMain.on("session:write", (_e, id: string, data: string) => sessions.write(id, data));
@@ -191,9 +189,10 @@ function createWindow(): void {
 app.whenReady().then(() => {
   if (!app.isPackaged) app.dock?.setIcon(join(__dirname, "../../build/icon.png"));
   files.ensureShared();
+  agents.ensureBuiltIns();
   files.backfill(store.snapshot().tasks);
   registerIpc();
-  startTaskApi(store, tasks);
+  startTaskApi(store, tasks, agents);
   void tasks.reconnect().catch((error: unknown) => console.error("Could not reconnect to task agents", error));
   createWindow();
   watchForNewBuild();

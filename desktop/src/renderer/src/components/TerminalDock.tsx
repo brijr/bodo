@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { PM_SESSION_ID, type Project, type Task } from "@shared/types";
+import { agentSessionId, type Agent, type Project, type Task } from "@shared/types";
 import { api } from "../api";
 import { Terminal } from "./Terminal";
 
 interface Props {
   task: Task | null;
   project: Project | null;
-  onBackToPm: () => void;
+  /** The standing agent shown when no task terminal is open. */
+  agent: Agent | null;
+  onBackToAgent: () => void;
   onStart: (task: Task) => void;
 }
 
@@ -19,12 +21,14 @@ function savedHeight(): number {
   return saved >= MIN_HEIGHT ? saved : 240;
 }
 
-export function TerminalDock({ task, project, onBackToPm, onStart }: Props) {
+export function TerminalDock({ task, project, agent, onBackToAgent, onStart }: Props) {
   const [open, setOpen] = useState(true);
   const [height, setHeight] = useState(savedHeight);
   const [dragging, setDragging] = useState(false);
   const [running, setRunning] = useState(true);
-  const sessionId = task ? task.id : PM_SESSION_ID;
+  const agentId = agent?.id ?? "pm";
+  const agentName = agent?.name ?? "PM agent";
+  const sessionId = task ? task.id : agentSessionId(agentId);
   const started = !task || task.status !== "todo";
 
   useEffect(() => {
@@ -35,7 +39,7 @@ export function TerminalDock({ task, project, onBackToPm, onStart }: Props) {
       });
     };
     if (task) refresh();
-    else void api.ensurePmSession().then(refresh);
+    else void api.ensureAgentSession(agentId).then(refresh);
     const offExit = api.onSessionExit((id) => {
       if (id === sessionId) setRunning(false);
     });
@@ -45,7 +49,7 @@ export function TerminalDock({ task, project, onBackToPm, onStart }: Props) {
       offExit();
       offState();
     };
-  }, [sessionId, task]);
+  }, [sessionId, task, agentId]);
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault();
@@ -71,7 +75,7 @@ export function TerminalDock({ task, project, onBackToPm, onStart }: Props) {
 
   const restart = (): void => {
     if (task) onStart(task);
-    else void api.ensurePmSession().then(() => setRunning(true));
+    else void api.ensureAgentSession(agentId).then(() => setRunning(true));
   };
 
   return (
@@ -86,12 +90,12 @@ export function TerminalDock({ task, project, onBackToPm, onStart }: Props) {
       />
       <div className="terminal-head">
         {task && (
-          <button className="btn small" onClick={onBackToPm}>
-            ← PM agent
+          <button className="btn small" onClick={onBackToAgent}>
+            ← {agentName}
           </button>
         )}
         <span style={{ color: running && started ? "var(--green)" : "var(--dim)" }}>●</span>
-        <span style={{ color: "var(--fg)" }}>{task ? task.title : "PM agent"}</span>
+        <span style={{ color: "var(--fg)" }}>{task ? task.title : agentName}</span>
         <span className="ellipsis">{task ? `claude · ${project?.name ?? ""} · ${task.branch ?? "not started"}` : "claude · personal account"}</span>
         <span className="grow" />
         {started && !running && (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppState, NewTaskInput, Question, Task, TmuxStatus } from "@shared/types";
+import { PM_AGENT_ID, type AgentStatus, type AppState, type NewTaskInput, type Question, type Task, type TmuxStatus } from "@shared/types";
 import { api, errorMessage } from "./api";
 import { CommandCenter } from "./components/CommandCenter";
 import { NewTaskModal } from "./components/NewTaskModal";
@@ -24,7 +24,9 @@ function tmuxNoticeDismissed(): boolean {
 }
 
 export function App() {
-  const [state, setState] = useState<AppState>({ projects: [], tasks: [] });
+  const [state, setState] = useState<AppState>({ projects: [], tasks: [], agents: [] });
+  const [agentId, setAgentId] = useState<string>(PM_AGENT_ID);
+  const [agentStatus, setAgentStatus] = useState<Record<string, AgentStatus>>({});
   const [questions, setQuestions] = useState<Question[]>([]);
   const [view, setView] = useState<View>({ kind: "cc" });
   const [sessionTaskId, setSessionTaskId] = useState<string | null>(null);
@@ -42,6 +44,17 @@ export function App() {
     reload();
     return api.onStateChanged(reload);
   }, [reload]);
+
+  useEffect(() => {
+    const load = (): void => void api.agentStatus().then(setAgentStatus);
+    load();
+    const offState = api.onStateChanged(load);
+    const offExit = api.onSessionExit(load);
+    return () => {
+      offState();
+      offExit();
+    };
+  }, []);
 
   useEffect(() => {
     void api.tmuxStatus().then(setTmux);
@@ -113,6 +126,7 @@ export function App() {
   const taskById = (id: string | null): Task | null => (id ? (state.tasks.find((t) => t.id === id) ?? null) : null);
   const openTask = view.kind === "task" ? taskById(view.taskId) : null;
   const sessionTask = taskById(sessionTaskId);
+  const selectedAgent = state.agents.find((a) => a.id === agentId) ?? state.agents.find((a) => a.id === PM_AGENT_ID) ?? null;
   const projectFor = (task: Task | null) => (task ? (state.projects.find((p) => p.id === task.projectId) ?? null) : null);
   const backLabelFor = (from: Page): string =>
     from.kind === "cc" ? "Command Center" : (state.projects.find((p) => p.id === from.projectId)?.name ?? "Back");
@@ -128,6 +142,13 @@ export function App() {
             projects={state.projects}
             tasks={boardTasks}
             waiting={questions.length + state.tasks.filter((t) => t.status === "progress" && t.waitingForUser).length}
+            agents={state.agents}
+            agentStatus={agentStatus}
+            activeAgentId={sessionTask ? null : (selectedAgent?.id ?? null)}
+            onAgent={(id) => {
+              setAgentId(id);
+              setSessionTaskId(null);
+            }}
             active={page}
             onCommandCenter={() => setView({ kind: "cc" })}
             onProject={(projectId) => setView({ kind: "project", projectId })}
@@ -194,7 +215,13 @@ export function App() {
           )}
         </div>
       </div>
-      <TerminalDock task={sessionTask} project={projectFor(sessionTask)} onBackToPm={() => setSessionTaskId(null)} onStart={handlers.onStart} />
+      <TerminalDock
+        task={sessionTask}
+        project={projectFor(sessionTask)}
+        agent={selectedAgent}
+        onBackToAgent={() => setSessionTaskId(null)}
+        onStart={handlers.onStart}
+      />
       {updateReady && (
         <div className="modal-backdrop">
           <div className="modal" role="dialog" aria-labelledby="update-title">
