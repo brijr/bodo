@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { NewTaskInput, Project, Task, TaskStatus } from "@shared/types";
+import type { NewTaskInput, Project, Task, TaskFiles, TaskLink, TaskStatus } from "@shared/types";
+import { type BodoFiles, INSTRUCTIONS_FILE } from "./files";
 import * as git from "./git";
 import type { Sessions } from "./sessions";
 import type { Store } from "./store";
@@ -22,13 +23,20 @@ function shortId(): string {
   return randomBytes(3).toString("hex");
 }
 
-function taskInstructions(task: Task, project: Project): string {
+function taskInstructions(task: Task, project: Project, files: BodoFiles): string {
+  const taskDir = files.taskDir(task.id);
   return [
     `You are working on this task for the "${project.name}" project: ${task.title}`,
     task.prompt && task.prompt !== task.title ? `\nDetails:\n${task.prompt}` : "",
     `\nYou are in a git worktree on branch ${task.branch}, created from ${project.baseBranch}.`,
     "Commit your work on this branch as you go. Do not push or open a pull request unless asked.",
     "If you need a decision from the user, post it to Bodo as needs-you with choices and a recommendation, then wait.",
+    "\nBodo files (also in env vars BODO_FILES_DIR and BODO_TASK_DIR):",
+    `- ${files.claudeMd}: global instructions for every task. Read it first and follow it.`,
+    `- ${join(taskDir, INSTRUCTIONS_FILE)}: this task's instructions. Read it next. Attached files and links.json (attached links) sit in the same folder.`,
+    `- ${taskDir}: this task's folder. Save any artifacts or outputs you produce (reports, exports, screenshots, notes) here, not in the repo unless they belong in the code.`,
+    `- ${files.aiDir}: shared notes and outputs written by agents.`,
+    `- ${files.aiDocsDir}: reference docs for agents (specs, guides).`,
     "\nWhen the task is fully complete (work committed, typecheck passing), run this as your very last step to move the task to review:",
     reviewCommand(task.id),
     "Do NOT run it when you are stopping to ask the user a question or waiting on them.",
@@ -97,6 +105,7 @@ export class Tasks {
     private readonly store: Store,
     private readonly sessions: Sessions,
     private readonly worktreeRoot: string,
+    readonly files: BodoFiles,
   ) {}
 
   async addProject(path: string, name?: string): Promise<Project> {
@@ -129,6 +138,7 @@ export class Tasks {
       updatedAt: now,
     };
     this.store.addTask(task);
+    this.files.ensureTask(task, true);
     return input.start ? this.start(task.id) : task;
   }
 
@@ -145,10 +155,16 @@ export class Tasks {
       task = this.store.updateTask(taskId, { branch, worktreePath });
     }
     if (task.worktreePath) installAgentHooks(task.worktreePath, task.id);
+    const taskDir = this.files.ensureTask(task);
     await this.sessions.spawnDetached(task.id, {
       cwd: task.worktreePath ?? project.path,
       command: resuming ? "exec claude --continue" : 'exec claude "$BODO_TASK_PROMPT"',
-      env: { BODO_TASK_PROMPT: taskInstructions(task, project), BODO_TASK_ID: task.id },
+      env: {
+        BODO_TASK_PROMPT: taskInstructions(task, project, this.files),
+        BODO_TASK_ID: task.id,
+        BODO_FILES_DIR: this.files.root,
+        BODO_TASK_DIR: taskDir,
+      },
     });
     return this.store.updateTask(taskId, { status: "progress", waitingForUser: false });
   }
@@ -180,12 +196,39 @@ export class Tasks {
   async remove(taskId: string): Promise<void> {
     await this.sessions.kill(taskId);
     this.store.removeTask(taskId);
+    this.files.removeTask(taskId);
+  }
+
+  attachments(taskId: string): TaskFiles {
+    this.files.ensureTask(this.store.task(taskId));
+    return this.files.list(taskId);
+  }
+
+  attachFile(taskId: string, sourcePath: string): TaskFiles {
+    this.files.copyIn(this.store.task(taskId), sourcePath);
+    return this.files.list(taskId);
+  }
+
+  attachData(taskId: string, name: string, data: Buffer): TaskFiles {
+    this.files.writeIn(this.store.task(taskId), name, data);
+    return this.files.list(taskId);
+  }
+
+  addLink(taskId: string, link: TaskLink): TaskFiles {
+    this.files.addLink(this.store.task(taskId), link);
+    return this.files.list(taskId);
+  }
+
+  removeLink(taskId: string, url: string): TaskFiles {
+    this.files.removeLink(this.store.task(taskId), url);
+    return this.files.list(taskId);
   }
 
   async removeProject(projectId: string): Promise<void> {
     const tasks = this.store.snapshot().tasks.filter((t) => t.projectId === projectId);
     await Promise.all(tasks.map((t) => this.sessions.kill(t.id)));
     this.store.removeProject(projectId);
+    for (const task of tasks) this.files.removeTask(task.id);
   }
 
   /**

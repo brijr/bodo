@@ -3,8 +3,9 @@ import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
-import { PM_SESSION_ID, type NewTaskInput, type TaskStatus } from "@shared/types";
+import { PM_SESSION_ID, type NewTaskInput, type TaskLink, type TaskStatus } from "@shared/types";
 import { answerQuestion, fetchQuestions } from "./bodo";
+import { BodoFiles } from "./files";
 import * as git from "./git";
 import { Sessions } from "./sessions";
 import { Store } from "./store";
@@ -29,7 +30,8 @@ const sessions = new Sessions(
   },
   tmux,
 );
-const tasks = new Tasks(store, sessions, join(app.getPath("userData"), "worktrees"));
+const files = new BodoFiles(join(app.getPath("userData"), "files"));
+const tasks = new Tasks(store, sessions, join(app.getPath("userData"), "worktrees"), files);
 store.onChange(() => send("state:changed"));
 
 function safeRelative(path: string): string {
@@ -119,6 +121,25 @@ function registerIpc(): void {
     readFile(join(tasks.worktree(taskId).path, safeRelative(path)), "utf8"),
   );
   ipcMain.handle("task:search", (_e, taskId: string, query: string) => git.search(tasks.worktree(taskId).path, query));
+  ipcMain.handle("attachments:list", (_e, taskId: string) => tasks.attachments(taskId));
+  ipcMain.handle("attachments:add-files", async (_e, taskId: string) => {
+    if (!window) return tasks.attachments(taskId);
+    const picked = await dialog.showOpenDialog(window, { properties: ["openFile", "multiSelections"], title: "Attach files to task" });
+    for (const path of picked.canceled ? [] : picked.filePaths) tasks.attachFile(taskId, path);
+    return tasks.attachments(taskId);
+  });
+  ipcMain.handle("attachments:add-link", (_e, taskId: string, link: TaskLink) => tasks.addLink(taskId, link));
+  ipcMain.handle("attachments:remove-link", (_e, taskId: string, url: string) => tasks.removeLink(taskId, url));
+  ipcMain.handle("attachments:open-path", async (_e, path: string) => {
+    if (!files.contains(path)) throw new Error("Only files inside the Bodo files folder can be opened");
+    const failure = await shell.openPath(path);
+    if (failure) throw new Error(failure);
+  });
+  ipcMain.handle("attachments:open-link", (_e, url: string) => {
+    if (!/^https?:\/\//i.test(url)) throw new Error("Only http(s) links can be opened");
+    return shell.openExternal(url);
+  });
+  ipcMain.handle("attachments:reveal", (_e, taskId: string) => shell.showItemInFolder(tasks.attachments(taskId).instructions));
   ipcMain.handle("questions:list", () => fetchQuestions());
   ipcMain.handle("questions:answer", (_e, id: string, message: string) => answerQuestion(id, message));
   ipcMain.handle("pm:ensure", () => {
@@ -165,6 +186,8 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   if (!app.isPackaged) app.dock?.setIcon(join(__dirname, "../../build/icon.png"));
+  files.ensureShared();
+  files.backfill(store.snapshot().tasks);
   registerIpc();
   startTaskApi(store, tasks);
   void tasks.reconnect().catch((error: unknown) => console.error("Could not reconnect to task agents", error));

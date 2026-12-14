@@ -1,4 +1,5 @@
 import type { Task } from "@shared/types";
+import { TaskFilesButton } from "./TaskFiles";
 
 export interface TaskHandlers {
   onView: (task: Task) => void;
@@ -10,6 +11,7 @@ export function TaskActions({ task, handlers, showView = true }: { task: Task; h
   if (task.status === "todo") {
     return (
       <>
+        <TaskFilesButton task={task} />
         <button className="btn small" onClick={() => handlers.onDone(task)}>
           Done
         </button>
@@ -31,6 +33,7 @@ export function TaskActions({ task, handlers, showView = true }: { task: Task; h
           View
         </button>
       )}
+      <TaskFilesButton task={task} />
     </>
   );
 }

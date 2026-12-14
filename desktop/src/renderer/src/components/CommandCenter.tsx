@@ -159,7 +159,7 @@ export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask,
                       <span className="dim" style={{ fontSize: 12, width: 130, textAlign: "right" }}>
                         {STATUS_LABEL[task.status]} · {timeAgo(task.updatedAt)}
                       </span>
-                      <span className="row" style={{ gap: 6, width: 130, justifyContent: "flex-end" }}>
+                      <span className="row" style={{ gap: 6, width: 170, justifyContent: "flex-end" }}>
                         <TaskActions task={task} handlers={handlers} />
                       </span>
                     </div>
