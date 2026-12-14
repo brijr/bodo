@@ -149,3 +149,29 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .files-heading { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); padding: 8px 8px 2px; }
 .link-form { display: flex; gap: 8px; }
 .link-form input { background: #0b0b0b; border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; color: var(--fg); outline: none; font-size: 13px; min-width: 0; }
+
+/* In-app file viewer */
+.modal.viewer { width: min(1100px, 92vw); height: 88vh; gap: 12px; padding: 16px 18px; }
+.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.viewer-note { flex-shrink: 0; padding: 8px 14px; font-size: 12px; color: var(--amber); border-bottom: 1px solid var(--border); }
+.viewer-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; }
+.viewer-image { flex: 1; min-height: 0; width: 100%; object-fit: contain; padding: 12px; }
+.viewer-pdf { flex: 1; width: 100%; border: 0; background: #fff; }
+.markdown { flex: 1; min-height: 0; overflow: auto; padding: 18px 26px; font-size: 14px; line-height: 1.6; user-select: text; }
+.markdown > :first-child { margin-top: 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 1.2em 0 0.5em; line-height: 1.3; }
+.markdown h1 { font-size: 22px; }
+.markdown h2 { font-size: 18px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.markdown h3 { font-size: 15px; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown blockquote, .markdown table { margin: 0 0 0.9em; }
+.markdown ul, .markdown ol { padding-left: 1.6em; }
+.markdown a { color: var(--blue); text-decoration: none; cursor: pointer; }
+.markdown a:hover { text-decoration: underline; }
+.markdown code { font-family: var(--mono); font-size: 12.5px; background: var(--panel); padding: 1px 5px; border-radius: 4px; }
+.markdown pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow: auto; }
+.markdown pre code { background: transparent; padding: 0; }
+.markdown blockquote { border-left: 3px solid var(--border-strong); padding-left: 12px; color: var(--muted); }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid var(--border-strong); padding: 4px 10px; }
+.markdown hr { border: 0; border-top: 1px solid var(--border); margin: 1.2em 0; }
+.markdown img { max-width: 100%; }

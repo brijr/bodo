@@ -139,6 +139,11 @@ function registerIpc(): void {
     const failure = await shell.openPath(path);
     if (failure) throw new Error(failure);
   });
+  ipcMain.handle("attachments:read-path", (_e, path: string) => files.read(path));
+  ipcMain.handle("attachments:reveal-path", (_e, path: string) => {
+    if (!files.contains(path)) throw new Error("Only files inside the Bodo files folder can be revealed");
+    shell.showItemInFolder(path);
+  });
   ipcMain.handle("attachments:open-link", (_e, url: string) => {
     if (!/^https?:\/\//i.test(url)) throw new Error("Only http(s) links can be opened");
     return shell.openExternal(url);

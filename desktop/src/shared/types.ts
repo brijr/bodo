@@ -89,6 +89,19 @@ export interface TaskFiles {
   count: number;
 }
 
+interface TaskFileBase {
+  name: string;
+  path: string;
+  size: number;
+}
+
+/** A task file read for the in-app viewer. */
+export type TaskFileContent =
+  | (TaskFileBase & { kind: "text"; text: string; /** Only the first 2 MB are included. */ truncated: boolean; markdown: boolean })
+  | (TaskFileBase & { kind: "image"; mime: string; data: Uint8Array })
+  | (TaskFileBase & { kind: "pdf"; data: Uint8Array })
+  | (TaskFileBase & { kind: "other"; /** Why it can't be previewed, when it's not just the file type. */ reason?: string });
+
 export const PM_SESSION_ID = "pm";
 
 export interface TmuxStatus {
@@ -115,6 +128,9 @@ export interface BodoApi {
   addTaskLink(taskId: string, link: TaskLink): Promise<TaskFiles>;
   removeTaskLink(taskId: string, url: string): Promise<TaskFiles>;
   openTaskPath(path: string): Promise<void>;
+  /** Read a file inside the Bodo files folder for the in-app viewer. */
+  readTaskPath(path: string): Promise<TaskFileContent>;
+  revealTaskPath(path: string): Promise<void>;
   openLink(url: string): Promise<void>;
   revealTaskFolder(taskId: string): Promise<void>;
   questions(): Promise<Question[]>;

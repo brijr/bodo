@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Task, TaskFiles } from "@shared/types";
 import { api, errorMessage } from "../api";
+import { FileViewer, formatSize } from "./FileViewer";
 import { FileIcon, LinkIcon } from "./Icons";
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /** File icon button with an attachment count badge; opens the task files popup. */
 export function TaskFilesButton({ task }: { task: Task }) {
@@ -24,16 +19,16 @@ export function TaskFilesButton({ task }: { task: Task }) {
   const count = files?.count ?? 0;
   return (
     <>
-      <button
-        className="btn small icon-btn"
-        title={count ? `Task files (${count})` : "Task files"}
-        aria-label="Task files"
-        onClick={() => setOpen(true)}
-      >
-        <FileIcon />
-        {count > 0 && <span className="count">{count}</span>}
-      </button>
-      {open && <TaskFilesModal task={task} initial={files} onClose={() => setOpen(false)} />}
+        <button
+          className="btn small icon-btn"
+          title={count ? `Task files (${count})` : "Task files"}
+          aria-label="Task files"
+          onClick={() => setOpen(true)}
+        >
+          <FileIcon />
+          {count > 0 && <span className="count">{count}</span>}
+        </button>
+        {open && <TaskFilesModal task={task} initial={files} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -44,6 +39,8 @@ function TaskFilesModal({ task, initial, onClose }: { task: Task; initial: TaskF
   const [addingLink, setAddingLink] = useState(false);
   const [linkTitle, setLinkTitle] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
+  const [viewing, setViewing] = useState<string | null>(null);
+  const closeViewer = useCallback(() => setViewing(null), []);
 
   const run = (work: Promise<TaskFiles | void>): void => {
     work
@@ -77,6 +74,7 @@ function TaskFilesModal({ task, initial, onClose }: { task: Task; initial: TaskF
   };
 
   return (
+    <>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Task files">
         <div className="row" style={{ gap: 10 }}>
@@ -91,7 +89,7 @@ function TaskFilesModal({ task, initial, onClose }: { task: Task; initial: TaskF
         <div className="files-list">
           {files && (
             <div className="files-row">
-              <button className="open" onClick={() => run(api.openTaskPath(files.instructions))}>
+              <button className="open" onClick={() => setViewing(files.instructions)}>
                 <FileIcon style={{ flexShrink: 0, color: "var(--muted)" }} />
                 <span className="ellipsis mono">instructions.md</span>
               </button>
@@ -101,7 +99,7 @@ function TaskFilesModal({ task, initial, onClose }: { task: Task; initial: TaskF
           {files?.files.length ? (
             files.files.map((file) => (
               <div key={file.path} className="files-row">
-                <button className="open" onClick={() => run(api.openTaskPath(file.path))} title={file.path}>
+                <button className="open" onClick={() => (file.name.endsWith("/") ? run(api.openTaskPath(file.path)) : setViewing(file.path))} title={file.path}>
                   <FileIcon style={{ flexShrink: 0, color: "var(--muted)" }} />
                   <span className="ellipsis">{file.name}</span>
                 </button>
@@ -165,5 +163,7 @@ function TaskFilesModal({ task, initial, onClose }: { task: Task; initial: TaskF
         </div>
       </div>
     </div>
+    {viewing && <FileViewer path={viewing} onClose={closeViewer} />}
+    </>
   );
 }

@@ -1,6 +1,6 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Task, TaskFileEntry, TaskFiles, TaskLink } from "@shared/types";
+import type { Task, TaskFileContent, TaskFileEntry, TaskFiles, TaskLink } from "@shared/types";
 
 export const INSTRUCTIONS_FILE = "instructions.md";
 const LINKS_FILE = "links.json";
@@ -19,6 +19,47 @@ Edit it to add rules, conventions, or context that should apply to all tasks.
 function instructionsFor(task: Task): string {
   const body = task.prompt && task.prompt !== task.title ? `\n${task.prompt}\n` : "";
   return `# ${task.title}\n${body}`;
+}
+
+/** Text beyond this is cut off in the in-app viewer. */
+const TEXT_LIMIT = 2 * 1024 * 1024;
+/** Images and PDFs larger than this are only offered in the default app. */
+const BINARY_LIMIT = 50 * 1024 * 1024;
+
+const IMAGE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+};
+const MARKDOWN_EXTS = new Set([".md", ".markdown", ".mdx"]);
+/** Formats that are never shown as text even if their first bytes happen to decode. */
+const BINARY_EXTS = new Set([".zip", ".gz", ".tgz", ".dmg", ".pkg", ".exe", ".docx", ".xlsx", ".pptx", ".key", ".pages", ".numbers", ".mp3", ".mp4", ".mov", ".wav", ".heic", ".tiff", ".sqlite"]);
+
+function readHead(path: string, bytes: number): Buffer {
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const read = readSync(fd, buffer, 0, bytes, 0);
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Decode as UTF-8 text, or null when the bytes look binary. A multi-byte char cut at the end is tolerated. */
+function decodeText(data: Buffer): string | null {
+  if (data.subarray(0, 8192).includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data, { stream: true });
+  } catch {
+    return null;
+  }
 }
 
 /** Turn an arbitrary name into a safe single path segment. */
@@ -133,7 +174,29 @@ export class BodoFiles {
     writeFileSync(join(dir, LINKS_FILE), JSON.stringify(this.readLinks(dir).filter((l) => l.url !== url), null, 2));
   }
 
-  /** True when `path` is inside the Bodo files root (used to guard shell.openPath). */
+  /** Read a file inside the Bodo files root for the in-app viewer. */
+  read(path: string): TaskFileContent {
+    if (!this.contains(path)) throw new Error("Only files inside the Bodo files folder can be viewed");
+    const full = resolve(path);
+    const stat = statSync(full);
+    if (!stat.isFile()) throw new Error(`${basename(full)} is not a file`);
+    const base = { name: basename(full), path: full, size: stat.size };
+    const ext = extname(full).toLowerCase();
+
+    const image = IMAGE_TYPES[ext];
+    if (image || ext === ".pdf") {
+      if (stat.size > BINARY_LIMIT) return { ...base, kind: "other", reason: "This file is too large to preview in Bodo." };
+      const data = new Uint8Array(readFileSync(full));
+      return image ? { ...base, kind: "image", mime: image, data } : { ...base, kind: "pdf", data };
+    }
+    if (BINARY_EXTS.has(ext)) return { ...base, kind: "other" };
+
+    const text = decodeText(readHead(full, TEXT_LIMIT));
+    if (text === null) return { ...base, kind: "other" };
+    return { ...base, kind: "text", text, truncated: stat.size > TEXT_LIMIT, markdown: MARKDOWN_EXTS.has(ext) };
+  }
+
+  /** True when `path` is inside the Bodo files root (guards opening, viewing and revealing files). */
   contains(path: string): boolean {
     const rel = relative(this.root, resolve(path));
     return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
