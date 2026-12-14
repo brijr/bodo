@@ -3,7 +3,7 @@ import type { NewTaskInput, TaskStatus } from "@shared/types";
 import type { Store } from "./store";
 import type { Tasks } from "./tasks";
 
-export const TASK_API_PORT = 4777;
+export const TASK_API_PORT = Number(process.env.BODO_TASK_API_PORT) || 4777;
 
 const STATUSES: TaskStatus[] = ["todo", "progress", "review", "done"];
 
@@ -63,6 +63,7 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       return send(500, { error: error instanceof Error ? error.message : String(error) });
     }
   });
+  server.on("error", (error) => console.error(`Task API could not listen on port ${TASK_API_PORT}`, error));
   server.listen(TASK_API_PORT, "127.0.0.1");
   return server;
 }

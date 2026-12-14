@@ -82,7 +82,7 @@ export class Tasks {
       await git.addWorktree(project.path, worktreePath, branch, project.baseBranch);
       task = this.store.updateTask(taskId, { branch, worktreePath });
     }
-    this.sessions.spawn(task.id, {
+    await this.sessions.spawnDetached(task.id, {
       cwd: task.worktreePath ?? project.path,
       command: resuming ? "exec claude --continue" : 'exec claude "$BODO_TASK_PROMPT"',
       env: { BODO_TASK_PROMPT: taskInstructions(task, project) },
@@ -99,9 +99,32 @@ export class Tasks {
     if (task?.status === "progress") this.store.updateTask(taskId, { status: "review" });
   }
 
-  remove(taskId: string): void {
-    this.sessions.kill(taskId);
+  async remove(taskId: string): Promise<void> {
+    await this.sessions.kill(taskId);
     this.store.removeTask(taskId);
+  }
+
+  async removeProject(projectId: string): Promise<void> {
+    const tasks = this.store.snapshot().tasks.filter((t) => t.projectId === projectId);
+    await Promise.all(tasks.map((t) => this.sessions.kill(t.id)));
+    this.store.removeProject(projectId);
+  }
+
+  /**
+   * On launch: reattach to task agents still running in tmux from a previous run of the app.
+   * Running tasks whose session is gone finished while the app was closed, so they move to review.
+   */
+  async reconnect(): Promise<void> {
+    const tmux = this.sessions.tmux;
+    if (!tmux) return;
+    const live = new Set(await tmux.listSessions());
+    for (const task of this.store.snapshot().tasks) {
+      if (live.has(task.id)) {
+        this.sessions.reattach(task.id);
+      } else {
+        this.sessionEnded(task.id);
+      }
+    }
   }
 
   worktree(taskId: string): { path: string; base: string } {
