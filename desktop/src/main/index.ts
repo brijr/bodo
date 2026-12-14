@@ -9,6 +9,7 @@ import { Sessions } from "./sessions";
 import { Store } from "./store";
 import { PM_PROMPT, startTaskApi } from "./taskApi";
 import { Tasks } from "./tasks";
+import { Tmux } from "./tmux";
 
 let window: BrowserWindow | null = null;
 
@@ -17,12 +18,15 @@ const send = (channel: string, ...args: unknown[]): void => {
 };
 
 const store = new Store(join(app.getPath("userData"), "state.json"));
+// Task agents run in detached tmux sessions so they outlive the app; without tmux they are direct child ptys.
+const tmux = Tmux.detect(join(app.getPath("userData"), "tmux.conf"));
 const sessions = new Sessions(
   (id, data) => send("session:data", id, data),
   (id) => {
     send("session:exit", id);
     if (id !== PM_SESSION_ID) tasks.sessionEnded(id);
   },
+  tmux,
 );
 const tasks = new Tasks(store, sessions, join(app.getPath("userData"), "worktrees"));
 store.onChange(() => send("state:changed"));
@@ -41,7 +45,7 @@ function registerIpc(): void {
     if (picked.canceled || !path) return null;
     return tasks.addProject(path);
   });
-  ipcMain.handle("project:remove", (_e, projectId: string) => store.removeProject(projectId));
+  ipcMain.handle("project:remove", (_e, projectId: string) => tasks.removeProject(projectId));
   ipcMain.handle("task:create", (_e, input: NewTaskInput) => tasks.create(input));
   ipcMain.handle("task:start", (_e, taskId: string) => tasks.start(taskId));
   ipcMain.handle("task:status", (_e, taskId: string, status: TaskStatus) => tasks.setStatus(taskId, status));
@@ -70,6 +74,7 @@ function registerIpc(): void {
       env: { BODO_PM_PROMPT: PM_PROMPT },
     });
   });
+  ipcMain.handle("tmux:status", () => ({ available: tmux !== null, installCommand: "brew install tmux" }));
   ipcMain.handle("session:attach", (_e, id: string) => sessions.attach(id));
   ipcMain.on("session:write", (_e, id: string, data: string) => sessions.write(id, data));
   ipcMain.on("session:resize", (_e, id: string, cols: number, rows: number) => sessions.resize(id, cols, rows));
@@ -106,13 +111,15 @@ app.whenReady().then(() => {
   if (!app.isPackaged) app.dock?.setIcon(join(__dirname, "../../build/icon.png"));
   registerIpc();
   startTaskApi(store, tasks);
+  void tasks.reconnect().catch((error: unknown) => console.error("Could not reconnect to task agents", error));
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-app.on("before-quit", () => sessions.killAll());
+// Only the PM agent stops with the app; task agents in tmux keep running and are reattached on next launch.
+app.on("before-quit", () => sessions.shutdown());
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
