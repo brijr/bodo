@@ -32,6 +32,8 @@ const api: BodoApi = {
   onSessionData: (listener) => subscribe<[string, string]>("session:data", listener),
   onSessionExit: (listener) => subscribe<[string]>("session:exit", listener),
   onStateChanged: (listener) => subscribe<[]>("state:changed", listener),
+  onUpdateReady: (listener) => subscribe<[]>("app:update-ready", listener),
+  restartApp: () => ipcRenderer.send("app:restart"),
 };
 
 contextBridge.exposeInMainWorld("bodo", api);

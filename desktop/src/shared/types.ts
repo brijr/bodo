@@ -16,6 +16,8 @@ export interface Task {
   status: TaskStatus;
   branch: string | null;
   worktreePath: string | null;
+  /** A running agent stopped to ask a question or is waiting on a permission prompt. */
+  waitingForUser?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -97,4 +99,7 @@ export interface BodoApi {
   onSessionData(listener: (sessionId: string, data: string) => void): () => void;
   onSessionExit(listener: (sessionId: string) => void): () => void;
   onStateChanged(listener: () => void): () => void;
+  /** Fires when a newer build of Bodo is on disk than the one running. */
+  onUpdateReady(listener: () => void): () => void;
+  restartApp(): void;
 }
