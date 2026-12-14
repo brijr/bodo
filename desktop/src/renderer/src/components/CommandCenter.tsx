@@ -15,7 +15,8 @@ interface Props {
 
 const SECTIONS: { key: string; label: string; dot: string; statuses: TaskStatus[] }[] = [
   { key: "todo", label: "To do", dot: "var(--blue)", statuses: ["todo"] },
-  { key: "progress", label: "In progress", dot: "var(--green)", statuses: ["progress", "review"] },
+  { key: "progress", label: "In progress", dot: "var(--green)", statuses: ["progress"] },
+  { key: "review", label: "Review", dot: "var(--amber)", statuses: ["review"] },
   { key: "done", label: "Done", dot: "var(--dim)", statuses: ["done"] },
 ];
 
@@ -88,7 +89,7 @@ function WaitingTaskCard({ task, project, onOpen }: { task: Task; project: Proje
 }
 
 export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask, handlers }: Props) {
-  const [open, setOpen] = useState<Record<string, boolean>>({ todo: true, progress: true, done: false });
+  const [open, setOpen] = useState<Record<string, boolean>>({ todo: true, progress: true, review: true, done: false });
   const projectById = new Map(projects.map((p) => [p.id, p]));
   // Agents asking in their terminal, unless they already asked the same thing on the Bodo board.
   const askedOnBoard = new Set(questions.map((q) => q.branch).filter(Boolean));
