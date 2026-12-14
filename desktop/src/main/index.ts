@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
@@ -67,9 +67,12 @@ function buildPath(): string {
   return app.isPackaged ? app.getAppPath() : join(app.getAppPath(), "out/main/index.js");
 }
 
+// Electron's fs treats app.asar as a virtual folder with made-up stats; original-fs sees the real archive file.
+const realFs: typeof import("node:fs") = require("original-fs");
+
 function buildTime(): number {
   try {
-    return statSync(buildPath()).mtimeMs;
+    return realFs.statSync(buildPath()).mtimeMs;
   } catch {
     return 0;
   }
