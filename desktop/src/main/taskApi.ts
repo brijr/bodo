@@ -1,17 +1,69 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { NewTaskInput, TaskStatus } from "@shared/types";
 import type { Store } from "./store";
-import type { Tasks } from "./tasks";
+import type { AgentEvent, Tasks } from "./tasks";
 
 export const TASK_API_PORT = Number(process.env.BODO_TASK_API_PORT) || 4777;
 
 const STATUSES: TaskStatus[] = ["todo", "progress", "review", "done"];
+const AGENT_EVENTS: AgentEvent[] = ["stop", "notification", "prompt", "activity"];
+
+const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_UPLOAD_BYTES) throw new Error("Upload is too large (200 MB max)");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  const text = Buffer.concat(chunks).toString("utf8");
+  const text = (await readBody(req)).toString("utf8");
   return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+}
+
+interface UploadedFile {
+  name: string;
+  data: Buffer;
+}
+
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Minimal multipart/form-data parser: returns every part that carries a filename. */
+function parseMultipart(body: Buffer, contentType: string): UploadedFile[] {
+  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = match?.[1] ?? match?.[2];
+  if (!boundary) throw new Error("multipart body has no boundary");
+  const delimiter = Buffer.from(`--${boundary}`);
+  const files: UploadedFile[] = [];
+  let start = body.indexOf(delimiter);
+  while (start !== -1) {
+    const partStart = start + delimiter.length;
+    const next = body.indexOf(delimiter, partStart);
+    if (next === -1) break;
+    const part = body.subarray(partStart, next);
+    const headerEnd = part.indexOf("\r\n\r\n");
+    if (headerEnd !== -1) {
+      const headers = part.subarray(0, headerEnd).toString("utf8");
+      const filename = /filename\*?=(?:UTF-8'')?"?([^";\r\n]*)"?/i.exec(headers)?.[1];
+      if (filename) {
+        // Part content sits between the blank line and the CRLF that precedes the next delimiter.
+        files.push({ name: safeDecode(filename), data: part.subarray(headerEnd + 4, part.length - 2) });
+      }
+    }
+    start = next;
+  }
+  return files;
 }
 
 export function startTaskApi(store: Store, tasks: Tasks): Server {
@@ -56,8 +108,36 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
         };
         return send(201, await tasks.create(input));
       }
+      if (parts[0] === "tasks" && parts[1] && parts[2] === "files" && !parts[3]) {
+        if (req.method === "GET") return send(200, tasks.attachments(parts[1]));
+        if (req.method === "POST") {
+          const contentType = req.headers["content-type"] ?? "";
+          if (contentType.startsWith("multipart/form-data")) {
+            const uploads = parseMultipart(await readBody(req), contentType);
+            if (!uploads.length) return send(400, { error: "No file parts found in the multipart body" });
+            for (const upload of uploads) tasks.attachData(parts[1], upload.name, upload.data);
+            return send(201, tasks.attachments(parts[1]));
+          }
+          const body = await readJson(req);
+          if (typeof body.path !== "string") return send(400, { error: "Send multipart/form-data or {\"path\"} to copy" });
+          return send(201, tasks.attachFile(parts[1], body.path));
+        }
+      }
+      if (parts[0] === "tasks" && parts[1] && parts[2] === "links" && !parts[3]) {
+        const body = await readJson(req);
+        if (typeof body.url !== "string") return send(400, { error: "url is required" });
+        if (req.method === "POST") {
+          return send(201, tasks.addLink(parts[1], { title: typeof body.title === "string" ? body.title : "", url: body.url }));
+        }
+        if (req.method === "DELETE") return send(200, tasks.removeLink(parts[1], body.url));
+      }
       if (parts[0] === "tasks" && parts[1] && parts[2] === "start" && req.method === "POST") {
         return send(200, await tasks.start(parts[1]));
+      }
+      if (parts[0] === "tasks" && parts[1] && parts[2] === "agent-event" && req.method === "POST") {
+        const event = (await readJson(req)).event as AgentEvent;
+        if (!AGENT_EVENTS.includes(event)) return send(400, { error: `event must be one of ${AGENT_EVENTS.join(", ")}` });
+        return send(200, tasks.agentEvent(parts[1], event));
       }
       if (parts[0] === "tasks" && parts[1] && !parts[2] && req.method === "PATCH") {
         const body = await readJson(req);
@@ -88,12 +168,19 @@ You help them plan and track work across their projects, and you create tasks fo
 The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
 - GET /projects  → the projects (repo folders) the user added, with ids
 - POST /projects  {"path","name"}  → add a git repo folder as a project (absolute path; name optional)
-- GET /tasks[?projectId=...]  → tasks on the board with status todo | progress | review | done and their git branch.
+- GET /tasks[?projectId=...]  → tasks on the board with status todo | progress | review | done, their git branch, and waitingForUser (true when a running agent stopped to ask the user something).
   Done tasks removed from the board are archived (archivedAt set) and hidden; add ?archived=true for only those, or ?all=true for everything.
 - POST /tasks  {"projectId","title","prompt","start"}  → create a task. "start": true immediately starts a Claude Code agent on its own branch; leave it false for tasks the user will do or start later.
 - POST /tasks/<id>/start  → start an agent on an existing task
 - PATCH /tasks/<id>  {"status"}  → move a task
-- PATCH /tasks/<id>  {"archived": true|false}  → remove a done task from the board (kept as history with its branch and worktree) or restore it
+- PATCH /tasks/<id>  {"archived": true|false}  → remove a done task from the board (kept as history with its branch, worktree and task files) or restore it
+- POST /tasks/<id>/agent-event  {"event": "stop" | "notification" | "prompt" | "activity"}  → used by task agents' Claude Code hooks to flag when they are waiting on the user (you don't need to call it)
+- GET /tasks/<id>/files  → the task's folder, instructions.md path, attached files and links
+- POST /tasks/<id>/files  multipart/form-data (curl -F file=@/path) or {"path"}  → attach a file (copied into the task folder)
+- POST /tasks/<id>/links  {"title","url"}  → attach a link (DELETE with {"url"} removes it)
+
+Every task has a folder with instructions.md (title + prompt), its attachments, and links.json. Agents read it and save outputs there.
+Shared Bodo files: CLAUDE.md (global agent instructions), ai/ (agent notes/outputs), aidocs/ (reference docs).
 
 Keep replies short. When the user asks for a task, create it and confirm in one line with the project and title.
 Only start agents when the user asks you to.`;

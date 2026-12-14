@@ -32,6 +32,9 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [tmux, setTmux] = useState<TmuxStatus | null>(null);
   const [tmuxDismissed, setTmuxDismissed] = useState(tmuxNoticeDismissed);
+  const [updateReady, setUpdateReady] = useState(false);
+
+  useEffect(() => api.onUpdateReady(() => setUpdateReady(true)), []);
 
   const reload = useCallback(() => void api.getState().then(setState), []);
 
@@ -92,6 +95,12 @@ export function App() {
   const answer = (question: Question, message: string): void => {
     setQuestions((qs) => qs.filter((q) => q.id !== question.id));
     guard(api.answer(question.id, message));
+    // An idle task agent only sees Bodo replies when it next reads the board, so also type the answer into its terminal.
+    const agentTask = question.branch ? state.tasks.find((t) => t.branch === question.branch && t.status !== "done") : undefined;
+    if (agentTask) {
+      api.writeSession(agentTask.id, message);
+      window.setTimeout(() => api.writeSession(agentTask.id, "\r"), 150);
+    }
   };
 
   const addProject = (): void =>
@@ -118,7 +127,7 @@ export function App() {
           <Sidebar
             projects={state.projects}
             tasks={boardTasks}
-            waiting={questions.length}
+            waiting={questions.length + state.tasks.filter((t) => t.status === "progress" && t.waitingForUser).length}
             active={page}
             onCommandCenter={() => setView({ kind: "cc" })}
             onProject={(projectId) => setView({ kind: "project", projectId })}
@@ -186,6 +195,26 @@ export function App() {
         </div>
       </div>
       <TerminalDock task={sessionTask} project={projectFor(sessionTask)} onBackToPm={() => setSessionTaskId(null)} onStart={handlers.onStart} />
+      {updateReady && (
+        <div className="modal-backdrop">
+          <div className="modal" role="dialog" aria-labelledby="update-title">
+            <div id="update-title" style={{ fontWeight: 600, fontSize: 15 }}>
+              Restart Bodo to load the new version
+            </div>
+            <div className="muted" style={{ lineHeight: "20px" }}>
+              A newer build of Bodo is ready. Task agents keep running through the restart; the PM chat starts fresh.
+            </div>
+            <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn ghost" onClick={() => setUpdateReady(false)}>
+                Later
+              </button>
+              <button className="btn primary" autoFocus onClick={() => api.restartApp()}>
+                Restart now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {newTaskFor !== undefined && (
         <NewTaskModal projects={state.projects} defaultProjectId={newTaskFor} onCancel={() => setNewTaskFor(undefined)} onCreate={createTask} />
       )}

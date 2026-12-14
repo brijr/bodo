@@ -16,6 +16,8 @@ export interface Task {
   status: TaskStatus;
   branch: string | null;
   worktreePath: string | null;
+  /** A running agent stopped to ask a question or is waiting on a permission prompt. */
+  waitingForUser?: boolean;
   createdAt: string;
   updatedAt: string;
   /** Set when a done task is removed from the board. The task, its branch and worktree are kept as history. */
@@ -67,6 +69,26 @@ export interface NewTaskInput {
   start?: boolean;
 }
 
+export interface TaskLink {
+  title: string;
+  url: string;
+}
+
+export interface TaskFileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export interface TaskFiles {
+  dir: string;
+  instructions: string;
+  files: TaskFileEntry[];
+  links: TaskLink[];
+  /** Attached files plus links (instructions.md and links.json are not counted). */
+  count: number;
+}
+
 export const PM_SESSION_ID = "pm";
 
 export interface TmuxStatus {
@@ -88,6 +110,13 @@ export interface BodoApi {
   listFiles(taskId: string): Promise<string[]>;
   readFile(taskId: string, path: string): Promise<string>;
   search(taskId: string, query: string): Promise<SearchHit[]>;
+  taskAttachments(taskId: string): Promise<TaskFiles>;
+  attachFiles(taskId: string): Promise<TaskFiles>;
+  addTaskLink(taskId: string, link: TaskLink): Promise<TaskFiles>;
+  removeTaskLink(taskId: string, url: string): Promise<TaskFiles>;
+  openTaskPath(path: string): Promise<void>;
+  openLink(url: string): Promise<void>;
+  revealTaskFolder(taskId: string): Promise<void>;
   questions(): Promise<Question[]>;
   answer(questionId: string, message: string): Promise<void>;
   ensurePmSession(): Promise<void>;
@@ -100,4 +129,7 @@ export interface BodoApi {
   onSessionData(listener: (sessionId: string, data: string) => void): () => void;
   onSessionExit(listener: (sessionId: string) => void): () => void;
   onStateChanged(listener: () => void): () => void;
+  /** Fires when a newer build of Bodo is on disk than the one running. */
+  onUpdateReady(listener: () => void): () => void;
+  restartApp(): void;
 }

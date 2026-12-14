@@ -1,5 +1,6 @@
 import type { Task } from "@shared/types";
 import { XIcon } from "./Icons";
+import { TaskFilesButton } from "./TaskFiles";
 
 export interface TaskHandlers {
   onView: (task: Task) => void;
@@ -12,6 +13,7 @@ export function TaskActions({ task, handlers, showView = true }: { task: Task; h
   if (task.status === "todo") {
     return (
       <>
+        <TaskFilesButton task={task} />
         <button className="btn small" onClick={() => handlers.onDone(task)}>
           Done
         </button>
@@ -28,13 +30,14 @@ export function TaskActions({ task, handlers, showView = true }: { task: Task; h
           Done
         </button>
       )}
+      <TaskFilesButton task={task} />
       {showView && task.branch && (
         <button className="btn small" onClick={() => handlers.onView(task)}>
           View
         </button>
       )}
       {showView && task.status === "done" && (
-        <button className="icon-btn remove-btn" title="Remove from board" aria-label="Remove from board" onClick={() => handlers.onArchive(task)}>
+        <button className="remove-btn" title="Remove from board" aria-label="Remove from board" onClick={() => handlers.onArchive(task)}>
           <XIcon />
         </button>
       )}

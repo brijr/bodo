@@ -21,6 +21,13 @@ const api: BodoApi = {
   listFiles: (taskId) => ipcRenderer.invoke("task:files", taskId),
   readFile: (taskId, path) => ipcRenderer.invoke("task:read", taskId, path),
   search: (taskId, query) => ipcRenderer.invoke("task:search", taskId, query),
+  taskAttachments: (taskId) => ipcRenderer.invoke("attachments:list", taskId),
+  attachFiles: (taskId) => ipcRenderer.invoke("attachments:add-files", taskId),
+  addTaskLink: (taskId, link) => ipcRenderer.invoke("attachments:add-link", taskId, link),
+  removeTaskLink: (taskId, url) => ipcRenderer.invoke("attachments:remove-link", taskId, url),
+  openTaskPath: (path) => ipcRenderer.invoke("attachments:open-path", path),
+  openLink: (url) => ipcRenderer.invoke("attachments:open-link", url),
+  revealTaskFolder: (taskId) => ipcRenderer.invoke("attachments:reveal", taskId),
   questions: () => ipcRenderer.invoke("questions:list"),
   answer: (questionId, message) => ipcRenderer.invoke("questions:answer", questionId, message),
   ensurePmSession: () => ipcRenderer.invoke("pm:ensure"),
@@ -33,6 +40,8 @@ const api: BodoApi = {
   onSessionData: (listener) => subscribe<[string, string]>("session:data", listener),
   onSessionExit: (listener) => subscribe<[string]>("session:exit", listener),
   onStateChanged: (listener) => subscribe<[]>("state:changed", listener),
+  onUpdateReady: (listener) => subscribe<[]>("app:update-ready", listener),
+  restartApp: () => ipcRenderer.send("app:restart"),
 };
 
 contextBridge.exposeInMainWorld("bodo", api);
