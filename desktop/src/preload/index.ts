@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type { BodoApi } from "@shared/types";
+
+function subscribe<Args extends unknown[]>(channel: string, listener: (...args: Args) => void): () => void {
+  const handler = (_event: IpcRendererEvent, ...args: unknown[]): void => listener(...(args as Args));
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+const api: BodoApi = {
+  getState: () => ipcRenderer.invoke("state:get"),
+  addProject: () => ipcRenderer.invoke("project:add"),
+  removeProject: (projectId) => ipcRenderer.invoke("project:remove", projectId),
+  createTask: (input) => ipcRenderer.invoke("task:create", input),
+  startTask: (taskId) => ipcRenderer.invoke("task:start", taskId),
+  setTaskStatus: (taskId, status) => ipcRenderer.invoke("task:status", taskId, status),
+  deleteTask: (taskId) => ipcRenderer.invoke("task:delete", taskId),
+  changes: (taskId) => ipcRenderer.invoke("task:changes", taskId),
+  fileDiff: (taskId, path) => ipcRenderer.invoke("task:diff", taskId, path),
+  listFiles: (taskId) => ipcRenderer.invoke("task:files", taskId),
+  readFile: (taskId, path) => ipcRenderer.invoke("task:read", taskId, path),
+  search: (taskId, query) => ipcRenderer.invoke("task:search", taskId, query),
+  questions: () => ipcRenderer.invoke("questions:list"),
+  answer: (questionId, message) => ipcRenderer.invoke("questions:answer", questionId, message),
+  ensurePmSession: () => ipcRenderer.invoke("pm:ensure"),
+  attachSession: (sessionId) => ipcRenderer.invoke("session:attach", sessionId),
+  writeSession: (sessionId, data) => ipcRenderer.send("session:write", sessionId, data),
+  resizeSession: (sessionId, cols, rows) => ipcRenderer.send("session:resize", sessionId, cols, rows),
+  onSessionData: (listener) => subscribe<[string, string]>("session:data", listener),
+  onSessionExit: (listener) => subscribe<[string]>("session:exit", listener),
+  onStateChanged: (listener) => subscribe<[]>("state:changed", listener),
+};
+
+contextBridge.exposeInMainWorld("bodo", api);
