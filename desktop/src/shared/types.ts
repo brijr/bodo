@@ -18,6 +18,8 @@ export interface Task {
   worktreePath: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Set when a done task is removed from the board. The task, its branch and worktree are kept as history. */
+  archivedAt?: string;
 }
 
 export interface AppState {
@@ -79,6 +81,7 @@ export interface BodoApi {
   createTask(input: NewTaskInput): Promise<Task>;
   startTask(taskId: string): Promise<Task>;
   setTaskStatus(taskId: string, status: TaskStatus): Promise<Task>;
+  setTaskArchived(taskId: string, archived: boolean): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   changes(taskId: string): Promise<FileChange[]>;
   fileDiff(taskId: string, path: string): Promise<DiffLine[]>;

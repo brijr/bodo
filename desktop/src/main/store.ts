@@ -66,9 +66,10 @@ export class Store {
     this.save();
   }
 
-  updateTask(id: string, patch: Partial<Task>): Task {
+  /** Pass touch: false to leave updatedAt alone (e.g. archiving should keep the done date). */
+  updateTask(id: string, patch: Partial<Task>, { touch = true }: { touch?: boolean } = {}): Task {
     const task = this.task(id);
-    Object.assign(task, patch, { updatedAt: new Date().toISOString() });
+    Object.assign(task, patch, touch ? { updatedAt: new Date().toISOString() } : {});
     this.save();
     return structuredClone(task);
   }

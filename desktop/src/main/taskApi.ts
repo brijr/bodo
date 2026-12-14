@@ -34,7 +34,14 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       }
       if (req.method === "GET" && url.pathname === "/tasks") {
         const projectId = url.searchParams.get("projectId");
-        return send(200, projectId ? state.tasks.filter((t) => t.projectId === projectId) : state.tasks);
+        const all = url.searchParams.get("all") === "true";
+        const archived = url.searchParams.get("archived") === "true";
+        return send(
+          200,
+          state.tasks.filter(
+            (t) => (!projectId || t.projectId === projectId) && (all || Boolean(t.archivedAt) === archived),
+          ),
+        );
       }
       if (req.method === "POST" && url.pathname === "/tasks") {
         const body = await readJson(req);
@@ -54,9 +61,16 @@ export function startTaskApi(store: Store, tasks: Tasks): Server {
       }
       if (parts[0] === "tasks" && parts[1] && !parts[2] && req.method === "PATCH") {
         const body = await readJson(req);
-        const status = body.status as TaskStatus;
-        if (!STATUSES.includes(status)) return send(400, { error: `status must be one of ${STATUSES.join(", ")}` });
-        return send(200, tasks.setStatus(parts[1], status));
+        const hasStatus = body.status !== undefined;
+        const hasArchived = body.archived !== undefined;
+        if (!hasStatus && !hasArchived) return send(400, { error: "Send status and/or archived" });
+        if (hasStatus && !STATUSES.includes(body.status as TaskStatus)) {
+          return send(400, { error: `status must be one of ${STATUSES.join(", ")}` });
+        }
+        if (hasArchived && typeof body.archived !== "boolean") return send(400, { error: "archived must be true or false" });
+        let task = hasStatus ? tasks.setStatus(parts[1], body.status as TaskStatus) : store.task(parts[1]);
+        if (hasArchived) task = tasks.setArchived(parts[1], body.archived as boolean);
+        return send(200, task);
       }
       return send(404, { error: "Not found" });
     } catch (error) {
@@ -74,10 +88,12 @@ You help them plan and track work across their projects, and you create tasks fo
 The app has a local task API at http://127.0.0.1:${TASK_API_PORT} (use curl):
 - GET /projects  → the projects (repo folders) the user added, with ids
 - POST /projects  {"path","name"}  → add a git repo folder as a project (absolute path; name optional)
-- GET /tasks[?projectId=...]  → tasks with status todo | progress | review | done and their git branch
+- GET /tasks[?projectId=...]  → tasks on the board with status todo | progress | review | done and their git branch.
+  Done tasks removed from the board are archived (archivedAt set) and hidden; add ?archived=true for only those, or ?all=true for everything.
 - POST /tasks  {"projectId","title","prompt","start"}  → create a task. "start": true immediately starts a Claude Code agent on its own branch; leave it false for tasks the user will do or start later.
 - POST /tasks/<id>/start  → start an agent on an existing task
 - PATCH /tasks/<id>  {"status"}  → move a task
+- PATCH /tasks/<id>  {"archived": true|false}  → remove a done task from the board (kept as history with its branch and worktree) or restore it
 
 Keep replies short. When the user asks for a task, create it and confirm in one line with the project and title.
 Only start agents when the user asks you to.`;
