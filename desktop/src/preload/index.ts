@@ -23,6 +23,7 @@ const api: BodoApi = {
   questions: () => ipcRenderer.invoke("questions:list"),
   answer: (questionId, message) => ipcRenderer.invoke("questions:answer", questionId, message),
   ensurePmSession: () => ipcRenderer.invoke("pm:ensure"),
+  tmuxStatus: () => ipcRenderer.invoke("tmux:status"),
   attachSession: (sessionId) => ipcRenderer.invoke("session:attach", sessionId),
   writeSession: (sessionId, data) => ipcRenderer.send("session:write", sessionId, data),
   resizeSession: (sessionId, cols, rows) => ipcRenderer.send("session:resize", sessionId, cols, rows),

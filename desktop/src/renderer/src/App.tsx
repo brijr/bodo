@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppState, NewTaskInput, Question, Task } from "@shared/types";
+import type { AppState, NewTaskInput, Question, Task, TmuxStatus } from "@shared/types";
 import { api, errorMessage } from "./api";
 import { CommandCenter } from "./components/CommandCenter";
 import { NewTaskModal } from "./components/NewTaskModal";
@@ -13,6 +13,15 @@ type Page = { kind: "cc" } | { kind: "project"; projectId: string };
 type View = Page | { kind: "task"; taskId: string; from: Page };
 
 const QUESTION_POLL_MS = 5000;
+const TMUX_NOTICE_KEY = "bodo.tmuxNoticeDismissed";
+
+function tmuxNoticeDismissed(): boolean {
+  try {
+    return localStorage.getItem(TMUX_NOTICE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function App() {
   const [state, setState] = useState<AppState>({ projects: [], tasks: [] });
@@ -21,6 +30,8 @@ export function App() {
   const [sessionTaskId, setSessionTaskId] = useState<string | null>(null);
   const [newTaskFor, setNewTaskFor] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [tmux, setTmux] = useState<TmuxStatus | null>(null);
+  const [tmuxDismissed, setTmuxDismissed] = useState(tmuxNoticeDismissed);
 
   const reload = useCallback(() => void api.getState().then(setState), []);
 
@@ -28,6 +39,19 @@ export function App() {
     reload();
     return api.onStateChanged(reload);
   }, [reload]);
+
+  useEffect(() => {
+    void api.tmuxStatus().then(setTmux);
+  }, []);
+
+  const dismissTmuxNotice = (): void => {
+    setTmuxDismissed(true);
+    try {
+      localStorage.setItem(TMUX_NOTICE_KEY, "1");
+    } catch {
+      return;
+    }
+  };
 
   useEffect(() => {
     const load = (): void => void api.questions().then(setQuestions);
@@ -100,6 +124,20 @@ export function App() {
           />
         )}
         <div className="main">
+          {tmux && !tmux.available && !tmuxDismissed && (
+            <div className="row notice" style={{ gap: 12, padding: "10px 32px", borderBottom: "1px solid var(--border)" }}>
+              <span className="grow">
+                tmux is not installed, so task agents stop when Bodo quits. Install it to keep them running in the background:{" "}
+                <code>{tmux.installCommand}</code>, then restart Bodo.
+              </span>
+              <button className="btn small" onClick={() => void navigator.clipboard.writeText(tmux.installCommand)}>
+                Copy command
+              </button>
+              <button className="btn small ghost" onClick={dismissTmuxNotice}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {error && (
             <div className="row error" style={{ gap: 12, padding: "10px 32px", borderBottom: "1px solid var(--border)" }}>
               <span className="grow">{error}</span>

@@ -119,6 +119,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .field input, .field textarea, .field select { background: #0b0b0b; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 10px; color: var(--fg); outline: none; font-size: 14px; }
 .field textarea { min-height: 110px; resize: vertical; }
 .error { color: var(--red); font-size: 13px; }
+.notice { color: var(--muted); font-size: 13px; }
+.notice code { color: var(--fg); background: var(--panel); padding: 1px 6px; border-radius: 5px; }
 
 .select { position: relative; }
 .select-trigger { width: 100%; display: flex; align-items: center; gap: 10px; background: #0b0b0b; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 12px; color: var(--fg); font-size: 14px; cursor: pointer; text-align: left; }

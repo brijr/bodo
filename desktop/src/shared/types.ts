@@ -67,6 +67,11 @@ export interface NewTaskInput {
 
 export const PM_SESSION_ID = "pm";
 
+export interface TmuxStatus {
+  available: boolean;
+  installCommand: string;
+}
+
 export interface BodoApi {
   getState(): Promise<AppState>;
   addProject(): Promise<Project | null>;
@@ -83,6 +88,7 @@ export interface BodoApi {
   questions(): Promise<Question[]>;
   answer(questionId: string, message: string): Promise<void>;
   ensurePmSession(): Promise<void>;
+  tmuxStatus(): Promise<TmuxStatus>;
   attachSession(sessionId: string): Promise<{ buffer: string; running: boolean }>;
   writeSession(sessionId: string, data: string): void;
   resizeSession(sessionId: string, cols: number, rows: number): void;
