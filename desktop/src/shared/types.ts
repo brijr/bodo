@@ -99,4 +99,7 @@ export interface BodoApi {
   onSessionData(listener: (sessionId: string, data: string) => void): () => void;
   onSessionExit(listener: (sessionId: string) => void): () => void;
   onStateChanged(listener: () => void): () => void;
+  /** Fires when a newer build of Bodo is on disk than the one running. */
+  onUpdateReady(listener: () => void): () => void;
+  restartApp(): void;
 }
