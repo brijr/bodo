@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
@@ -58,7 +58,40 @@ async function saveClipboardImage(): Promise<string | null> {
   return path;
 }
 
+const UPDATE_POLL_MS = 10_000;
+
+/** The file a rebuild replaces: the packaged app.asar, or the built main bundle in dev. */
+function buildPath(): string {
+  return app.isPackaged ? app.getAppPath() : join(app.getAppPath(), "out/main/index.js");
+}
+
+function buildTime(): number {
+  try {
+    return statSync(buildPath()).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** Tells the window when a newer build lands on disk, so it can offer a restart. */
+function watchForNewBuild(): void {
+  const launchedBuild = buildTime();
+  let announced = launchedBuild;
+  setInterval(() => {
+    const current = buildTime();
+    if (current > announced) {
+      announced = current;
+      send("app:update-ready");
+    }
+  }, UPDATE_POLL_MS).unref();
+}
+
 function registerIpc(): void {
+  // Task agents survive the restart in tmux; only the PM session is restarted.
+  ipcMain.on("app:restart", () => {
+    app.relaunch();
+    app.quit();
+  });
   ipcMain.handle("clipboard:save-image", () => saveClipboardImage());
   ipcMain.handle("state:get", () => store.snapshot());
   ipcMain.handle("project:add", async () => {
@@ -136,6 +169,7 @@ app.whenReady().then(() => {
   startTaskApi(store, tasks);
   void tasks.reconnect().catch((error: unknown) => console.error("Could not reconnect to task agents", error));
   createWindow();
+  watchForNewBuild();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
