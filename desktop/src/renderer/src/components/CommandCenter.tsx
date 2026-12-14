@@ -114,6 +114,7 @@ export function CommandCenter({ projects, tasks, questions, onAnswer, onNewTask,
                       <span className="grow ellipsis" style={{ userSelect: "text" }}>
                         {task.title}
                       </span>
+                      {task.status === "progress" && task.waitingForUser && <span className="badge">Needs you</span>}
                       <span className="row muted" style={{ gap: 6, fontSize: 12, width: 150 }}>
                         <span className="swatch" style={{ background: project?.color, width: 8, height: 8 }} />
                         <span className="ellipsis">{project?.name}</span>

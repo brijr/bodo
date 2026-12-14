@@ -16,6 +16,8 @@ export interface Task {
   status: TaskStatus;
   branch: string | null;
   worktreePath: string | null;
+  /** A running agent stopped to ask a question or is waiting on a permission prompt. */
+  waitingForUser?: boolean;
   createdAt: string;
   updatedAt: string;
 }
