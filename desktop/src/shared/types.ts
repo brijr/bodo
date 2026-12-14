@@ -92,6 +92,8 @@ export interface BodoApi {
   attachSession(sessionId: string): Promise<{ buffer: string; running: boolean }>;
   writeSession(sessionId: string, data: string): void;
   resizeSession(sessionId: string, cols: number, rows: number): void;
+  pathForFile(file: File): string;
+  saveClipboardImage(): Promise<string | null>;
   onSessionData(listener: (sessionId: string, data: string) => void): () => void;
   onSessionExit(listener: (sessionId: string) => void): () => void;
   onStateChanged(listener: () => void): () => void;
