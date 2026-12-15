@@ -36,7 +36,7 @@ export async function dismissItem(id: string): Promise<void> {
 export async function nudge(postId: string): Promise<void> {
   const path = `/api/posts/${encodeURIComponent(postId)}/nudge`;
   const res = await post(path, {}, "Could not nudge");
-  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not reach T3"));
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not deliver the answer"));
 }
 
 export async function t3Action(req: T3ActionRequest, fallback: string): Promise<unknown> {

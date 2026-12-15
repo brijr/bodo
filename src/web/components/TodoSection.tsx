@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ArrowUpRight, Check, ChevronRight, Plus, Send } from "lucide-react";
 import { cn } from "cn";
+import { RexTarget } from "./RexTarget";
 import type { Post } from "../../shared/types";
 import { resolvePost } from "../api";
 import { linkLabel, t3LinkProps, timeAgo } from "../utils";
@@ -68,6 +69,7 @@ export function TodoSection({
           Boolean(p.details) ||
           p.images.length > 0 ||
           Boolean(p.actionUrl) ||
+          Boolean(p.rexBlock) ||
           Boolean(p.t3Url) ||
           p.message.length > 90 ||
           p.message.includes("\n");
@@ -195,6 +197,7 @@ export function TodoSection({
                     </Button>
                   )}
 
+                  <RexTarget target={p} />
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button size="xs" variant="outline" onClick={() => complete(p)}>

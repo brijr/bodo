@@ -1,4 +1,5 @@
-import type { AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
+import { validRexBlock } from "../shared/rex";
+import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
 import {
@@ -50,6 +51,8 @@ export async function runPost(opts: {
   repo?: string;
   branch?: string;
   topic?: string;
+  rexBlock?: string;
+  rexSession?: string;
   to?: string;
   choices?: string[];
   multiSelect?: boolean;
@@ -77,7 +80,10 @@ export async function runPost(opts: {
     multiSelect: opts.multiSelect || undefined,
     recommended: opts.recommended,
     images: images.length > 0 ? images : undefined,
-    threadId: process.env.T3CODE_THREAD_ID || undefined,
+    // Background processes can serve multiple panes. Only inherit the pane in a terminal.
+    threadId: opts.rexBlock ? undefined : process.env.T3CODE_THREAD_ID || undefined,
+    rexBlock: opts.rexBlock || (!process.env.T3CODE_THREAD_ID && process.stdin.isTTY ? process.env.REX_BLOCK : undefined),
+    rexSession: opts.rexSession,
   };
 
   const res = await safeFetch(`${hubUrl}/api/posts`, {
@@ -183,16 +189,24 @@ export async function runTail(opts: {
 export async function runWatch(opts: {
   url?: string;
   forAgent?: string;
+  rexBlock?: string;
+  host?: string;
   exec?: string;
   json?: boolean;
 }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
 
+  if (opts.rexBlock && (!validRexBlock(opts.rexBlock) || !opts.forAgent || opts.exec !== undefined)) {
+    console.error("Use --rex-block <full-id> with --for <agent> and without --exec.");
+    process.exit(1);
+  }
   if (opts.forAgent) {
     await runAgentWatch({
       hubUrl,
       agent: opts.forAgent.trim().replace(/^@/, ""),
       exec: opts.exec,
+      rexBlock: opts.rexBlock,
+      host: opts.rexBlock ? opts.host || (await getTailscaleInfo()).hostName : undefined,
       json: Boolean(opts.json),
     });
     return;
@@ -291,7 +305,26 @@ export async function runWatch(opts: {
   }
 }
 
+/** Send only to the pane enrolled locally, never a destination supplied by an event. */
+export async function submitRex(block: string, text: string, executable = "rex"): Promise<boolean> {
+  // Reject terminal controls, including escape sequences that could end a paste.
+  if (!validRexBlock(block) || !text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) return false;
+  try {
+    const proc = Bun.spawn([executable, "send", "--autostart=false", "--submit", "-s", block, "-b", block], {
+      stdin: new Response(text),
+      stdout: "ignore",
+      stderr: "inherit",
+      timeout: 10_000,
+    });
+    return (await proc.exited) === 0;
+  } catch {
+    return false;
+  }
+}
+
 async function runAgentWatch(opts: {
+  rexBlock?: string;
+  host?: string;
   hubUrl: string;
   agent: string;
   exec?: string;
@@ -306,6 +339,7 @@ async function runAgentWatch(opts: {
         right: opts.hubUrl.replace(/^https?:\/\//, ""),
       })
     );
+    if (opts.rexBlock) console.log(ansi.dim(`  Rex: ${opts.host} / ${opts.rexBlock} · dedicated agent pane only`));
     if (opts.exec) {
       console.log(ansi.dim(`  exec: ${opts.exec}`));
     }
@@ -321,6 +355,31 @@ async function runAgentWatch(opts: {
     }
     process.exit(0);
   });
+
+  const query = new URLSearchParams({ for: opts.agent });
+  if (opts.rexBlock && opts.host) {
+    query.set("rexBlock", opts.rexBlock);
+    query.set("host", opts.host);
+  }
+  // A lost acknowledgement can lead to a manual retry with a new claim.
+  const submitted = new Set<string>();
+  const handleRexDelivery = async (raw: string, block: string) => {
+    const { postId, replyId, claim, text } = JSON.parse(raw) as RexDelivery;
+    const ok = submitted.has(replyId) || (await submitRex(block, text));
+    if (ok) {
+      submitted.add(replyId);
+      if (submitted.size > 200) submitted.delete(submitted.values().next().value!);
+    }
+    const ack = await fetch(`${opts.hubUrl}/api/posts/${encodeURIComponent(postId)}/delivery-ack`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ replyId, claim, ok }),
+      signal: AbortSignal.timeout(4_000),
+    }).catch(() => null);
+    if (!ack?.ok) console.error(`Could not confirm Rex delivery for ${postId}.`);
+    else if (opts.json) console.log(JSON.stringify({ postId, replyId, ok }));
+    else console.log(`Rex ${ok ? "submitted" : "failed"} · ${postId}`);
+  };
 
   const handleAgentEvent = async (raw: string) => {
     let ev: AgentEvent;
@@ -376,7 +435,7 @@ async function runAgentWatch(opts: {
       const headers: Record<string, string> = { accept: "text/event-stream" };
       if (lastEventId) headers["last-event-id"] = lastEventId;
       const res = await fetch(
-        `${opts.hubUrl}/api/events/agent?for=${encodeURIComponent(opts.agent)}`,
+        `${opts.hubUrl}/api/events/agent?${query}`,
         { headers }
       );
       if (!res.ok || !res.body) {
@@ -402,7 +461,11 @@ async function runAgentWatch(opts: {
           if (line === "") {
             if (eventName && dataBuf) {
               if (eventId) lastEventId = eventId;
-              await handleAgentEvent(dataBuf);
+              if (opts.rexBlock) {
+                if (eventName === "rex_delivery") await handleRexDelivery(dataBuf, opts.rexBlock);
+              } else if (eventName !== "rex_delivery") {
+                await handleAgentEvent(dataBuf);
+              }
             }
             eventId = "";
             eventName = "";

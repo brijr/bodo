@@ -13,6 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { cn } from "cn";
+import { RexTarget } from "./RexTarget";
 import type { Post } from "../../shared/types";
 import { errorText, nudge, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats } from "../fold";
@@ -218,6 +219,7 @@ export function StreamSection({
     const meta = [
       !repoFilter && p.repo && withIcon(<ProjectIcon name={p.repo} />, p.repo),
       withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, p.agent),
+      !open && p.rexBlock && "Rex",
       p.to && `for ${p.to}`,
       !open && earlier.length > 0 && `${earlier.length + 1} updates`,
       !open && p.replies.length > 0 && `${p.replies.length} ${p.replies.length === 1 ? "reply" : "replies"}`,
@@ -400,6 +402,7 @@ export function StreamSection({
         {open && (
           <CollapsiblePanel>
             <div className="pt-1 pr-3 pb-3 pl-10">
+              {p.rexBlock && <div className="mb-2"><RexTarget target={p} /></div>}
               <ReplyForm
                 label={`Reply to ${p.agent}`}
                 placeholder={`Reply to ${p.agent}…`}

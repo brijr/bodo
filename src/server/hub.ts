@@ -14,6 +14,7 @@ import type {
   WorkState,
 } from "../shared/types";
 import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
+import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
@@ -64,10 +65,12 @@ const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 
 export class BoardHub {
+  readonly rex = new RexWatchers(() => this.broadcastStateAndAlerts());
   private subscribers = new Set<Subscriber>();
-  /** In-flight T3 deliveries keyed by post ID, with their DB claim and reply IDs being sent. */
+  private stopped = false;
+  /** In-flight deliveries keyed by post ID, with their DB claim and reply IDs being sent. */
   private inFlightDeliveries = new Map<string, { claim: string; replyIds: Set<string> }>();
-  /** Answers about to be sent to T3, and when the first of them came in. */
+  /** Answers about to be delivered, and when the first of them came in. */
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
   /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
@@ -328,7 +331,8 @@ export class BoardHub {
     const providers = new Map(
       storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const))
     );
-    const withProvider = <T extends { threadId: string | null }>(x: T): T => {
+    const withDestination = <T extends Pick<Post, "threadId" | "agent" | "host" | "rexBlock">>(x: T): T => {
+      if (x.rexBlock) return { ...x, rexConnected: this.rex.connected(x) };
       const provider = x.threadId ? providers.get(x.threadId) : undefined;
       return provider ? { ...x, provider } : x;
     };
@@ -354,6 +358,7 @@ export class BoardHub {
         actionUrl: p.actionUrl,
         replies: p.replies,
         threadId: p.threadId,
+        ...(p.rexBlock && { rexBlock: p.rexBlock, rexSession: p.rexSession, rexConnected: this.rex.connected(p) }),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
         provider: (p.threadId && providers.get(p.threadId)) || undefined,
       });
@@ -364,7 +369,7 @@ export class BoardHub {
     const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
     const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
     const presence = this.db.listActivePresence(this.presenceTtlMinutes).map((a) => ({
-      ...withProvider(a),
+      ...withDestination(a),
       quiet:
         Date.parse(a.updatedAt) < quietCutoffMs &&
         !(a.threadHost && onlineHosts.has(a.threadHost)),
@@ -408,7 +413,7 @@ export class BoardHub {
         host: filter?.host,
         since: filter?.since,
       })
-      .map(withProvider)
+      .map(withDestination)
       .map((p) =>
         p.pickup === "waiting" && !p.nudgedAt
           ? {
@@ -427,7 +432,7 @@ export class BoardHub {
         return true;
       })
       .map((p) => ({
-        ...withProvider(p),
+        ...withDestination(p),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
       }));
 
@@ -551,6 +556,11 @@ export class BoardHub {
     this.lastWaited.set(postId, now);
   }
 
+  /** Use the same machine identity for Rex posts, scoped reads and watcher registration. */
+  rexHost(host: string | undefined, peer: Peer | null): string {
+    return (peer ? (peer.self ? this.hubHost : peer.name) : host?.trim() || this.hubHost).toLowerCase();
+  }
+
   /**
    * Where a post really comes from. Its T3 thread settles it, then a machine we
    * know by that name, then the machine the request came from.
@@ -567,6 +577,12 @@ export class BoardHub {
     input: T,
     peer: Peer | null
   ): { input: T; inferredThreadId: boolean } {
+    if (input.rexBlock) {
+      return {
+        input: { ...input, host: this.rexHost(input.host, peer), repo: normalizeRepo(input.repo) },
+        inferredThreadId: false,
+      };
+    }
     const nodes = this.db.listT3Nodes();
     const ownerOf = (id: string) => {
       for (const node of nodes) {
@@ -706,7 +722,7 @@ export class BoardHub {
     return post;
   }
 
-  /** `deliver` sends an answer on to the T3 thread or webhook that asked. */
+  /** `deliver` sends an answer on to the destination that asked. */
   createReply(input: CreateReplyInput, deliver = false, via?: string): { post: Post } | null {
     const existing = this.db.getPost(input.postId);
     if (!existing) return null;
@@ -876,18 +892,22 @@ export class BoardHub {
     return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
   }
 
-  /** Where a human's answer can be pushed: a T3 thread first, else a post/agent webhook. */
+  /** Where a human's answer can be pushed: an enrolled pane, a T3 thread or a webhook. */
   private replyDeliveryTarget(
     post: Post,
     nodes: StoredT3Node[]
   ):
+    | { kind: "rex" }
     | { kind: "t3"; host: string; threadId: string }
     | { kind: "webhook"; url: string; secret: string | null; hookAgent: string | null }
     | null {
+    if (this.rex.connected(post)) return { kind: "rex" };
     const host = this.nudgeHost(post, nodes);
     if (host && post.threadId) return { kind: "t3", host, threadId: post.threadId };
     const callback = this.db.getPostCallback(post.id);
     if (callback) return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null };
+    // An agent-wide hook can belong to another pane.
+    if (post.rexBlock) return null;
     const hook = this.db.getAgentHook(post.agent);
     if (hook && hook.events.includes("reply")) {
       return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent };
@@ -895,14 +915,19 @@ export class BoardHub {
     return null;
   }
 
-  /** Reply IDs currently being sent to this post's T3 thread or webhook. */
+  /** Reply IDs currently being sent to this post's destination. */
   inFlightReplyIds(postId: string): ReadonlySet<string> {
     return this.inFlightDeliveries.get(postId)?.replyIds ?? EMPTY_REPLY_IDS;
   }
 
   /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
   private scheduleDelivery(post: Post, since: string): void {
-    if (post.pickup !== "waiting" || !this.replyDeliveryTarget(post, this.db.listT3Nodes())) return;
+    if (post.pickup !== "waiting") return;
+    if (!this.replyDeliveryTarget(post, this.db.listT3Nodes())) {
+      // Show Nudge as soon as the watcher reconnects. Never replay old terminal input automatically.
+      if (post.rexBlock) this.failedDeliveries.add(post.id);
+      return;
+    }
     const pending = this.deliveries.get(post.id);
     clearTimeout(pending?.timer);
     // Between two waits, an agent may take a while to ask again
@@ -915,7 +940,8 @@ export class BoardHub {
       }
       this.deliveries.delete(post.id);
       const res = await this.nudge(post.id, at?.since).catch(() => null);
-      if (res && res.status !== 502) return;
+      if (this.stopped) return;
+      if (res && res.status !== 502 && !(post.rexBlock && res.status === 409 && !this.rex.connected(post))) return;
       this.failedDeliveries.add(post.id);
       this.broadcastStateAndAlerts();
     };
@@ -925,7 +951,7 @@ export class BoardHub {
     });
   }
 
-  /** Sends the human's answer to the T3 thread or webhook that asked. */
+  /** Sends the human's answer to the destination that asked. */
   async nudge(
     postId: string,
     since?: string
@@ -938,7 +964,10 @@ export class BoardHub {
     if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
     if (this.inFlightDeliveries.has(postId)) return { ok: false, status: 409, error: "Already sending." };
     const target = this.replyDeliveryTarget(post, this.db.listT3Nodes());
-    if (!target) return { ok: false, status: 409, error: "Its T3 thread or webhook can't be reached." };
+    if (!target) {
+      const error = post.rexBlock ? "Rex watcher is offline." : "Its T3 thread or webhook can't be reached.";
+      return { ok: false, status: 409, error };
+    }
 
     const answers = post.replies.filter(byHuman);
     const latest = answers.at(-1)!;
@@ -962,7 +991,10 @@ export class BoardHub {
     ].join("\n\n");
     let delivered = false;
     try {
-      if (target.kind === "t3") {
+      if (target.kind === "rex") {
+        const ok = await this.rex.deliver(post, { postId, replyId: latest.id, claim, text: formattedMessage });
+        if (!ok) return { ok: false, status: 502, error: "Rex did not confirm submission." };
+      } else if (target.kind === "t3") {
         const res = await this.runT3Action({
           action: "send",
           host: target.host,
@@ -993,13 +1025,14 @@ export class BoardHub {
         }
         if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach webhook." };
       }
+      if (this.stopped) return { ok: false, status: 503, error: "Board stopped." };
       delivered = true;
       this.failedDeliveries.delete(postId);
       this.db.markNudged(postId, latest.id, claim);
       this.broadcastStateAndAlerts();
       return { ok: true, status: 200 };
     } finally {
-      if (!delivered) {
+      if (!delivered && !this.stopped) {
         this.db.releaseDeliveryClaim(postId, claim);
         const pending = this.deliveries.get(postId);
         const firstSentAt = toSend[0]?.createdAt;
@@ -1014,6 +1047,8 @@ export class BoardHub {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.rex.stop();
     clearInterval(this.ticker);
     for (const { timer } of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();

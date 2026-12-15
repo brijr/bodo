@@ -69,8 +69,10 @@ function buildPresenceKey(
   host: string,
   repo: string | null,
   branch: string | null,
-  threadId: string | null
+  threadId: string | null,
+  rexBlock: string | null
 ): string {
+  if (rexBlock) return JSON.stringify(["rex", agent.toLowerCase(), host.toLowerCase(), rexBlock]);
   const scope = threadId || branch || "_";
   return `${agent}@${host}:${repo?.toLowerCase() || "_"}:${scope}`;
 }
@@ -217,6 +219,10 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN remind_at TEXT;`,
       `ALTER TABLE posts ADD COLUMN resolved_by TEXT;`,
       `ALTER TABLE posts ADD COLUMN replace_key TEXT;`,
+      `ALTER TABLE posts ADD COLUMN rex_block TEXT;`,
+      `ALTER TABLE posts ADD COLUMN rex_session TEXT;`,
+      `ALTER TABLE presence ADD COLUMN rex_block TEXT;`,
+      `ALTER TABLE presence ADD COLUMN rex_session TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_id TEXT;`,
       `ALTER TABLE presence ADD COLUMN thread_host TEXT;`,
       `ALTER TABLE posts ADD COLUMN nudged_at TEXT;`,
@@ -240,7 +246,8 @@ export class BoardDb {
     const createdAt = new Date().toISOString();
     const agent = (input.agent || "agent").trim().slice(0, 80);
     const source: PostSource = input.source || "http";
-    const host = (input.host || fallbackHost).trim().slice(0, 80);
+    const hostName = (input.host || fallbackHost).trim().slice(0, 80);
+    const host = input.rexBlock ? hostName.toLowerCase() : hostName;
     const repo = normalizeRepo(input.repo);
     const branch = input.branch?.trim() || null;
     const topic = input.topic?.trim() || null;
@@ -249,6 +256,8 @@ export class BoardDb {
     const message = input.message.trim();
     const details = input.details?.trim() || null;
     const threadId = input.threadId?.trim() || null;
+    const rexBlock = input.rexBlock?.trim() || null;
+    const rexSession = input.rexSession?.trim() || null;
     const choices = Array.isArray(input.choices)
       ? input.choices
           .map((c) => String(c).trim())
@@ -278,16 +287,17 @@ export class BoardDb {
         .query(
           `DELETE FROM posts
            WHERE lower(agent) = lower(?1) AND replace_key = ?2
+             AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
              AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
              AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)`
         )
-        .run(agent, replaceKey);
+        .run(agent, replaceKey, rexBlock, host);
     }
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, NULL)`
       )
       .run(
         id,
@@ -312,7 +322,9 @@ export class BoardDb {
         expiresAt,
         replaceKey,
         callbackUrl,
-        callbackSecret
+        callbackSecret,
+        rexBlock,
+        rexSession
       );
 
     if (input.supersedes) {
@@ -328,7 +340,7 @@ export class BoardDb {
     this.prunePresence();
 
     // Scoped presence key prevents concurrent sessions on different branches/threads from clobbering each other
-    const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId);
+    const presenceKey = buildPresenceKey(agent, host, repo, branch, threadId, rexBlock);
     // One T3 thread is one session, whatever repo or branch it said it was on before
     let endedOwnRow = false;
     if (threadId && state !== "note") {
@@ -345,7 +357,7 @@ export class BoardDb {
         this.db
           .query(
             `DELETE FROM presence
-             WHERE thread_id IS NULL AND lower(agent) = lower(?1) AND host = ?2
+             WHERE thread_id IS NULL AND rex_block IS NULL AND lower(agent) = lower(?1) AND host = ?2
                AND lower(repo) IS lower(?3) AND (branch IS ?4 OR branch IS NULL)`
           )
           .run(agent, host, repo, branch);
@@ -354,8 +366,8 @@ export class BoardDb {
     if (state === "working" || state === "blocked" || state === "needs-you") {
       this.db
         .query(
-          `INSERT INTO presence (key, agent, source, host, repo, branch, topic, state, message, updated_at, post_id, thread_id, thread_host)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)
+          `INSERT INTO presence (key, agent, source, host, repo, branch, topic, state, message, updated_at, post_id, thread_id, thread_host, rex_block, rex_session)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, ?13, ?14)
            ON CONFLICT(key) DO UPDATE SET
              source = excluded.source,
              branch = excluded.branch,
@@ -365,9 +377,12 @@ export class BoardDb {
              updated_at = excluded.updated_at,
              post_id = excluded.post_id,
              thread_id = excluded.thread_id,
+             rex_block = excluded.rex_block,
+             rex_session = excluded.rex_session,
+             repo = excluded.repo,
              thread_host = NULL`
         )
-        .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id, threadId);
+        .run(presenceKey, agent, source, host, repo, branch, topic, state, message, createdAt, id, threadId, rexBlock, rexSession);
     } else if (state === "done") {
       const cleared = endedOwnRow ? null : this.clearPresence({
         key: presenceKey,
@@ -376,6 +391,7 @@ export class BoardDb {
         repo,
         branch,
         threadId,
+        rexBlock,
         topic,
       });
       // A done for one task closes that task's questions, and leaves the agent's others open
@@ -384,13 +400,14 @@ export class BoardDb {
           `UPDATE posts
            SET resolved_at = ?1, resolved_by = ?2
            WHERE agent = ?2
-             AND (thread_id = ?6
+             AND rex_block IS ?8
+             AND ((?8 IS NOT NULL AND host = ?3) OR thread_id = ?6
                   OR (host = ?3 AND lower(repo) IS lower(?4) AND branch IS ?5
                       AND (?6 IS NULL OR thread_id IS NULL)))
              AND (?7 IS NULL OR topic IS NULL OR lower(topic) = lower(?7))
              AND state IN ('needs-you', 'blocked') AND resolved_at IS NULL`
         )
-        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch, threadId, topic);
+        .run(createdAt, agent, cleared?.host ?? host, repo, cleared ? cleared.branch : branch, threadId, topic, rexBlock);
     }
 
     return {
@@ -407,6 +424,8 @@ export class BoardDb {
       message,
       details,
       threadId,
+      rexBlock,
+      rexSession,
       choices,
       multiSelect,
       recommended,
@@ -435,6 +454,7 @@ export class BoardDb {
     repo: string | null;
     branch: string | null;
     threadId: string | null;
+    rexBlock: string | null;
     topic: string | null;
   }): { host: string; branch: string | null } | null {
     const take = (row: Record<string, unknown>) => {
@@ -450,9 +470,10 @@ export class BoardDb {
       .get(done.key) as Record<string, unknown> | null;
     if (exact) return otherTask(exact) ? null : take(exact);
 
+    if (done.rexBlock) return null;
     const candidates = this.listPresenceFor(done.agent, done.repo).filter(
       (r) =>
-        (!done.host || r.host === done.host) &&
+        !r.rex_block && (!done.host || r.host === done.host) &&
         // Another thread's row is another session
         (!done.threadId || !r.thread_id) &&
         (!done.branch || !r.branch || r.branch === done.branch) &&
@@ -477,7 +498,7 @@ export class BoardDb {
   }
 
   activeSessions(agent: string, repo: string): Array<{ host: string; threadId: string | null }> {
-    return this.listPresenceFor(agent, repo).map((r) => ({
+    return this.listPresenceFor(agent, repo).filter((r) => !r.rex_block).map((r) => ({
       host: String(r.host),
       threadId: r.thread_id ? String(r.thread_id) : null,
     }));
@@ -518,6 +539,7 @@ export class BoardDb {
       repo?: string | null;
       host?: string | null;
       threadId?: string | null;
+      rexBlock?: string | null;
       withinHours?: number;
       limit?: number;
     } = {}
@@ -530,13 +552,14 @@ export class BoardDb {
            AND (?3 IS NULL OR lower(p.repo) = lower(?3))
            AND (?4 IS NULL OR p.host = ?4)
            AND (?5 IS NULL OR p.thread_id IS NULL OR p.thread_id = ?5)
+           AND p.rex_block IS ?7 AND (?7 IS NULL OR ?4 IS NOT NULL)
            AND (
              max(
                coalesce((SELECT max(r.created_at) FROM replies r
                          WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)), ''),
                CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
              ) > (SELECT max(q.created_at) FROM posts q
-                  WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo)
+                  WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo AND q.rex_block IS p.rex_block)
              OR (
                p.state IN ('needs-you', 'blocked')
                AND p.resolved_at IS NOT NULL
@@ -556,7 +579,8 @@ export class BoardDb {
         normalizeRepo(opts.repo),
         opts.host ?? null,
         opts.threadId ?? null,
-        opts.limit ?? 10
+        opts.limit ?? 10,
+        opts.rexBlock ?? null
       ) as Record<
       string,
       unknown
@@ -581,7 +605,7 @@ export class BoardDb {
   }
 
   /**
-   * Claims a waiting answer before sending it to T3, so concurrent reads or posts
+   * Claims a waiting answer before sending it, so concurrent reads or posts
    * don't hand over the same answer while the send is in flight.
    */
   claimDelivery(postId: string, replyId: string): string | null {
@@ -623,8 +647,8 @@ export class BoardDb {
   }
 
   /**
-   * T3 has taken this reply, unless the human has since said something else. The thread has it
-   * now, so it counts as picked up and the agent's next read or post won't show it again.
+   * The destination accepted this reply, unless the human has since said something else. It counts
+   * as picked up and the agent's next read or post won't show it again.
    */
   markNudged(postId: string, replyId: string, claim?: string): void {
     this.db
@@ -928,6 +952,8 @@ export class BoardDb {
       updatedAt: String(r.updated_at),
       postId: String(r.post_id),
       threadId: r.thread_id ? String(r.thread_id) : null,
+      rexBlock: r.rex_block ? String(r.rex_block) : null,
+      rexSession: r.rex_session ? String(r.rex_session) : null,
       threadHost: r.thread_host ? String(r.thread_host) : null,
       quiet: false,
     }));
@@ -1183,6 +1209,8 @@ export class BoardDb {
       state: String(row.state) as WorkState,
       message: String(row.message),
       details: row.details ? String(row.details) : null,
+      rexBlock: row.rex_block ? String(row.rex_block) : null,
+      rexSession: row.rex_session ? String(row.rex_session) : null,
       threadId: row.thread_id ? String(row.thread_id) : null,
       choices,
       multiSelect: Number(row.multi_select) === 1,
@@ -1223,6 +1251,9 @@ export class BoardDb {
     if (input.supersedes) {
       const old = this.getPost(input.supersedes.trim());
       if (!old) return `no post \`${input.supersedes}\` to replace.`;
+      if ((old.rexBlock || input.rexBlock) && (old.rexBlock !== input.rexBlock || old.host !== input.host)) {
+        return "A Rex post can only replace a post from the same pane.";
+      }
       if (old.agent.toLowerCase() !== (input.agent ?? "").trim().toLowerCase()) {
         return `${input.supersedes} is ${old.agent}'s post; you can only replace your own.`;
       }

@@ -118,6 +118,19 @@ bodo join https://<hub-host>.<tailnet>.ts.net:8443
 
 `bodo join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub. Laptops that sleep show quietly as asleep without errors. The relay listens only on that machine's Tailscale address; pass `--bind <ip>` to change it.
 
+### Rex terminal agents
+
+Run a watcher separately on the machine hosting a dedicated agent pane. Use the pane’s full block ID in both commands.
+
+```bash
+bodo watch --for ops-agent --rex-block FULL_BLOCK_ID
+bodo post "Ship the changes?" --state needs-you --agent ops-agent --rex-block FULL_BLOCK_ID --rex-session release
+```
+
+The watcher submits board answers to the enrolled pane. **Stop it before returning that pane to a shell.** Pickup means Rex accepted the input. A failed submission leaves the answer available for retry. The jump command assumes the machine name is also its Rex host label.
+
+Interactive posts can inherit `REX_BLOCK` when no T3 thread is set. Pass an explicit block in shared or background processes. Use `rexBlock` and optional `rexSession` over HTTP or `rex_block` and `rex_session` over MCP. Include the host and block on reads to pick up that pane’s answers. Ordinary SSE and `--exec` watchers never confirm delivery.
+
 ### Waking non-T3 & cloud agents (Webhooks, SSE, Inbox)
 
 Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, containers on your tailnet) can wake automatically on human replies, handoffs (`to`), and checked-off tasks (`todo_done`):

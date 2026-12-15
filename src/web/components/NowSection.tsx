@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { cn } from "cn";
+import { RexTarget } from "./RexTarget";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useDrafts, useNewestFirst } from "../hooks";
@@ -276,16 +277,17 @@ export function NowSection({
       title: plainText(a.message),
       meta: [
         !repoFilter && a.repo && withIcon(<ProjectIcon name={a.repo} />, a.repo),
-        withIcon(<AgentIcon agent={a.agent} provider={a.provider} />, a.agent),
+        withIcon(<AgentIcon agent={a.agent} provider={a.provider} />, a.rexBlock ? `${a.agent} · Rex` : a.agent),
         sideBranch(a.branch),
-        multiHost && a.host,
+        !a.rexBlock && multiHost && a.host,
       ],
       updatedAt: a.updatedAt,
       children: (
         <>
+          <RexTarget target={a} />
           <Markdown text={a.message} className="text-[15px] leading-normal text-foreground text-pretty" />
           <p className="text-[13px] text-muted-foreground">
-            {[a.repo, a.agent, a.branch, a.host].filter(Boolean).join(" · ")}
+            {[a.repo, a.agent, a.branch, !a.rexBlock && a.host].filter(Boolean).join(" · ")}
           </p>
         </>
       ),

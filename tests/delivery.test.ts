@@ -2,7 +2,7 @@ import { png } from "./png";
 import { expect, test } from "bun:test";
 import { startBoardServer, type StartServerOptions } from "../src/server";
 import { callerIp, PeerLookup } from "../src/server/peers";
-import type { Post, T3ActionRequest, T3Thread } from "../src/shared/types";
+import type { Post, RexDelivery, T3ActionRequest, T3Thread } from "../src/shared/types";
 
 const GRACE = 40;
 
@@ -1138,6 +1138,139 @@ test("replying to a one-shot non-T3 question clears presence instead of leaving 
     });
     await b.http("POST", `/api/posts/${livePost.id}/replies`, { author: "you", message: "Yes", resolve: true }, { origin: b.base });
     expect(b.hub.getState().now.agents.some((a) => a.agent === "shop-orchestrator" && a.state === "working")).toBe(true);
+  } finally {
+    b.stop();
+  }
+});
+
+test("Rex context wins over T3 inference and scopes posts, pickup and done to the pane", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1", { runStatus: "running" })]);
+    const at = { agent: "shop-lead", repo: "shop", host: "studio", branch: "main", topic: "sync" };
+    const ask = { ...at, message: "Ship?", state: "needs-you", rexBlock: "block-A", rexSession: "shop" };
+    const post = await b.http("POST", "/api/posts", ask);
+    expect(post).toMatchObject({ threadId: null, rexBlock: "block-A", rexSession: "shop" });
+    expect(post.hints?.join(" ") ?? "").not.toContain("threadId");
+    const result = await b.mcp("bodo_post", { ...at, message: "Wait?", state: "blocked", rex_block: "block-B", rex_session: "other" });
+    expect(result).not.toContain("thread_id");
+    expect(b.hub.getState().needsYou).toContainEqual(expect.objectContaining({ rexBlock: "block-B", rexConnected: false }));
+    expect(b.hub.getState().now.agents).toHaveLength(2);
+    for (const extra of [{ threadId: "t1" }, { rexBlock: null }, { rexBlock: "$REX_BLOCK" }]) {
+      expect((await b.http("POST", "/api/posts", { ...ask, ...extra })).error).toBeTruthy();
+    }
+    await b.answer(post.id);
+    await b.mcp("bodo_read", { for: at.agent, repo: at.repo, rex_block: "block-B" });
+    await b.mcp("bodo_read", { for: at.agent, repo: at.repo });
+    const other = await b.http("POST", "/api/posts", { ...ask, rexBlock: "block-B", state: "note" });
+    expect(other.answers).toBeUndefined();
+    expect(b.post(post.id).pickup).toBe("waiting");
+    const mine = await b.mcp("bodo_read", { for: at.agent, repo: at.repo, host: at.host, rex_block: "block-A" });
+    expect(mine).toContain("ANSWERS TO YOUR POSTS");
+    expect(b.post(post.id).pickup).toBe("picked-up");
+    await b.http("POST", "/api/posts", { ...ask, state: "working" });
+    await b.http("POST", "/api/posts", { ...at, message: "In T3", state: "working", threadId: "t1" });
+    expect(b.hub.getState().now.agents).toHaveLength(2);
+    await b.http("POST", "/api/posts", { ...ask, state: "done" });
+    expect(b.hub.getState().now.agents.map((a) => a.rexBlock)).toEqual(["block-B"]);
+    expect(b.hub.getState().needsYou.some((p) => p.kind === "post" && p.rexBlock === "block-B")).toBe(true);
+    expect(b.sent).toHaveLength(0);
+  } finally {
+    b.stop();
+  }
+});
+
+test("Rex delivery is private, requires a matching receipt and permits retry after failure", async () => {
+  const b = start();
+  const ctrl = new AbortController();
+  try {
+    const watch = async (suffix: string) => {
+      const res = await fetch(b.base + "/api/events/agent?for=claude" + suffix, { signal: ctrl.signal });
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      const next = async () => {
+        let data = "";
+        while (!data.includes("\n\n")) {
+          const { value, done } = await reader.read();
+          if (done) throw new Error("Watcher disconnected");
+          data += value;
+        }
+        return data;
+      };
+      expect(await next()).toContain("connected");
+      return next;
+    };
+    const generic = await watch("");
+    const id = await b.ask({ threadId: undefined, rexBlock: "block-A" });
+    await b.answer(id);
+    expect(await generic()).toContain("event: reply");
+    expect(b.post(id).pickup).toBe("waiting");
+    expect((await b.hub.nudge(id)).status).toBe(409);
+    const next = await watch("&host=studio&rexBlock=block-A");
+    const receive = async () => {
+      const sse = await next();
+      expect(sse).toStartWith("event: rex_delivery");
+      return JSON.parse(sse.split("data: ")[1]!) as RexDelivery;
+    };
+    const ack = (ticket: RexDelivery, ok: boolean) => b.http("POST", `/api/posts/${id}/delivery-ack`, {
+      claim: ticket.claim, replyId: ticket.replyId, ok,
+    });
+    const retry = b.hub.nudge(id);
+    const first = await receive();
+    expect(first.text).toContain("Answer: Yes");
+    expect((await ack({ ...first, replyId: "wrong" }, true)).error).toBeTruthy();
+    expect(b.post(id).pickup).toBe("waiting");
+    expect((await b.hub.nudge(id)).status).toBe(409);
+    expect((await ack(first, false)).ok).toBe(true);
+    expect((await retry).status).toBe(502);
+    expect(b.post(id).pickup).toBe("waiting");
+
+    const again = b.hub.nudge(id);
+    const second = await receive();
+    expect(second.claim).not.toBe(first.claim);
+    expect((await ack(first, true)).error).toBeTruthy();
+    await b.answer(id, "Actually, wait");
+    expect(await generic()).not.toContain(second.claim);
+    await ack(second, true);
+    await again;
+    expect(b.post(id).pickup).toBe("waiting");
+    const latest = await receive();
+    expect(latest.text).toContain("Actually, wait");
+    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("your Rex pane");
+    await ack(latest, true);
+    expect(b.post(id)).toMatchObject({ pickup: "picked-up", nudgedAt: expect.any(String) });
+    expect((await ack(latest, true)).error).toBeTruthy();
+    expect(b.hub.getState().stream[0]?.rexConnected).toBe(true);
+  } finally {
+    ctrl.abort();
+    b.stop();
+  }
+});
+
+test("Rex respects pickup during grace and releases a failed delivery on disconnect", async () => {
+  const b = start();
+  try {
+    const target = { agent: "claude", host: "studio", rexBlock: "block-A" };
+    const sent: RexDelivery[] = [];
+    const off = b.hub.rex.register(target, (d) => sent.push(d));
+    const ask = () => b.ask({ ...target, threadId: undefined });
+    const taken = await ask();
+    await b.answer(taken);
+    await b.mcp("bodo_reply", { post_id: taken });
+    await Bun.sleep(GRACE * 2);
+    expect(sent).toHaveLength(0);
+    expect(b.post(taken)).toMatchObject({ pickup: "picked-up", nudgedAt: null });
+    const waiting = await ask();
+    await b.answer(waiting);
+    await Bun.sleep(GRACE * 2);
+    expect(sent).toHaveLength(1);
+    off();
+    await Bun.sleep(5);
+    const row = () => b.hub.getState().stream.find((p) => p.id === waiting)!;
+    expect(row()).toMatchObject({ pickup: "waiting", canNudge: false, deliveryFailed: true });
+    const reconnect = b.hub.rex.register(target, (d) => sent.push(d));
+    expect(row().canNudge).toBe(true);
+    expect(b.db.listAnsweredPosts("claude", target).map((p) => p.id)).toContain(waiting);
+    reconnect();
   } finally {
     b.stop();
   }

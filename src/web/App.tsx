@@ -558,7 +558,8 @@ export function App() {
     const needsYou = openNeedsYou.filter(
       (i) =>
         inRepo(i) &&
-        matchText(i.title, i.message, i.actor, i.repo, i.host, i.kind === "post" ? i.details : null)
+        matchText(i.title, i.message, i.actor, i.repo, i.host,
+          ...(i.kind === "post" ? [i.details, i.rexBlock, i.rexSession] : []))
     );
 
     // Anything in Needs You is shown only there, including while its answer can still be undone.
@@ -573,7 +574,7 @@ export function App() {
       (p) =>
         matchRepo(p.repo) &&
         !hidden.has(`todo:${p.id}`) &&
-        matchText(p.message, p.details, p.repo, p.agent, p.topic, p.actionUrl)
+        matchText(p.message, p.details, p.repo, p.agent, p.topic, p.actionUrl, p.rexBlock, p.rexSession)
     );
     const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
 
@@ -581,7 +582,7 @@ export function App() {
       (a) =>
         matchRepo(a.repo) &&
         !needsYouPostIds.has(a.postId) &&
-        matchText(a.message, a.repo, a.agent, a.branch, a.host)
+        matchText(a.message, a.repo, a.agent, a.branch, a.host, a.rexBlock, a.rexSession)
     );
 
     const t3Threads = state.now.t3Threads.filter(
@@ -613,6 +614,8 @@ export function App() {
           p.topic,
           p.branch,
           p.actionUrl,
+          p.rexBlock,
+          p.rexSession,
           ...p.replies.map((r) => `${r.author} ${r.message}`)
         )
     );

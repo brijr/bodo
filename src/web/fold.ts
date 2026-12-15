@@ -1,10 +1,13 @@
+import { sameRexBlock } from "../shared/rex";
 import type { Post } from "../shared/types";
 
 /** Whether `done` finished what `started` was part of: the same rules a "done" clears a row by. */
 function finishes(done: Post, started: Post): boolean {
   if (done.agent.toLowerCase() !== started.agent.toLowerCase()) return false;
+  if ((done.rexBlock || started.rexBlock) && !sameRexBlock(done, started)) return false;
   // An agent running several tasks names each one; a different name is a different task
   if (done.topic && started.topic) return done.topic.toLowerCase() === started.topic.toLowerCase();
+  if (done.rexBlock) return true;
   if (done.threadId && started.threadId) return done.threadId === started.threadId;
   return (
     done.host === started.host &&
@@ -67,6 +70,7 @@ export function groupRepeats(
     if (
       lead &&
       routine(lead) &&
+      ((!lead.rexBlock && !p.rexBlock) || sameRexBlock(lead, p)) &&
       routine(p) &&
       !keep(p) &&
       lead.agent.toLowerCase() === p.agent.toLowerCase() &&

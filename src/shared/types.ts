@@ -20,7 +20,23 @@ export interface PostImage {
   height: number;
 }
 
-export interface Post {
+export interface RexContext {
+  /** Stable pane ID on the post's host. Session labels can change. */
+  rexBlock?: string | null;
+  rexSession?: string | null;
+  /** Added by the hub while projecting board state. */
+  rexConnected?: boolean;
+}
+
+/** Private, claim-bound event sent only to the enrolled pane watcher. */
+export interface RexDelivery {
+  postId: string;
+  replyId: string;
+  claim: string;
+  text: string;
+}
+
+export interface Post extends RexContext {
   id: string;
   createdAt: string;
   agent: string;
@@ -43,13 +59,13 @@ export interface Post {
   resolvedAt: string | null;
   /** Whether the agent has seen the human's answer. Null when there is none, or it is too old to tell. */
   pickup: "waiting" | "picked-up" | null;
-  /** When the answer was sent to the agent's T3 thread. */
+  /** When the answer was sent to the agent's destination. */
   nudgedAt: string | null;
-  /** The answer could be sent to the agent's T3 thread. Added by the hub. */
+  /** The answer could be sent to the agent's destination. Added by the hub. */
   canNudge?: boolean;
   /** Sending it there was tried, and failed. Added by the hub. */
   deliveryFailed?: boolean;
-  /** Sending the answer to the agent's T3 thread is currently in flight. */
+  /** Sending the answer to the agent is currently in flight. */
   delivering?: boolean;
   /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
   provider?: string;
@@ -88,7 +104,7 @@ export interface PostAnswer {
   replies: Array<{ author: string; message: string }>;
 }
 
-export interface AgentPresence {
+export interface AgentPresence extends RexContext {
   key: string;
   agent: string;
   source: PostSource;
@@ -221,6 +237,9 @@ export type NeedsYouItem =
   | {
       id: string;
       kind: "post";
+      rexBlock?: string | null;
+      rexSession?: string | null;
+      rexConnected?: boolean;
       host: string;
       repo: string | null;
       branch: string | null;
@@ -333,6 +352,8 @@ export interface CreatePostInput {
   topic?: string | null;
   to?: string | null;
   threadId?: string | null;
+  rexBlock?: string | null;
+  rexSession?: string | null;
   /** IDs of uploaded images. */
   images?: string[];
   actionUrl?: string | null;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Clock, CornerDownRight } from "lucide-react";
 import { cn } from "cn";
+import { RexTarget } from "./RexTarget";
 import type { NeedsYouItem } from "../../shared/types";
 import { deferToTodo, dismissItem, errorText, replyToPost, resolvePost, t3Action } from "../api";
 import { haptic } from "../haptics";
@@ -288,6 +289,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           </span>
         </div>
 
+        {item.kind === "post" && <RexTarget target={item} />}
         {showTitle && (
           <p className="text-[17px] leading-snug font-semibold text-foreground text-balance">
             {item.title}

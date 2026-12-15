@@ -87,3 +87,14 @@ test("an agent's tasks fold by topic, not into one bundle", () => {
   expect(rows.map((p) => p.message)).toEqual(["bar done", "billing note"]);
   expect(partsBy.get(posts[0]!.id)!.map((p) => p.message)).toEqual(["bar ok?", "bar start"]);
 });
+
+test("Rex uses host and block even for matching topics and moved tabs", () => {
+  const at = { topic: "sync", rexBlock: "block-A", createdAt: "2026-01-01T10:00:00Z" };
+  const done = post("done", at);
+  const start = post("working", { ...at, rexSession: "old name", branch: "old" });
+  expect(fold([done, start])).toHaveLength(1);
+  for (const other of [{ rexBlock: "block-B" }, { host: "other" }, { rexBlock: null }]) {
+    expect(fold([done, post("working", { ...at, ...other })])).toHaveLength(2);
+    expect(groupRepeats([done, post("done", { ...at, ...other })]).rows).toHaveLength(2);
+  }
+});

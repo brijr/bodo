@@ -1,3 +1,5 @@
+import { validRexBlock } from "../shared/rex";
+
 /**
  * Checks agent input and says what is allowed when it is wrong. Silently
  * ignoring a misspelled field looks like success to an agent.
@@ -17,7 +19,11 @@ export type Spec = Record<string, Field>;
 
 const STATES = ["working", "blocked", "needs-you", "todo", "done", "note"] as const;
 
+const rexBlock: Field = { type: "string", description: "Full Rex block ID on this host. Use an explicit ID in shared processes." };
+const rexSession: Field = { type: "string", description: "Optional Rex session label for display." };
+
 export const readArgs: Spec = {
+  rex_block: rexBlock,
   for: { type: "string", description: "Agent name (answers & handoffs)." },
   decisions: { type: "boolean", description: "List human's past answers newest first." },
   agent: { type: "string", description: "Filter `decisions` by agent." },
@@ -57,6 +63,8 @@ export const postArgs: Spec = {
   replace_key: { type: "string", description: "Replaces prior unanswered post." },
   multi_select: { type: "boolean", description: "Allow multiple picks." },
   thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set." },
+  rex_block: rexBlock,
+  rex_session: rexSession,
   callback_url: { type: "string", description: "Optional webhook URL to notify when answered." },
   callback_secret: { type: "string", description: "Optional Standard Webhooks signing secret (whsec_...)." },
 };
@@ -68,6 +76,8 @@ export const postInput: Spec = {
   expiresInMinutes: { type: "number" },
   replaceKey: { type: "string" },
   threadId: { type: "string" },
+  rexBlock,
+  rexSession,
   callbackUrl: { type: "string" },
   callbackSecret: { type: "string" },
   source: { type: "string", enum: ["mcp", "cli", "t3", "human", "http"] },
@@ -168,6 +178,10 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
         `\`${key}\` must be ${field.type === "string[]" ? 'an array of strings, e.g. ["Yes","No"]' : `a ${field.type}`}.`
       );
     }
+    if (field === rexBlock && !validRexBlock(String(v))) return err("Expected a full Rex block ID.");
+    if (field === rexSession && (String(v).length > 120 || /[\x00-\x1f]/.test(String(v)))) {
+      return err("Expected a short Rex session label.");
+    }
     if (v === "") continue;
     if (field.enum && !field.enum.includes(v as string)) {
       return err(`\`${key}\` must be one of: ${field.enum.join(", ")} (got "${String(v)}").`);
@@ -194,6 +208,11 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
       }
       value[key] = match;
     }
+  }
+  if (value.rexBlock || value.rex_block) {
+    if (value.threadId || value.thread_id) return err("Choose a Rex block or a T3 thread, not both.");
+  } else if (value.rexSession || value.rex_session) {
+    return err("A Rex session requires a Rex block.");
   }
   return { ok: true, value };
 }

@@ -78,8 +78,9 @@ function printHelp() {
   console.log(`  ${ansi.bold("bodo up")} [options]                   Start hub, /mcp, web UI & local T3 watcher`);
   console.log(`  ${ansi.bold("bodo join")} <hub-url>                 Mirror local T3 from another machine`);
   console.log(`  ${ansi.bold("bodo watch")} [--for <agent>] [--exec <cmd>] Stream live Bodo activity (or wake an agent)`);
+  console.log(`  ${ansi.bold("bodo watch")} --for <agent> --rex-block <id>   Deliver answers to a dedicated agent pane`);
   console.log(`  ${ansi.bold("bodo active")} [--repo X] [--host Y]   Show Needs You & active work`);
-  console.log(`  ${ansi.bold("bodo post")} "<msg>" [--state ...]     Post a status update`);
+  console.log(`  ${ansi.bold("bodo post")} "<msg>" [--state ...] [--rex-block <id> --rex-session <label>]`);
   console.log(`  ${ansi.bold("bodo tail")} [-n 20] [--repo X]        Show recent stream updates`);
   console.log(`  ${ansi.bold("bodo reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
   console.log(`  ${ansi.bold("bodo resolve")} <post-id>              Mark a needs-you/blocked post resolved`);
@@ -118,6 +119,13 @@ const cmd = positional[0];
 if (!cmd || cmd === "help" || flags.help) {
   printHelp();
   process.exit(0);
+}
+
+for (const flag of ["rex-block", "rex-session"]) {
+  if (flags[flag] !== undefined && !strFlag(flags, flag)?.trim()) {
+    console.error(`--${flag} requires a value.`);
+    process.exit(1);
+  }
 }
 
 switch (cmd) {
@@ -172,6 +180,8 @@ switch (cmd) {
     await runWatch({
       url: strFlag(flags, "url"),
       forAgent: strFlag(flags, "for"),
+      rexBlock: strFlag(flags, "rex-block"),
+      host: strFlag(flags, "host"),
       exec: strFlag(flags, "exec"),
       json: Boolean(flags.json),
     });
@@ -204,6 +214,8 @@ switch (cmd) {
       details: strFlag(flags, "details"),
       state,
       agent: strFlag(flags, "agent"),
+      rexBlock: strFlag(flags, "rex-block"),
+      rexSession: strFlag(flags, "rex-session"),
       host: strFlag(flags, "host"),
       repo: strFlag(flags, "repo"),
       branch: strFlag(flags, "branch"),

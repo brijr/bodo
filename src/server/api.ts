@@ -1,3 +1,4 @@
+import { validRexBlock } from "../shared/rex";
 import type {
   AgentEvent,
   CreatePostInput,
@@ -142,7 +143,8 @@ export async function handleApiRequest(
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
     const opts = {
       repo: q("repo"),
-      host: q("host"),
+      host: q("rexBlock") ? hub.rexHost(q("host"), await peer()) : q("host"),
+      rexBlock: q("rexBlock"),
       since: q("since"),
       for: q("for"),
       limit: Number(q("limit")) || undefined,
@@ -170,11 +172,12 @@ export async function handleApiRequest(
       return badRequest("Query param `for` is required, e.g. /api/inbox?for=my-agent");
     }
     const repo = q("repo");
-    const host = q("host");
+    const rexBlock = q("rexBlock");
+    const host = rexBlock ? hub.rexHost(q("host"), await peer()) : q("host");
     const since = q("since");
     const ackParam = q("ack");
     const shouldAck = ackParam !== "false" && ackParam !== "0" && !fromBrowser(req);
-    const answered = hub.db.listAnsweredPosts(target, { repo, host });
+    const answered = hub.db.listAnsweredPosts(target, { repo, host, rexBlock });
     const handoffs = hub.db.listPosts({ forTarget: target, since, limit: 10 }).filter((p) => !p.resolvedAt);
 
     if (answered.length === 0 && handoffs.length === 0) {
@@ -224,48 +227,57 @@ export async function handleApiRequest(
     if (!target) {
       return badRequest("Query param `for` is required, e.g. /api/events/agent?for=my-agent");
     }
+    const block = url.searchParams.get("rexBlock");
+    if (block !== null && (!validRexBlock(block) || writtenInBrowser(req))) {
+      return badRequest("Rex delivery requires a CLI watcher and a full block ID.");
+    }
+    const host = block ? hub.rexHost(url.searchParams.get("host") ?? undefined, await peer()) : "";
     const lastIdRaw = req.headers.get("last-event-id") ?? url.searchParams.get("after");
     const lastId = lastIdRaw !== null && /^\d+$/.test(lastIdRaw.trim()) ? Number(lastIdRaw.trim()) : null;
     const encoder = new TextEncoder();
     let unsubscribe: (() => void) | null = null;
     let keepalive: ReturnType<typeof setInterval> | null = null;
 
+    const cleanup = () => {
+      if (keepalive) clearInterval(keepalive);
+      unsubscribe?.();
+      unsubscribe = null;
+      req.signal.removeEventListener("abort", cleanup);
+    };
     const stream = new ReadableStream({
       start(controller) {
-        const sendAgentEvent = (ev: AgentEvent) => {
-          controller.enqueue(
-            encoder.encode(`id: ${ev.seq}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev)}\n\n`)
-          );
-        };
-
         controller.enqueue(encoder.encode(`: connected for=${target}\n\n`));
-
-        if (lastId !== null) {
-          for (const missed of hub.listAgentEventsSince(target, lastId)) {
-            sendAgentEvent(missed);
+        if (block) {
+          unsubscribe = hub.rex.register({ agent: target, host, rexBlock: block }, (delivery) => {
+            controller.enqueue(encoder.encode(`event: rex_delivery\ndata: ${JSON.stringify(delivery)}\n\n`));
+          });
+        } else {
+          const sendAgentEvent = (ev: AgentEvent) => {
+            controller.enqueue(
+              encoder.encode(`id: ${ev.seq}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev)}\n\n`)
+            );
+          };
+          if (lastId !== null) {
+            for (const missed of hub.listAgentEventsSince(target, lastId)) sendAgentEvent(missed);
           }
+          const targetLower = target.toLowerCase();
+          unsubscribe = hub.subscribe((ev) => {
+            if (ev.type !== "agent_event") return;
+            const ae = ev.data as AgentEvent;
+            if (ae.agent.toLowerCase() === targetLower) sendAgentEvent(ae);
+          });
         }
-
-        const targetLower = target.toLowerCase();
-        unsubscribe = hub.subscribe((ev) => {
-          if (ev.type !== "agent_event") return;
-          const ae = ev.data as AgentEvent;
-          if (ae.agent.toLowerCase() !== targetLower) return;
-          sendAgentEvent(ae);
-        });
-
         keepalive = setInterval(() => {
           try {
             controller.enqueue(encoder.encode(`: ping ${Date.now()}\n\n`));
           } catch {
-            if (keepalive) clearInterval(keepalive);
+            cleanup();
           }
         }, 20_000);
+        req.signal.addEventListener("abort", cleanup, { once: true });
+        if (req.signal.aborted) cleanup();
       },
-      cancel() {
-        if (keepalive) clearInterval(keepalive);
-        if (unsubscribe) unsubscribe();
-      },
+      cancel: cleanup,
     });
 
     return new Response(stream, {
@@ -399,6 +411,7 @@ export async function handleApiRequest(
       repo: input.repo,
       host: input.host,
       threadId: input.threadId,
+      rexBlock: input.rexBlock,
     });
     const post = hub.createPost({ ...input, source: input.source || "http" });
     if (human) return json(post, 201);
@@ -505,6 +518,21 @@ export async function handleApiRequest(
   if (dismissItemMatch && req.method === "POST") {
     hub.dismissItem(decodeURIComponent(dismissItemMatch[1]!));
     return json({ ok: true });
+  }
+
+  const ackMatch = pathname.match(/^\/api\/posts\/([^/]+)\/delivery-ack$/);
+  if (ackMatch && req.method === "POST") {
+    const body = await readJson<Record<string, unknown>>(req);
+    if (
+      writtenInBrowser(req) ||
+      typeof body?.replyId !== "string" ||
+      typeof body.claim !== "string" ||
+      typeof body.ok !== "boolean"
+    ) {
+      return badRequest("Expected a watcher acknowledgement with replyId, claim and ok.");
+    }
+    const accepted = hub.rex.acknowledge(decodeURIComponent(ackMatch[1]!), body.replyId, body.claim, body.ok);
+    return accepted ? json({ ok: true }) : json({ error: "No matching Rex delivery." }, 409);
   }
 
   const nudgeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/nudge$/);
