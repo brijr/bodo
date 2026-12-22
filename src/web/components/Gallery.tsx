@@ -24,11 +24,14 @@ export function Gallery({
   images,
   className,
   bleed,
+  compact = false,
 }: {
   images: PostImage[];
   className?: string;
   /** Classes that let a row of several run out to the card's edges, e.g. `-mx-4 px-4 scroll-px-4`. */
   bleed?: string;
+  /** Smaller, for a post in a list. */
+  compact?: boolean;
 }) {
   const [viewing, setViewing] = useState<number | null>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -76,7 +79,7 @@ export function Gallery({
           className={frame}
           style={{
             aspectRatio: fit(lone, 0.6, 2.4),
-            width: `min(100%, ${Math.round(Math.min(lone.width, 360 * fit(lone, 0.6, 2.4)))}px)`,
+            width: `min(100%, ${Math.round(Math.min(lone.width, (compact ? 200 : 360) * fit(lone, 0.6, 2.4)))}px)`,
           }}
         >
           <img
@@ -105,7 +108,7 @@ export function Gallery({
                 type="button"
                 aria-label={`Open image ${i + 1} of ${images.length}`}
                 onClick={open(i)}
-                className={cn(frame, "h-44 sm:h-60")}
+                className={cn(frame, compact ? "h-36 sm:h-40" : "h-44 sm:h-60")}
                 style={{ aspectRatio: fit(image, 0.56, 1.8) }}
               >
                 <img

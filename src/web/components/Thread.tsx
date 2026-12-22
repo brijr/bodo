@@ -4,7 +4,25 @@ import { cn } from "cn";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon } from "./Icons";
 
-const avatarClass = "flex size-7 shrink-0 items-center justify-center rounded-full";
+const avatarClass = "flex size-8 shrink-0 items-center justify-center rounded-full";
+
+/** Lines a quiet reply box up with the avatar beside it. */
+export const replyInThread = "-mt-[5px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5";
+
+export function AgentAvatar({ agent, provider }: { agent: string; provider?: string }) {
+  return (
+    <span className={cn(avatarClass, "bg-foreground/[0.07] text-foreground")}>
+      <AgentIcon agent={agent} provider={provider} className="size-4" />
+    </span>
+  );
+}
+
+/** Each post on its own, out of any fragments they came in. */
+function flatten(children: React.ReactNode): React.ReactNode[] {
+  return React.Children.toArray(children).flatMap((c) =>
+    React.isValidElement<{ children?: React.ReactNode }>(c) && c.type === React.Fragment ? flatten(c.props.children) : [c]
+  );
+}
 
 /** Posts one under the other, oldest first, joined by a line down the left. */
 export function Thread({
@@ -19,7 +37,7 @@ export function Thread({
 }) {
   const animateLayout = useAnimateLayout();
   const [showAll, setShowAll] = useState(false);
-  const posts = React.Children.toArray(children);
+  const posts = flatten(children);
   // A button in place of a single post saves nothing
   const hidden = showAll || posts.length <= max + 1 ? 0 : posts.length - max;
 
@@ -36,7 +54,7 @@ export function Thread({
           <button
             type="button"
             onClick={() => animateLayout(() => setShowAll(true))}
-            className="relative mt-[3px] rounded-sm text-[13px] leading-[22px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
+            className="relative mt-[5px] rounded-sm text-[13px] leading-[22px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
           >
             {`Show ${hidden} earlier`}
           </button>
@@ -49,7 +67,7 @@ export function Thread({
 
 function Entry({ avatar, children }: { avatar: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="group/post grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3">
+    <div className="group/post grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
       <div className="flex flex-col items-center">
         {avatar}
         <span aria-hidden="true" className="my-1.5 w-[2px] flex-1 rounded-full bg-border group-last/post:hidden" />
@@ -84,14 +102,12 @@ export function ThreadPost({
             <User aria-hidden="true" className="size-4" />
           </span>
         ) : (
-          <span className={cn(avatarClass, "bg-foreground/[0.07] text-foreground")}>
-            <AgentIcon agent={name ?? ""} provider={provider} className="size-4" />
-          </span>
+          <AgentAvatar agent={name ?? ""} provider={provider} />
         )
       }
     >
       {name && (
-        <div className="flex min-h-7 items-center gap-2 text-[13px] text-muted-foreground">
+        <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
           <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{name}</span>
           {time && <span className="shrink-0 tabular-nums">{time}</span>}
           {note && <span className="min-w-0 truncate">{note}</span>}

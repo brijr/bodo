@@ -311,6 +311,20 @@ export function useBoardHotkeys({ enabled, onCompose, onNewTask, onSearch, onUnd
   }, []);
 }
 
+const PHONE = "(max-width: 639px)";
+
+/** Whether the board is in its phone layout, where a post opens as its own page. */
+export function useIsPhone(): boolean {
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = matchMedia(PHONE);
+    const update = () => setPhone(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return phone;
+}
+
 const PTR_THRESHOLD = 54;
 const PTR_MAX = 78;
 

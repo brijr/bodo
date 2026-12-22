@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
@@ -6,31 +6,17 @@ import { ALWAYS_AUTHOR } from "../../shared/always";
 import type { Post } from "../../shared/types";
 import { errorText, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats, isAutoAnswered } from "../fold";
-import { useDrafts } from "../hooks";
+import { useDrafts, useIsPhone } from "../hooks";
 import { dayLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
-import {
-  RowAside,
-  RowDivider,
-  RowLead,
-  RowUnder,
-  listClass,
-  rowClass,
-  rowGrid,
-  rowMeta,
-  rowText,
-  rowTime,
-  type RowStatus,
-} from "./Row";
-import { Thread, ThreadPost } from "./Thread";
+import { FeedRow, RowDivider, listClass, type RowStatus } from "./Row";
+import { PostPage } from "./PostPage";
+import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
 import { Button } from "./ui/button";
-// The bare panel opens at full size; BoardMotion animates what that moves
-import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
-import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface StreamSectionProps {
   posts: Post[];
@@ -45,7 +31,7 @@ interface StreamSectionProps {
 }
 
 /** Shown before the full list is asked for. */
-const RECENT = 5;
+const RECENT = 4;
 const PAGE = 20;
 
 /** What a post is, in a word. Only a word with color shows before the row is opened. */
@@ -79,6 +65,8 @@ export function StreamSection({
   onRefresh,
 }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
+  const phone = useIsPhone();
+  const lastOpen = useRef<Post | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [visible, setVisible] = useState(PAGE);
@@ -146,7 +134,7 @@ export function StreamSection({
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, full ? visible : RECENT)) {
-    // Five rows need no headings; their ages say enough
+    // So few need no headings; their ages say enough
     const label = full ? dayLabel(p.createdAt) : "";
     const last = days.at(-1);
     if (last?.label === label) last.posts.push(p);
@@ -175,8 +163,7 @@ export function StreamSection({
     const state = postState(p);
     const { label } = state;
     const shownState = state.tone === "neutral" ? null : state;
-    const project = repoFilter ? null : (p.repo ?? p.agent);
-    const hasLead = Boolean(project);
+    const name = (repoFilter ? null : p.repo) ?? p.agent;
     const open = openId === p.id;
     const isNew = highlightNew && isNewPost(p);
     // The task from its start: what led up to this post, then the post
@@ -185,7 +172,8 @@ export function StreamSection({
           a.createdAt.localeCompare(b.createdAt)
         )
       : [];
-    const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
+    const inPlace = open && !phone;
+    const said = [p, ...(partsBy.get(p.id) ?? [])].flatMap((s) => s.replies).findLast((r) => r.source === "human");
     const when = new Date(p.createdAt).toLocaleString([], {
       month: "short",
       day: "numeric",
@@ -201,116 +189,111 @@ export function StreamSection({
       p.touches.length > 0 && `changing ${p.touches.join(", ")}`,
     ];
 
-    return (
-      <Collapsible
-        key={p.id}
-        data-motion={`p:${p.id}`}
-        data-nav-item=""
-        tabIndex={-1}
-        open={open}
-        onOpenChange={toggle}
-        className={rowClass}
-      >
-        <div className={rowGrid(hasLead)}>
-          {/* Covers the row; links, and text once it is open, sit above it */}
-          <CollapsibleTrigger
-            data-toggle=""
-            className="absolute inset-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
-          </CollapsibleTrigger>
-          {project && <RowLead project={project} status={shownState} />}
-          {open ? (
-            <div className={cn(rowText(hasLead), rowMeta, "pointer-events-none relative")}>
-              <Meta parts={[label, ...meta]} />
-            </div>
-          ) : (
-            <p
-              className={cn(
-                rowText(hasLead),
-                "pointer-events-none relative min-w-0 truncate text-[15px] leading-[22px]",
-                hasLead || p.state === "working" ? "text-muted-foreground" : "text-foreground"
-              )}
-            >
-              {isAutoAnswered(p) ? `Said yes: ${plainText(p.message)}` : plainText(p.message)}
-            </p>
-          )}
-          <RowAside
-            status={shownState}
-            time={timeAgo(p.createdAt)}
-            isNew={isNew}
-            className={cn("pointer-events-none relative", rowTime(hasLead))}
-          />
-          {!open && !hasLead && shownState && (
-            <div className="pointer-events-none relative">
-              <RowUnder status={shownState} />
-            </div>
-          )}
-        </div>
-        {open && (
-          <CollapsiblePanel>
-            <Thread className="px-3 pt-1.5 pb-4">
-              {thread.flatMap((s) => [
-                <ThreadPost key={s.id} name={s.agent} provider={s.provider} time={timeAgo(s.createdAt)}>
-                  <ClampedMarkdown
-                    text={s.message}
-                    details={s.details}
-                    open={s === p ? true : undefined}
-                    lines={0}
-                    label={`from ${s.agent}`}
-                    className="text-[15px] leading-[22px] text-foreground text-pretty"
-                  />
-                  <Gallery images={s.images} className="mt-2" />
-                  {s.actionUrl && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mt-2"
-                      render={<a href={s.actionUrl} target="_blank" rel="noreferrer" />}
-                    >
-                      {linkLabel(s.actionUrl)}
-                      <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-                    </Button>
-                  )}
-                  {s === p && p.rexBlock && (
-                    <div className="mt-2">
-                      <RexTarget target={p} />
-                    </div>
-                  )}
-                </ThreadPost>,
-                ...s.replies.map((r) => {
-                  const you = r.source === "human";
-                  return (
-                    <ThreadPost key={r.id} you={you} name={r.author === ALWAYS_AUTHOR ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
-                      <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
-                    </ThreadPost>
-                  );
-                }),
-              ])}
+    const posts = (
+      <>
+        {thread.flatMap((s) => [
+          <ThreadPost key={s.id} name={s.agent} provider={s.provider} time={timeAgo(s.createdAt)}>
+            <ClampedMarkdown
+              text={s.message}
+              details={s.details}
+              open={s === p ? true : undefined}
+              lines={0}
+              label={`from ${s.agent}`}
+              className="text-[15px] leading-[22px] text-foreground text-pretty"
+            />
+            <Gallery images={s.images} className="mt-2" />
+            {s.actionUrl && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                render={<a href={s.actionUrl} target="_blank" rel="noreferrer" />}
+              >
+                {linkLabel(s.actionUrl)}
+                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+              </Button>
+            )}
+            {s === p && p.rexBlock && (
+              <div className="mt-2">
+                <RexTarget target={p} />
+              </div>
+            )}
+          </ThreadPost>,
+          ...s.replies.map((r) => {
+            const you = r.source === "human";
+            return (
+              <ThreadPost key={r.id} you={you} name={r.author === ALWAYS_AUTHOR ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
+                <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+              </ThreadPost>
+            );
+          }),
+        ])}
+      </>
+    );
+    const replyForm = (className?: string) => (
+      <ReplyForm
+        label={`Reply to ${p.agent}`}
+        placeholder={`Reply to ${p.agent}…`}
+        quiet={!phone}
+        className={className}
+        value={drafts[p.id] || ""}
+        onChange={(v) => setDraft(p.id, v)}
+        onSend={() => void sendReply(p)}
+        busy={busyId === p.id}
+        error={errors[p.id]}
+      />
+    );
+
+    return {
+      posts,
+      name,
+      meta: <Meta parts={[label, ...meta]} />,
+      replyForm,
+      row: (
+        <FeedRow
+          key={p.id}
+          motionId={`p:${p.id}`}
+          label={`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}
+          name={name}
+          avatar={name === p.agent ? <AgentAvatar agent={p.agent} provider={p.provider} /> : undefined}
+          status={shownState}
+          time={timeAgo(p.createdAt)}
+          isNew={isNew}
+          text={plainText(p.message)}
+          extra={p.images.length > 0 && <Gallery images={p.images} compact className="mt-2" />}
+          answer={said ? { text: said.message, always: said.author === ALWAYS_AUTHOR } : null}
+          open={inPlace}
+          onOpenChange={(next) => (phone ? setOpenId(next ? p.id : null) : animateLayout(() => setOpenId(next ? p.id : null)))}
+          meta={<Meta parts={[label, ...meta]} />}
+        >
+          {inPlace && (
+            <Thread>
+              {posts}
               <ThreadPost key="reply" you>
-                <ReplyForm
-                  label={`Reply to ${p.agent}`}
-                  placeholder={`Reply to ${p.agent}…`}
-                  quiet
-                  className="-mt-[7px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5"
-                  value={drafts[p.id] || ""}
-                  onChange={(v) => setDraft(p.id, v)}
-                  onSend={() => void sendReply(p)}
-                  busy={busyId === p.id}
-                  error={errors[p.id]}
-                />
+                {replyForm(replyInThread)}
               </ThreadPost>
             </Thread>
-          </CollapsiblePanel>
-        )}
-      </Collapsible>
-    );
+          )}
+        </FeedRow>
+      ),
+    };
   }
+
+  // What was opened, even if the board has since moved it out of the list
+  const openPost = posts.find((p) => p.id === openId);
+  if (openPost) lastOpen.current = openPost;
+  const page = phone && lastOpen.current ? renderPost(lastOpen.current) : null;
 
   if (posts.length === 0 && !searchQuery?.trim() && hasOtherItems) return null;
 
   return (
     <section className="mb-8">
+      {page && (
+        <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()}>
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{page.meta}</div>
+          <Thread>{page.posts}</Thread>
+        </PostPage>
+      )}
       {posts.length === 0 ? (
         <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
           {searchQuery?.trim()
@@ -389,7 +372,7 @@ export function StreamSection({
                 {day.posts.map((p, idx) => (
                   <React.Fragment key={p.id}>
                     {idx > 0 && <RowDivider />}
-                    {renderPost(p, true)}
+                    {renderPost(p, true).row}
                   </React.Fragment>
                 ))}
               </div>

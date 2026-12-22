@@ -1,10 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
-import { useDrafts, useNewestFirst } from "../hooks";
+import { useDrafts, useIsPhone, useNewestFirst } from "../hooks";
 import { looksLikeLog } from "../fold";
 import {
   extractMessagesFromShow,
@@ -18,24 +17,10 @@ import { useAnimateLayout } from "./BoardMotion";
 import { Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
-import {
-  RowAside,
-  RowDivider,
-  RowLead,
-  RowUnder,
-  listClass,
-  rowClass,
-  rowGrid,
-  rowMeta,
-  rowText,
-  rowTime,
-  type RowStatus,
-} from "./Row";
-import { Thread, ThreadPost } from "./Thread";
+import { FeedRow, RowDivider, listClass, type RowStatus } from "./Row";
+import { PostPage } from "./PostPage";
+import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
 import { Button } from "./ui/button";
-// The bare panel opens at full size; BoardMotion animates what that moves
-import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
-import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
 interface NowSectionProps {
   t3Threads: T3Thread[];
@@ -55,7 +40,7 @@ type Row =
   | { key: string; kind: "agent"; agent: AgentPresence }
   | { key: string; kind: "thread"; thread: T3Thread };
 
-const MAX_ACTIVE = 8;
+const MAX_ACTIVE = 5;
 
 const updatedAt = (r: Row) => (r.kind === "agent" ? r.agent.updatedAt : r.thread.updatedAt);
 export const agentMotionId = (a: Pick<AgentPresence, "key">) => `a:${a.key}`;
@@ -102,6 +87,8 @@ export function NowSection({
   onRefresh,
 }: NowSectionProps) {
   const animateLayout = useAnimateLayout();
+  const phone = useIsPhone();
+  const lastOpen = useRef<Row | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
@@ -187,19 +174,23 @@ export function NowSection({
     key,
     motionId,
     status,
-    project,
+    name,
+    avatar,
     title,
     latest,
     meta,
     updatedAt,
     pr,
     onOpen,
-    children,
+    posts,
+    reply,
+    action,
   }: {
     key: string;
     motionId: string;
     status: RowStatus | null;
-    project: string | null;
+    name: string;
+    avatar?: React.ReactNode;
     title: string;
     /** What it is doing this minute, on a closed row. Open, its messages say so. */
     latest?: string | null;
@@ -207,69 +198,78 @@ export function NowSection({
     updatedAt: string;
     pr?: { number: number; url: string };
     onOpen?: () => void;
-    children: React.ReactNode;
+    /** What was said, oldest first. */
+    posts: React.ReactNode;
+    reply?: React.ReactNode;
+    /** Where else it can be opened. */
+    action?: React.ReactNode;
   }) {
-    const isExpanded = expandedId === key;
-    const hasLead = Boolean(project);
-    const text = isExpanded ? title : latest || title;
-    return (
-      <Collapsible
-        key={key}
-        data-motion={motionId}
-        data-highlight=""
-        data-nav-item=""
-        tabIndex={-1}
-        open={isExpanded}
-        onOpenChange={(next) => {
-          animateLayout(() => setExpandedId(next ? key : null));
-          if (next) onOpen?.();
-        }}
-        className={rowClass}
-      >
-        <div className={rowGrid(hasLead)}>
-          {project && <RowLead project={project} status={status} />}
-          {/* The trigger's ::after covers the row; links sit above it. */}
-          <CollapsibleTrigger
-            data-toggle=""
-            className={cn(
-              rowText(hasLead),
-              hasLead && !isExpanded ? "text-muted-foreground" : "text-foreground",
-              "min-w-0 text-left text-[15px] leading-[22px] outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
-            )}
+    const isOpen = expandedId === key;
+    const parts = (
+      <>
+        <Meta parts={meta} />
+        {pr && (
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            className="pointer-events-auto relative shrink-0 rounded-sm text-foreground underline decoration-foreground/25 underline-offset-2 outline-none after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
           >
-            <span
-              className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
-              title={isExpanded ? undefined : text}
-            >
-              {text}
-            </span>
-          </CollapsibleTrigger>
-          <RowAside status={status} time={timeAgo(updatedAt)} className={rowTime(hasLead)} />
-          {isExpanded ? (
-            <div className={cn(hasLead ? "col-span-2 sm:col-start-2" : "col-span-2", rowMeta)}>
-              <Meta parts={meta} />
-              {pr && (
-                <a
-                  href={pr.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="relative z-1 shrink-0 rounded-sm text-foreground underline decoration-foreground/25 underline-offset-2 outline-none after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
-                >
-                  #{pr.number}
-                </a>
-              )}
-            </div>
-          ) : (
-            !hasLead && <RowUnder status={status} />
-          )}
-        </div>
-        {isExpanded && (
-          <CollapsiblePanel>
-            <div className="px-3 pt-1.5 pb-4">{children}</div>
-          </CollapsiblePanel>
+            #{pr.number}
+          </a>
         )}
-      </Collapsible>
+      </>
     );
+    return {
+      name,
+      action,
+      reply,
+      body: (
+        <>
+          <p className="mb-1 text-[17px] leading-6 font-semibold text-pretty wrap-anywhere">{title}</p>
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{parts}</div>
+          <Thread max={4}>{posts}</Thread>
+        </>
+      ),
+      row: (
+        <FeedRow
+          key={key}
+          motionId={motionId}
+          highlight
+          label={`${name}: ${title}`}
+          name={name}
+          avatar={avatar}
+          status={status}
+          time={timeAgo(updatedAt)}
+          text={latest || title}
+          lines={2}
+          open={isOpen && !phone}
+          onOpenChange={(next) => {
+            if (phone) setExpandedId(next ? key : null);
+            else animateLayout(() => setExpandedId(next ? key : null));
+            if (next) onOpen?.();
+          }}
+          meta={
+            <>
+              <p className="w-full text-[15px] leading-[22px] text-foreground wrap-anywhere">{title}</p>
+              {parts}
+            </>
+          }
+        >
+          {isOpen && !phone && (
+            <Thread max={4}>
+              {posts}
+              {reply && (
+                <ThreadPost key="reply" you>
+                  {reply}
+                  {action && <div className="mt-1 -ml-2.5">{action}</div>}
+                </ThreadPost>
+              )}
+            </Thread>
+          )}
+        </FeedRow>
+      ),
+    };
   }
 
   function renderAgent(a: AgentPresence) {
@@ -279,7 +279,8 @@ export function NowSection({
       key: a.key,
       motionId: agentMotionId(a),
       status: working ? null : { tone: "neutral", label: a.quiet ? "Quiet" : "Answered" },
-      project: repoFilter ? null : (a.repo ?? a.agent),
+      name: (repoFilter ? null : a.repo) ?? a.agent,
+      avatar: repoFilter || !a.repo ? <AgentAvatar agent={a.agent} provider={a.provider} /> : undefined,
       title: a.agent,
       latest: plainText(a.message),
       meta: [
@@ -288,8 +289,7 @@ export function NowSection({
         !a.rexBlock && multiHost && a.host,
       ],
       updatedAt: a.updatedAt,
-      children: (
-        <Thread>
+      posts: (
           <ThreadPost name={a.agent} provider={a.provider} time={timeAgo(a.updatedAt)}>
             <Markdown text={a.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
             {a.rexBlock && (
@@ -298,7 +298,6 @@ export function NowSection({
               </div>
             )}
           </ThreadPost>
-        </Thread>
       ),
     });
   }
@@ -322,7 +321,8 @@ export function NowSection({
       key,
       motionId: threadMotionId(t),
       status,
-      project: repoFilter ? null : t.projectTitle,
+      name: repoFilter ? who : t.projectTitle,
+      avatar: repoFilter ? <AgentAvatar agent={who} provider={t.provider} /> : undefined,
       title: task ?? t.title,
       latest: latestUpdate(t),
       meta: [
@@ -337,9 +337,8 @@ export function NowSection({
       updatedAt: t.updatedAt,
       pr: t.pullRequests[0],
       onOpen: () => void loadThreadMessages(t),
-      children: (
-        <>
-          <Thread max={4}>
+      posts: (
+          <>
             {t.post && (
               <ThreadPost
                 key="post"
@@ -371,42 +370,60 @@ export function NowSection({
                 </ThreadPost>
               );
             })}
-            <ThreadPost key="reply" you>
-              <ReplyForm
-                label={`Message T3 thread ${t.title}`}
-                placeholder="Send a message…"
-                quiet
-                className="-mt-[7px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5"
-                value={drafts[key] || ""}
-                onChange={(v) => setDraft(key, v)}
-                onSend={() => void sendToThread(t)}
-                busy={sending[key]}
-                error={sendError[key] || detail?.error}
-                notice={sendNotice[key]}
-              />
-              {t.t3Url && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mt-1 -ml-2.5 text-muted-foreground"
-                  render={<a {...t3LinkProps(t.t3Url)} />}
-                >
-                  Open T3
-                  <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-                </Button>
-              )}
-            </ThreadPost>
-          </Thread>
-        </>
+          </>
+      ),
+      reply: (
+        <ReplyForm
+          label={`Message T3 thread ${t.title}`}
+          placeholder="Send a message…"
+          quiet={!phone}
+          className={phone ? undefined : replyInThread}
+          value={drafts[key] || ""}
+          onChange={(v) => setDraft(key, v)}
+          onSend={() => void sendToThread(t)}
+          busy={sending[key]}
+          error={sendError[key] || detail?.error}
+          notice={sendNotice[key]}
+        />
+      ),
+      action: t.t3Url && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 text-muted-foreground"
+          render={<a {...t3LinkProps(t.t3Url)} />}
+        >
+          Open T3
+          <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+        </Button>
       ),
     });
   }
 
+  const render = (r: Row) => (r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread));
+  // What was opened, even once it has finished and left the list
+  const openRow =
+    current.find((r) => r.key === expandedId) ?? topLevel.filter((t) => threadKey(t) === expandedId).map(toRow)[0];
+  if (openRow) lastOpen.current = openRow;
+  const page = phone && lastOpen.current ? render(lastOpen.current) : null;
+  const postPage = page && (
+    <PostPage
+      open={expandedId !== null}
+      onClose={() => setExpandedId(null)}
+      title={page.name}
+      action={page.action}
+      reply={page.reply}
+    >
+      {page.body}
+    </PostPage>
+  );
+
   // The headline already says when nobody is working
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return postPage;
 
   return (
     <section className="mb-8" aria-labelledby="in-progress">
+      {postPage}
       <h2 id="in-progress" data-motion="h:in-progress" className="mb-0.5 scroll-mt-16 text-[13px] font-medium text-muted-foreground">
         Active agents
       </h2>
@@ -414,7 +431,7 @@ export function NowSection({
         {rows.map((r, idx) => (
           <React.Fragment key={r.key}>
             {idx > 0 && <RowDivider />}
-            {r.kind === "agent" ? renderAgent(r.agent) : renderThread(r.thread)}
+            {render(r).row}
           </React.Fragment>
         ))}
       </div>

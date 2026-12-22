@@ -9,7 +9,7 @@ import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
-import { RowAside, RowDivider, RowUnder, listClass, rowClass } from "./Row";
+import { RowDivider, listClass, rowClass } from "./Row";
 import { SwipeCard } from "./SwipeCard";
 import { Button } from "./ui/button";
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
@@ -70,7 +70,7 @@ export function TodoSection({
 
         return (
           <div key={p.id} className="relative">
-            {idx > 0 && <RowDivider inset />}
+            {idx > 0 && <RowDivider />}
           <SwipeCard
             direction="right"
             enabled={!isExpanded}
@@ -88,7 +88,7 @@ export function TodoSection({
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
             className={rowClass}
           >
-            <div className="relative grid grid-cols-[1.125rem_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3 py-2.5">
+            <div className="relative grid grid-cols-[2rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2.5">
               <button
                 type="button"
                 data-done=""
@@ -97,7 +97,7 @@ export function TodoSection({
                   e.stopPropagation();
                   complete(p);
                 }}
-                className="relative z-1 mt-[2px] flex size-[18px] shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative z-1 mt-[2px] flex size-[18px] justify-self-center shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <Check aria-hidden="true" className="size-3 stroke-[2.5]" />
               </button>
@@ -114,7 +114,12 @@ export function TodoSection({
                 </span>
               </CollapsibleTrigger>
 
-              <RowAside project={repoFilter || isExpanded ? null : p.repo} time={timeAgo(p.createdAt)} />
+              <span className="flex items-center gap-3 text-[13px] leading-[22px] text-muted-foreground tabular-nums select-none">
+                {!repoFilter && !isExpanded && p.repo && (
+                  <span className="max-w-36 truncate max-sm:hidden">{p.repo}</span>
+                )}
+                <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
+              </span>
 
               {isExpanded
                 ? meta.some(Boolean) && (
@@ -124,18 +129,18 @@ export function TodoSection({
                   )
                 : !repoFilter &&
                   p.repo && (
-                    <div className="pointer-events-none col-start-2">
-                      <RowUnder project={p.repo} />
-                    </div>
+                    <span className="pointer-events-none col-start-2 truncate text-[13px] leading-5 text-muted-foreground sm:hidden">
+                      {p.repo}
+                    </span>
                   )}
             </div>
 
             {isExpanded && (
-              <span aria-hidden="true" className="pointer-events-none absolute top-9 bottom-3 left-5 w-[2px] rounded-full bg-border" />
+              <span aria-hidden="true" className="pointer-events-none absolute top-9 bottom-3 left-[27px] w-[2px] rounded-full bg-border" />
             )}
             {isExpanded && (
               <CollapsiblePanel>
-                <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-10">
+                <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-14">
                   {hasBody &&
                     // The title already says it, unless it holds links or formatting
                     (p.message.trim() !== plainText(p.message) || p.details) && (
