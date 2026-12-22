@@ -1,3 +1,5 @@
+import type { AlwaysKind, AlwaysRule } from "./always";
+
 export type WorkState = "working" | "blocked" | "needs-you" | "todo" | "done" | "note";
 
 export type PostSource = "mcp" | "cli" | "t3" | "human" | "http";
@@ -79,7 +81,6 @@ export interface Post extends RexContext {
   touches: string[];
   /** When an open question closes by itself. */
   expiresAt: string | null;
-  /** An open question stays off Needs you until then. */
   /** Who closed it: an agent's name, "you", "expired", or "replaced by post_…". Null when unknown. */
   resolvedBy: string | null;
   /** Optional isolation scope (e.g. "cag") when created via a scoped listener. */
@@ -263,6 +264,12 @@ export type NeedsYouItem =
       t3Url: string | null;
       /** What runs that thread, when the hub has seen it. */
       provider?: string;
+      /** Nothing can wake this agent with the answer: it has to come back for it. */
+      unreachable?: boolean;
+      /** A kind of question the human could always say yes to here. Primary board only. */
+      alwaysKind?: AlwaysKind;
+      /** Why it is asked although the human always says yes to this kind. */
+      askedAnyway?: string;
     }
   | {
       id: string;
@@ -339,6 +346,8 @@ export interface BoardState {
   nodes: T3NodeSummary[];
   /** Registered outbound agent webhooks (secrets omitted). */
   hooks?: AgentHookSummary[];
+  /** What the human always says yes to. Primary board only. */
+  alwaysYes?: AlwaysRule[];
 }
 
 export interface CreatePostInput {

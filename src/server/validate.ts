@@ -97,7 +97,7 @@ export const askArgs: Spec = {
   repo: { type: "string", description: "Optional repo/project name (auto-inferred from thread)." },
   branch: { type: "string" },
   topic: { type: "string" },
-  thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set (auto-inferred when unambiguous)." },
+  thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set so the answer can wake you." },
   rex_block: rexBlock,
   rex_session: rexSession,
   multi_select: { type: "boolean", description: "Allow picking several choices." },

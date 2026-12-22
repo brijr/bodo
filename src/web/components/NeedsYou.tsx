@@ -4,10 +4,11 @@ import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
 import type { NeedsYouItem } from "../../shared/types";
-import { deferToTodo, dismissItem, errorText, replyToPost, resolvePost, t3Action } from "../api";
+import { deferToTodo, dismissItem, errorText, replyToPost, resolvePost, setAlwaysYes, t3Action } from "../api";
 import { haptic } from "../haptics";
 import { useDrafts, useShiftGuard } from "../hooks";
 import {
+  alwaysLabel,
   extractMessagesFromShow,
   latestAssistantMessage,
   linkLabel,
@@ -197,6 +198,18 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
     const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
 
     const canDefer = item.kind === "post";
+    const always =
+      item.kind === "post" && item.alwaysKind && item.repo && item.recommended
+        ? { repo: item.repo, kind: item.alwaysKind, answer: item.recommended }
+        : null;
+    const note =
+      item.kind !== "post"
+        ? null
+        : item.askedAnyway
+          ? `Asking you because ${item.askedAnyway}.`
+          : item.unreachable
+            ? "Your answer can’t wake this agent. It waits here until the agent checks."
+            : null;
     const rexBlock = item.kind === "post" ? item.rexBlock : null;
     const rexJump = item.kind === "post" && rexBlock ? rexJumpCommand(item) : null;
     const openT3Url = isT3Approval ? null : item.t3Url;
@@ -309,6 +322,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
             notice={notices[item.id]}
           />
         )}
+        {note && <p className="text-[13px] leading-5 text-muted-foreground text-pretty">{note}</p>}
       </div>
     );
     const cardBody = (
@@ -370,6 +384,18 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
                 {rexBlock && (
                   <DropdownMenuItem onClick={() => void copy(rexBlock, "Block ID copied")}>
                     Copy Rex block ID
+                  </DropdownMenuItem>
+                )}
+                {always && (
+                  <DropdownMenuItem
+                    onClick={(e) =>
+                      act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async () => {
+                        await answer(item, always.answer);
+                        await setAlwaysYes(always.repo, always.kind, true);
+                      })
+                    }
+                  >
+                    {`Always yes to ${alwaysLabel(always.kind, always.repo)}`}
                   </DropdownMenuItem>
                 )}
                 {item.kind === "post" && (

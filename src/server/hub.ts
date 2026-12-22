@@ -1,3 +1,4 @@
+import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
 import type {
   AgentEvent,
   BoardState,
@@ -81,6 +82,8 @@ export class BoardHub {
   private recentAgentEvents: AgentEvent[] = [];
   /** When somebody last waited on a post. */
   private lastWaited = new Map<string, number>();
+  /** Calls waiting on a post's answer right now. */
+  private waiters = new Map<string, number>();
   private deliveryGraceMs: number;
   private approvalCooldownMs: number;
   private humanActiveWindowMinutes: number;
@@ -353,6 +356,9 @@ export class BoardHub {
     };
 
     for (const p of attentionPosts) {
+      const always = scope ? null : this.alwaysKindOf(p);
+      const alwaysOn = Boolean(always && this.hasAlwaysYes(p.repo!, always));
+      const waiting = this.waiters.has(p.id) || nowMs - (this.lastWaited.get(p.id) ?? 0) < 60_000;
       needsYou.push({
         id: `post:${p.id}`,
         kind: "post",
@@ -376,6 +382,9 @@ export class BoardHub {
         ...(p.rexBlock && { rexBlock: p.rexBlock, rexSession: p.rexSession, rexConnected: this.rex.connected(p) }),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
         provider: (p.threadId && providers.get(p.threadId)) || undefined,
+        unreachable: (!waiting && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
+        alwaysKind: (!alwaysOn && always) || undefined,
+        askedAnyway: (alwaysOn && mustAsk(p)) || undefined,
       });
     }
 
@@ -470,7 +479,7 @@ export class BoardHub {
       },
       stream,
       nodes,
-      ...(scope ? {} : { hooks: this.db.listAgentHooks() }),
+      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes() }),
     };
   }
 
@@ -557,6 +566,9 @@ export class BoardHub {
         clearTimeout(timer);
         unsub();
         signal?.removeEventListener("abort", finish);
+        const left = (this.waiters.get(postId) ?? 1) - 1;
+        if (left > 0) this.waiters.set(postId, left);
+        else this.waiters.delete(postId);
         // A caller that went away isn't about to ask again
         if (!signal?.aborted) this.waitedOn(postId);
         resolve(this.db.getPost(postId));
@@ -571,6 +583,9 @@ export class BoardHub {
         }
       });
       const timer = setTimeout(finish, timeoutMs);
+      this.waiters.set(postId, (this.waiters.get(postId) ?? 0) + 1);
+      // The board says when nothing can wake the asker, which stops being true now
+      if (!this.lastWaited.has(postId) && !this.canWake(initial)) this.broadcastStateAndAlerts();
       signal?.addEventListener("abort", finish);
     });
   }
@@ -600,8 +615,8 @@ export class BoardHub {
   }
 
   /**
-   * Like `normalizePost`, also reporting whether `threadId` was safely inferred
-   * when omitted by the caller.
+   * Like `normalizePost`, also reporting whether a missing `threadId` was taken from
+   * the one thread this agent already said it is in.
    */
   normalizePostWithMeta<T extends CreatePostInput>(
     input: T,
@@ -673,11 +688,13 @@ export class BoardHub {
     const resolvedRepo = normalizeRepo(input.repo) ?? normalizeRepo(owner?.thread.projectTitle);
 
     let inferredThreadId = false;
-    if (!threadId && (!policy || !resolvedHost || policy.allowsHost(resolvedHost))) {
-      const inferred = this.inferThreadId(
-        nodes,
-        input.agent?.trim() || null,
-        resolvedHost?.trim() || null,
+    const agent = input.agent?.trim();
+    // Only the agent's own earlier word. A thread that merely runs in the same project can be
+    // somebody else's, and would get this agent's answers.
+    if (!threadId && agent && resolvedHost && (!policy || policy.allowsHost(resolvedHost))) {
+      const inferred = this.db.findUniqueSessionThreadId(
+        agent,
+        resolvedHost.trim(),
         resolvedRepo,
         input.branch?.trim() || null
       );
@@ -698,39 +715,16 @@ export class BoardHub {
     };
   }
 
-  /**
-   * Safely infers a missing `threadId` only when unambiguous:
-   * 1. Exactly 1 active `presence` row with a `thread_id` for this agent+host+repo(+branch).
-   * 2. Otherwise, exactly 1 live top-level T3 thread on an online node for host+repo(+branch+provider).
-   */
-  private inferThreadId(
-    nodes: StoredT3Node[],
-    agent: string | null,
-    host: string | null,
-    repo: string | null,
-    branch: string | null
-  ): string | null {
-    if (agent && host) {
-      const fromPresence = this.db.findUniqueSessionThreadId(agent, host, repo, branch);
-      if (fromPresence) return fromPresence;
-    }
+  /** Whether an answer to this post can be sent to its agent, rather than waiting to be fetched. */
+  canWake(post: Post): boolean {
+    return this.replyDeliveryTarget(post, this.db.listT3Nodes()) !== null;
+  }
 
-    if (!host || !repo) return null;
-    const node = nodes.find((n) => n.host === host);
-    if (!node) return null;
-    if (Date.now() - Date.parse(node.syncedAt) > this.nodeOnlineTtlSeconds * 1000) return null;
-
-    const repoLower = repo.toLowerCase();
-    const providerHint = impliedProvider(agent);
-    const matches = (node.payload.threads || []).filter((t) => {
-      if (t.isSubagent) return false;
-      if (!ACTIVE_RUN_STATUSES.has(t.runStatus) && t.pendingRequests.length === 0) return false;
-      if (normalizeRepo(t.projectTitle)?.toLowerCase() !== repoLower) return false;
-      if (branch && t.branch !== branch) return false;
-      if (providerHint && !t.provider.toLowerCase().includes(providerHint)) return false;
-      return true;
-    });
-    return matches.length === 1 ? matches[0]!.id : null;
+  /** Whether the board already shows this thread as running. */
+  runsInT3(threadId: string): boolean {
+    return this.db
+      .listT3Nodes()
+      .some((n) => n.payload.threads.some((t) => t.id === threadId && ACTIVE_RUN_STATUSES.has(t.runStatus)));
   }
 
   /** Whether agents on this machine are likely to be in T3. */
@@ -768,8 +762,38 @@ export class BoardHub {
         });
       }
     }
+    const settled = this.answerAlways(post);
+    if (settled) return settled;
     this.broadcastStateAndAlerts();
     return post;
+  }
+
+  /** What a post asks for, when it is something the human may always say yes to. */
+  private alwaysKindOf(post: Post): AlwaysKind | null {
+    // Scoped boards never carry the human's authority, nor does a question for another agent
+    if (post.scope || !post.repo || post.to || post.multiSelect || post.state !== "needs-you") return null;
+    if (post.source === "human") return null;
+    return alwaysKind(post.recommended);
+  }
+
+  private hasAlwaysYes(repo: string, kind: AlwaysKind): boolean {
+    return this.db.listAlwaysYes().some((r) => r.kind === kind && r.repo.toLowerCase() === repo.toLowerCase());
+  }
+
+  /** Gives the yes the human left standing, before the question alerts anyone. */
+  private answerAlways(post: Post): Post | null {
+    const kind = this.alwaysKindOf(post);
+    if (!kind || !this.hasAlwaysYes(post.repo!, kind) || mustAsk(post)) return null;
+    const res = this.createReply(
+      { postId: post.id, message: post.recommended!, author: ALWAYS_AUTHOR, source: "human", resolve: true },
+      true
+    );
+    return res?.post ?? null;
+  }
+
+  setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean): void {
+    this.db.setAlwaysYes(repo, kind, on);
+    this.broadcastStateAndAlerts();
   }
 
   /** `deliver` sends an answer on to the destination that asked. */
@@ -1035,7 +1059,11 @@ export class BoardHub {
       replyIds: new Set(toSend.map((r) => r.id)),
     });
     const formattedMessage = [
-      `[Bodo reply to post:${post.id}] The human answered your question on Bodo.`,
+      `[Bodo reply to post:${post.id}] ${
+        latest.author === ALWAYS_AUTHOR
+          ? "The human always says yes to this kind of question here, so Bodo answered it for them."
+          : "The human answered your question on Bodo."
+      }`,
       `You asked: ${post.message}`,
       ...toSend.map((r) => `Answer: ${r.message}`),
       // Who and when make it a record the agent can act on
@@ -1315,24 +1343,6 @@ function answeredAfterStop(resolvedAt: string | undefined, stopUpdatedAt: string
   const resolvedMs = Date.parse(resolvedAt);
   const stopMs = Date.parse(stopUpdatedAt);
   return Number.isFinite(resolvedMs) && Number.isFinite(stopMs) && resolvedMs >= stopMs;
-}
-
-/** If an agent name unambiguously implies a T3 provider family, return that token; else null. */
-function impliedProvider(agent: string | null | undefined): string | null {
-  const name = agent?.trim().toLowerCase();
-  if (!name) return null;
-  for (const provider of ["claude", "codex", "antigravity", "cursor", "opencode"]) {
-    if (
-      name === provider ||
-      name.startsWith(`${provider}-`) ||
-      name.startsWith(`${provider}_`) ||
-      name.startsWith(`${provider}/`) ||
-      name.startsWith(`${provider} `)
-    ) {
-      return provider;
-    }
-  }
-  return null;
 }
 
 /** The same PR, the same path, a folder and something in it, or a glob and a path it matches. */

@@ -1,3 +1,4 @@
+import type { AlwaysKind } from "../shared/always";
 import type { AgentHookSummary, HookEvent, T3ActionRequest } from "../shared/types";
 import { parseErrorResponse } from "./utils";
 
@@ -27,6 +28,10 @@ export async function resolvePost(postId: string): Promise<void> {
 
 export async function deferToTodo(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks");
+}
+
+export async function setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean): Promise<void> {
+  await post("/api/always-yes", { repo, kind, on }, "Could not change that");
 }
 
 export async function dismissItem(id: string): Promise<void> {

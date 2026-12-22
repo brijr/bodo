@@ -1,3 +1,4 @@
+import type { AlwaysKind, AlwaysRule } from "../shared/always";
 import { Database } from "bun:sqlite";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -220,6 +221,13 @@ export class BoardDb {
         last_sent_at TEXT,
         last_status INTEGER,
         last_error TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS always_yes (
+        repo TEXT NOT NULL COLLATE NOCASE,
+        kind TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (repo, kind)
       );
     `);
 
@@ -1610,6 +1618,22 @@ export class BoardDb {
   }
 
   /** Lists registered agent webhooks without exposing signing secrets. */
+  listAlwaysYes(): AlwaysRule[] {
+    return this.db
+      .query(`SELECT repo, kind, created_at AS createdAt FROM always_yes ORDER BY lower(repo), kind`)
+      .all() as AlwaysRule[];
+  }
+
+  setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean): void {
+    if (on) {
+      this.db
+        .query(`INSERT OR IGNORE INTO always_yes (repo, kind, created_at) VALUES (?1, ?2, ?3)`)
+        .run(repo, kind, new Date().toISOString());
+    } else {
+      this.db.query(`DELETE FROM always_yes WHERE repo = ?1 AND kind = ?2`).run(repo, kind);
+    }
+  }
+
   listAgentHooks(): AgentHookSummary[] {
     const rows = this.db
       .query(`SELECT * FROM agent_hooks ORDER BY lower(agent) ASC`)

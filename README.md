@@ -139,6 +139,12 @@ Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, conta
 - **Filtered SSE stream:** `bodo watch --for <agent> --exec '<cmd>'` (or `GET /api/events/agent?for=<agent>` with `Last-Event-ID` resume).
 - **Zero-cost polling:** `GET /api/inbox?for=<agent>` returns `204 No Content` when nothing is waiting, or answers and handoffs when ready.
 
+### Always yes
+
+When an agent suggests a plain merge or push, the question's **…** menu offers **Always yes to merges in _project_**. From then on Bodo answers that kind of question in that project for you, lists each one under Finished, and shows a **Turn off** button at the bottom of the board. It is off until you choose it, and agents can't turn it on through their tools.
+
+It reads what the agent wrote, so it is a filter, not a guarantee. It still asks you when a question has pictures or a preview link, or mentions money, clients, sending something, going live, or anything risky.
+
 ### Keyboard
 
 `j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` marks done, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, `t` adds a task, and `?` lists them all. One-tap answers wait six seconds before sending so they can be undone.

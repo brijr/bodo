@@ -2,7 +2,7 @@ import { png } from "./png";
 import { expect, test } from "bun:test";
 import { startBoardServer, type StartServerOptions } from "../src/server";
 import { callerIp, PeerLookup } from "../src/server/peers";
-import type { Post, RexDelivery, T3ActionRequest, T3Thread } from "../src/shared/types";
+import type { BoardState, Post, RexDelivery, T3ActionRequest, T3Thread } from "../src/shared/types";
 
 const GRACE = 40;
 
@@ -273,7 +273,7 @@ test("details travel with the post, and hints say what would have helped", async
     const ask = { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Yes", "No"] };
     let text = await b.mcp("bodo_post", { ...ask, details: "Step 1\nStep 2" });
     expect(text).toContain("Hint: If you would pick one");
-    expect(text).toContain("Hint: No `thread_id`");
+    expect(text).toContain("Hint: Nothing can wake you with this answer");
     const id = text.match(/post_\w+/)![0];
     expect((await b.http("GET", "/api/state")).needsYou[0].details).toBe("Step 1\nStep 2");
     expect(await b.mcp("bodo_read", {})).toContain("[+details]");
@@ -706,10 +706,10 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
   }
 });
 
-test("safe thread_id inference from unique active presence or single unambiguous live T3 thread", async () => {
+test("a missing thread_id comes only from the agent's own earlier post, never from who else is running", async () => {
   const b = start();
   try {
-    // 1. Step 1: inferred from a unique active presence row when omitted on needs-you
+    // Its own unique active row names the thread
     b.sync("studio", [b.thread("t-pres", { runStatus: "idle" })]);
     await b.mcp("bodo_post", {
       agent: "claude",
@@ -733,7 +733,7 @@ test("safe thread_id inference from unique active presence or single unambiguous
     const inferredMcpId = inferredMcp.match(/post_\w+/)![0];
     expect(b.post(inferredMcpId).threadId).toBe("t-pres");
     expect(inferredMcp).toContain(
-      "Hint: Inferred `thread_id` (t-pres) from your running T3 thread. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
+      "Hint: Inferred `thread_id` (t-pres) from your earlier post. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
     );
 
     // HTTP also infers and reports `threadId` in hint
@@ -746,7 +746,7 @@ test("safe thread_id inference from unique active presence or single unambiguous
     });
     expect(inferredHttp.threadId).toBe("t-pres");
     expect(inferredHttp.hints).toContain(
-      "Inferred `threadId` (t-pres) from your running T3 thread. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
+      "Inferred `threadId` (t-pres) from your earlier post. Pass $T3CODE_THREAD_ID directly next time so answers always reach you."
     );
 
     // Two distinct active presence threads on the same host+repo -> ambiguous without branch, unambiguous with branch
@@ -778,100 +778,43 @@ test("safe thread_id inference from unique active presence or single unambiguous
     });
     expect(narrowedPres.threadId).toBe("t-pres-2");
 
-    // 2. Step 2: inferred from a single unambiguous live top-level T3 thread on an online node
-    b.sync("studio", [
-      b.thread("t-live-claude", {
-        projectTitle: "bodo",
-        provider: "claudeAgent",
-        branch: "feat/x",
-        runStatus: "running",
-      }),
-      b.thread("t-subagent", {
-        projectTitle: "bodo",
-        provider: "claudeAgent",
-        branch: "feat/x",
-        runStatus: "running",
-        isSubagent: true,
-      }),
-      b.thread("t-idle", {
-        projectTitle: "bodo",
-        provider: "claudeAgent",
-        branch: "feat/x",
-        runStatus: "completed",
-      }),
-      b.thread("t-live-codex", {
-        projectTitle: "bodo",
-        provider: "codex",
-        branch: "feat/y",
-        runStatus: "running",
-      }),
-    ]);
-
-    // Provider narrowing: claude-code matches only claudeAgent (ignoring subagent & completed)
-    const byProvider = await b.mcp("bodo_post", {
-      agent: "claude-code",
-      host: "studio",
-      repo: "brijr/bodo",
-      state: "needs-you",
-      message: "Ready to merge?",
-      choices: ["Merge", "Hold"],
-      recommended: "Merge",
+    // One live thread in the same project is not proof: this agent may be running outside T3
+    b.sync("studio", [b.thread("t-live", { projectTitle: "bodo", provider: "claudeAgent", runStatus: "running" })]);
+    const outside = await b.mcp("bodo_post", {
+      agent: "claude-code", host: "studio", repo: "bodo", state: "needs-you", message: "Ready to merge?",
+      choices: ["Merge", "Hold"], recommended: "Merge",
     });
-    const byProviderId = byProvider.match(/post_\w+/)![0];
-    expect(b.post(byProviderId).threadId).toBe("t-live-claude");
-    expect(byProvider).toContain("Inferred `thread_id` (t-live-claude)");
+    const outsideId = outside.match(/post_\w+/)![0];
+    expect(b.post(outsideId).threadId).toBeNull();
+    expect(outside).toContain("Nothing can wake you with this answer");
+    expect(outside).toContain("`supersedes`");
 
-    // Custom agent name is NOT filtered by provider: 2 live threads on bodo -> ambiguous (null)
-    const ambiguousTwoLive = await b.http<Post>("POST", "/api/posts", {
-      agent: "mos-orchestrator",
-      host: "studio",
-      repo: "bodo",
-      state: "needs-you",
-      message: "Ambiguous across 2 live threads",
-    });
-    expect(ambiguousTwoLive.threadId).toBeNull();
+    // The human sees it too, until the agent is there waiting
+    const item = async () =>
+      (await b.http<BoardState>("GET", "/api/state")).needsYou.find((i) => i.kind === "post" && i.postId === outsideId) as
+        | { unreachable?: boolean }
+        | undefined;
+    expect((await item())?.unreachable).toBe(true);
+    const waiting = b.http<Post>("GET", `/api/posts/${outsideId}?wait=5`);
+    await Bun.sleep(30);
+    expect((await item())?.unreachable).toBeUndefined();
+    await b.answer(outsideId, "Merge");
+    expect((await waiting).replies[0]!.message).toBe("Merge");
+    await Bun.sleep(GRACE * 3);
+    expect(b.sent.filter((s) => s.threadId === "t-live")).toHaveLength(0);
+  } finally {
+    b.stop();
+  }
+});
 
-    // Custom agent name narrowed by branch -> unambiguous single live thread
-    const narrowedBranch = await b.http<Post>("POST", "/api/posts", {
-      agent: "mos-orchestrator",
-      host: "studio",
-      repo: "bodo",
-      branch: "feat/y",
-      state: "needs-you",
-      message: "Branch narrows to codex thread",
-    });
-    expect(narrowedBranch.threadId).toBe("t-live-codex");
-
-    // Two live threads matching same provider + repo + no branch -> NEVER guess
-    b.sync("studio", [
-      b.thread("t-c1", { projectTitle: "gui", provider: "claudeAgent", branch: "main", runStatus: "running" }),
-      b.thread("t-c2", { projectTitle: "gui", provider: "claudeAgent", branch: "main", runStatus: "waiting" }),
-    ]);
-    const twoSame = await b.http<Post>("POST", "/api/posts", {
-      agent: "claude",
-      host: "studio",
-      repo: "gui",
-      branch: "main",
-      state: "needs-you",
-      message: "Ambiguous pair",
-    });
-    expect(twoSame.threadId).toBeNull();
-
-    // Offline node is not used for Step 2 inference
-    b.sync("laptop", [
-      b.thread("t-offline", { host: "laptop", projectTitle: "docs", provider: "codex", runStatus: "running" }),
-    ]);
-    b.db.db
-      .query("UPDATE t3_nodes SET synced_at = ?1 WHERE host = ?2")
-      .run(new Date(Date.now() - 120_000).toISOString(), "laptop");
-    const offlinePost = await b.http<Post>("POST", "/api/posts", {
-      agent: "codex",
-      host: "laptop",
-      repo: "docs",
-      state: "needs-you",
-      message: "Offline node should not infer",
-    });
-    expect(offlinePost.threadId).toBeNull();
+test("a T3 agent is told its started posts aren't needed, unless it claims files", async () => {
+  const b = start();
+  try {
+    b.sync("studio", [b.thread("t1", { runStatus: "running" })]);
+    const working = { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "working", message: "Starting" };
+    expect(await b.mcp("bodo_post", { ...working, thread_id: "t1" })).toContain("skip `working` posts");
+    expect(await b.mcp("bodo_post", { ...working, thread_id: "t1", touches: ["src/a.ts"] })).not.toContain("skip `working`");
+    expect(await b.mcp("bodo_post", { ...working, agent: "cron", host: "laptop" })).not.toContain("skip `working`");
   } finally {
     b.stop();
   }

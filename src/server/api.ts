@@ -1,3 +1,4 @@
+import { ALWAYS_AUTHOR, ALWAYS_KINDS } from "../shared/always";
 import { validRexBlock } from "../shared/rex";
 import type {
   AgentEvent,
@@ -316,6 +317,21 @@ export async function handleApiRequest(
     });
   }
 
+  // What the human always says yes to. Only they can hand it over, from the primary board.
+  if (pathname === "/api/always-yes" && req.method === "POST") {
+    if (scope || !writtenInBrowser(req)) {
+      return json({ error: "Only the human can change this, from the board itself." }, 403);
+    }
+    const body = await readJson<Record<string, unknown>>(req);
+    const repo = typeof body?.repo === "string" ? body.repo.trim() : "";
+    const kind = ALWAYS_KINDS.find((k) => k === body?.kind);
+    if (!repo || !kind || typeof body?.on !== "boolean") {
+      return badRequest(`Body: \`repo\`, \`kind\` (${ALWAYS_KINDS.join(" or ")}) and \`on\` are required.`);
+    }
+    hub.setAlwaysYes(repo, kind, body.on);
+    return json({ alwaysYes: hub.db.listAlwaysYes() });
+  }
+
   // Outbound agent webhooks (Standard Webhooks signing, e.g. Grok Bot routines)
   if (pathname === "/api/hooks" || pathname.startsWith("/api/hooks/")) {
     if (scope) {
@@ -475,6 +491,9 @@ export async function handleApiRequest(
     const post = hub.createPost({ ...input, source: input.source || "http" });
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
+    if (post.replies.some((r) => r.author === ALWAYS_AUTHOR)) {
+      hints.unshift("Already answered: the human always says yes to this kind of question here. See `replies`.");
+    }
     for (const o of hub.findTouchOverlaps(
       post.repo,
       post.touches,

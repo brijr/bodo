@@ -2,9 +2,10 @@ import React, { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
+import { ALWAYS_AUTHOR } from "../../shared/always";
 import type { Post } from "../../shared/types";
 import { errorText, replyToPost } from "../api";
-import { foldIntoDone, groupRepeats } from "../fold";
+import { foldIntoDone, groupRepeats, isAutoAnswered } from "../fold";
 import { useDrafts } from "../hooks";
 import { dayLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
@@ -59,6 +60,7 @@ function postState(p: Post): RowStatus {
     if (p.resolvedBy?.startsWith("replaced by ")) return plain("Replaced");
   }
   if (p.resolvedAt) {
+    if (isAutoAnswered(p)) return plain("Always yes");
     return plain(p.replies.length > 0 ? "Answered" : "Dismissed");
   }
   return p.state === "blocked"
@@ -128,7 +130,7 @@ export function StreamSection({
   const full = showAll || Boolean(searchQuery?.trim());
   const rows =
     !full
-      ? doneRows
+      ? grouped.rows.filter((p) => isDoneRow(p) || isAutoAnswered(p))
       : activeFilter === "done"
       ? doneRows
       : activeFilter === "answered"
@@ -230,7 +232,7 @@ export function StreamSection({
                 hasLead || p.state === "working" ? "text-muted-foreground" : "text-foreground"
               )}
             >
-              {plainText(p.message)}
+              {isAutoAnswered(p) ? `Said yes: ${plainText(p.message)}` : plainText(p.message)}
             </p>
           )}
           <RowAside
@@ -279,7 +281,7 @@ export function StreamSection({
                 ...s.replies.map((r) => {
                   const you = r.source === "human";
                   return (
-                    <ThreadPost key={r.id} you={you} name={you ? "You" : r.author} time={timeAgo(r.createdAt)}>
+                    <ThreadPost key={r.id} you={you} name={r.author === ALWAYS_AUTHOR ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
                       <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
                     </ThreadPost>
                   );

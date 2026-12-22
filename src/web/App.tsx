@@ -12,6 +12,7 @@ import { ConnectDrawer } from "./components/ConnectDrawer";
 import { Logo } from "./components/Logo";
 import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
+import { AlwaysYes } from "./components/AlwaysYes";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
@@ -1114,6 +1115,10 @@ export function App() {
               }
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
+              onRefresh={() => void fetchState()}
+            />
+            <AlwaysYes
+              rules={(state?.alwaysYes ?? []).filter((r) => !activeRepo || r.repo === activeRepo)}
               onRefresh={() => void fetchState()}
             />
             <div className="-ml-2.5 flex items-center gap-1">
