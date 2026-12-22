@@ -4,7 +4,7 @@ import { ToastRegion, createToaster } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "../haptics";
 import { ProjectAvatar } from "./Icons";
-import type { RowStatus } from "./Row";
+import { PostHeader, avatarColumn, postGrid, postText, type RowStatus } from "./Post";
 import { Button } from "./ui/button";
 
 export interface Banner {
@@ -190,46 +190,34 @@ function BannerCard({
       </button>
       <div
         className={cn(
-          "pointer-events-none relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 p-3.5 transition-opacity duration-150",
+          postGrid,
+          "pointer-events-none relative p-3.5 transition-opacity duration-150",
           !front && "opacity-0"
         )}
       >
-        <ProjectAvatar name={banner.name} />
+        <div className={avatarColumn}>
+          <ProjectAvatar name={banner.name} />
+        </div>
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
-            <span className="truncate text-[15px] font-semibold text-foreground">{banner.name}</span>
-            <span
-              className={cn(
-                "shrink-0",
-                banner.status.tone === "danger" && "font-medium text-destructive",
-                banner.status.tone === "warn" && "font-medium text-warning"
-              )}
-            >
-              {banner.status.label}
-            </span>
-            {front && waiting > 0 && (
-              <span className="ml-auto shrink-0 tabular-nums">{waiting} more</span>
-            )}
+          <PostHeader name={banner.name} status={banner.status}>
+            {front && waiting > 0 && <span className="tabular-nums">{waiting} more</span>}
             <button
               type="button"
               aria-label="Dismiss"
               onClick={() => setLeaving(true)}
-              className={cn(
-                "pointer-events-auto -mr-1 flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:sr-only",
-                !(front && waiting > 0) && "ml-auto"
-              )}
+              className="pointer-events-auto -my-1 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:sr-only"
             >
               <X aria-hidden="true" className="size-3.5" />
             </button>
-          </div>
-          <p className="line-clamp-3 text-[15px] leading-[22px] text-pretty wrap-anywhere">{banner.text}</p>
+          </PostHeader>
+          <p className={cn(postText, "line-clamp-3 wrap-anywhere")}>{banner.text}</p>
           {banner.choices && (
             <div className="mt-2.5 flex gap-2">
               {banner.choices.map((c) => (
                 <Button
                   key={c}
                   variant={c === banner.recommended ? "default" : "outline"}
-                  className="pointer-events-auto h-9 min-w-0 flex-1 px-2 pointer-coarse:h-10"
+                  className="pointer-events-auto h-9 min-w-0 flex-1 px-2 font-semibold pointer-coarse:h-10 pointer-coarse:text-[15px]"
                   onClick={(e) => {
                     if (!tapped(e)) return;
                     setLeaving(true);

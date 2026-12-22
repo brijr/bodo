@@ -48,26 +48,27 @@
   color-scheme: light;
   --bodo-header-inset: env(safe-area-inset-top, 0px);
   --bodo-tab-bar: 0px;
-  --background: oklch(0.978 0 0);
+  --bodo-page-x: 1.25rem;
+  --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --primary: oklch(0.145 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.53 0 0);
+  --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.51 0.22 27.325);
   --success: oklch(0.49 0.13 152);
   --warning: oklch(0.5 0.105 65);
   --info: oklch(0.5 0.16 255);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --border: oklch(0 0 0 / 15%);
+  --input: oklch(0 0 0 / 15%);
   --ring: oklch(0.205 0 0);
   --radius: 0.625rem;
   --duration-state: 150ms;
@@ -97,7 +98,8 @@
   /* Ours: the kit's status colors are for text, too dark to tint a whole card */
   --warning-surface: oklch(0.98 0.018 85);
   --destructive-surface: oklch(0.976 0.014 25);
-  --row-hover: oklch(0.955 0 0);
+  --row-hover: oklch(0.975 0 0);
+  --thread-line: oklch(0.905 0 0);
 }
 
 @media (min-resolution: 2dppx) {
@@ -108,25 +110,25 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.115 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.18 0 0);
+  --background: oklch(0.173 0 0);
+  --foreground: oklch(0.968 0 0);
+  --card: oklch(0.21 0 0);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.195 0 0);
+  --popover: oklch(0.218 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
+  --primary: oklch(0.985 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.24 0 0);
+  --secondary: oklch(0.265 0 0);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.235 0 0);
-  --muted-foreground: oklch(0.685 0 0);
-  --accent: oklch(0.245 0 0);
+  --muted: oklch(0.255 0 0);
+  --muted-foreground: oklch(0.665 0 0);
+  --accent: oklch(0.27 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --success: oklch(0.75 0.16 155);
   --warning: oklch(0.8 0.145 78);
   --info: oklch(0.75 0.12 250);
-  --border: oklch(1 0 0 / 10%);
+  --border: oklch(1 0 0 / 15%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.87 0 0);
   --elevation-control: 0 0 #0000;
@@ -146,9 +148,10 @@
     0 24px 48px -12px rgb(0 0 0 / 0.75);
   --scrollbar-thumb: rgb(255 255 255 / 0.2);
 
-  --warning-surface: oklch(0.2 0.025 75);
-  --destructive-surface: oklch(0.2 0.03 25);
-  --row-hover: oklch(0.165 0 0);
+  --warning-surface: oklch(0.23 0.025 75);
+  --destructive-surface: oklch(0.23 0.03 25);
+  --row-hover: oklch(0.2 0 0);
+  --thread-line: oklch(0.335 0 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -405,26 +408,23 @@
   }
 }
 
-/*
- * While you write a reply, the compose button would sit on its send arrow. Tapping that arrow takes
- * focus from the text first, so the button waits before it returns or it would catch the tap.
- */
 /* The parts of the feed run on as one list: the line between two posts also falls between two parts. */
 .feed-part ~ .feed-part::before {
   content: "";
   display: block;
-  height: var(--border-hairline);
-  margin: 0 0.75rem 0 3.5rem;
-  background: var(--border);
+  height: 1px;
+  margin: 0 0.75rem;
+  border-top: var(--border-hairline) solid var(--border);
 }
 
 @media (max-width: 639.98px) {
   :root {
     --bodo-tab-bar: 3.25rem;
+    --bodo-page-x: 0.75rem;
   }
 
   .feed-part ~ .feed-part::before {
-    margin: 0 -0.5rem;
+    margin: 0;
   }
 }
 

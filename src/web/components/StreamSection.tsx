@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
@@ -13,7 +13,8 @@ import { Meta } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
-import { FeedRow, RowDivider, galleryBleed, listClass, type RowStatus } from "./Row";
+import { galleryBleed, postText, type RowStatus } from "./Post";
+import { FeedRow, RowDivider, listClass } from "./Row";
 import { PostPage } from "./PostPage";
 import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
 import { Button } from "./ui/button";
@@ -141,8 +142,8 @@ export function StreamSection({
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, full ? visible : RECENT)) {
-    // So few need no headings; their ages say enough
-    const label = full ? dayLabel(p.createdAt) : "";
+    // Only the activity page has headings for them; elsewhere the ages say enough
+    const label = asked ? dayLabel(p.createdAt) : "";
     const last = days.at(-1);
     if (last?.label === label) last.posts.push(p);
     else days.push({ label, posts: [p] });
@@ -207,7 +208,7 @@ export function StreamSection({
               open={s === p ? true : undefined}
               lines={0}
               label={`from ${s.agent}`}
-              className="text-[15px] leading-[22px] text-foreground text-pretty"
+              className={postText}
             />
             <Gallery images={s.images} bleed={galleryBleed} className="mt-2" />
             {s.actionUrl && (
@@ -231,7 +232,7 @@ export function StreamSection({
             const you = r.source === "human";
             return (
               <ThreadPost key={r.id} you={you} name={r.author === ALWAYS_AUTHOR ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
-                <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                <Markdown text={r.message} className={postText} />
               </ThreadPost>
             );
           }),
@@ -306,7 +307,7 @@ export function StreamSection({
     <section aria-label={asked ? "Activity" : "Finished"} className={asked ? "bodo-view-in mb-8" : "feed-part -mx-3"}>
       {postPage}
       {asked && (
-      <div className="mb-0.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {onBack && (
             <Button variant="ghost" size="icon-sm" aria-label="Back to the board" className="-ml-2 max-sm:hidden" onClick={onBack}>
@@ -316,7 +317,7 @@ export function StreamSection({
           <h2
             id="updates"
             data-motion="h:done"
-            className="scroll-mt-16 text-[17px] leading-8 font-semibold sm:-ml-1"
+            className="scroll-mt-16 text-[24px] leading-8 font-bold tracking-[-0.02em] sm:-ml-1"
           >
             Activity
           </h2>
@@ -351,7 +352,7 @@ export function StreamSection({
               {asked && day.label && !(i === 0 && day.label === "Today") && (
                 <h3
                   data-motion={`d:${day.label}`}
-                  className="mb-0.5 text-[12px] font-medium text-muted-foreground/80"
+                  className="mb-0.5 text-[13px] font-semibold text-muted-foreground"
                 >
                   {day.label}
                 </h3>
@@ -378,7 +379,7 @@ export function StreamSection({
             </Button>
           )}
           {!full && (
-            <div data-motion="all-updates" className="mt-1 ml-11.5 flex items-center gap-1">
+            <div data-motion="all-updates" className="mt-1 ml-[49px] flex items-center gap-1">
               {more > 0 && (
                 <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onShowAll}>
                   {`${more} more`}
@@ -402,7 +403,7 @@ export function StreamSection({
   );
 }
 
-/** The highlight slides to the one you pick. */
+/** One row that scrolls sideways when it doesn't fit, out to the edges of a phone. */
 function FilterTabs<T extends string>({
   options,
   value,
@@ -412,38 +413,27 @@ function FilterTabs<T extends string>({
   value: T;
   onChange: (id: T) => void;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
-  const labels = options.map((o) => o.label).join();
-  useLayoutEffect(() => {
-    const tab = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (tab) setThumb({ left: tab.offsetLeft, width: tab.offsetWidth });
-  }, [value, labels]);
-
   return (
     <div
-      ref={list}
       role="tablist"
       aria-label="Filter activity"
-      className="relative inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
+      className="flex gap-1.5 overflow-x-auto overscroll-x-contain select-none [scrollbar-width:none] max-sm:-mx-3 max-sm:w-screen max-sm:px-3 [&::-webkit-scrollbar]:hidden"
     >
-      {thumb && (
-        <span
-          aria-hidden="true"
-          className="absolute inset-y-0.5 left-0 rounded-full bg-card shadow-2xs transition-[translate,width] duration-[260ms] ease-(--easing-enter) motion-reduce:transition-none"
-          style={{ translate: `${thumb.left}px`, width: thumb.width }}
-        />
-      )}
       {options.map((opt) => (
         <button
           key={opt.id}
           type="button"
           role="tab"
           aria-selected={value === opt.id}
-          onClick={() => onChange(opt.id)}
+          onClick={(e) => {
+            e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+            onChange(opt.id);
+          }}
           className={cn(
-            "relative cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            value === opt.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+            "h-9 shrink-0 cursor-pointer rounded-[10px] border px-4 text-[15px] font-semibold transition-[color,background-color,border-color,scale] duration-(--duration-state) ease-(--easing-state) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset sm:h-8 sm:px-3 sm:text-[13px]",
+            value === opt.id
+              ? "border-transparent bg-foreground text-background"
+              : "border-border text-foreground pointer-fine:hover:bg-muted"
           )}
         >
           {opt.label}

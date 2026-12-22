@@ -2,40 +2,29 @@ import React from "react";
 import { cn } from "cn";
 import { ProjectAvatar } from "./Icons";
 import { plainText } from "./Markdown";
+import { PostHeader, avatarColumn, postGrid, postText, type RowStatus } from "./Post";
 // The bare panel opens at full size; BoardMotion animates what that moves
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 
-/** Rows sit on the page itself; the list reaches past its edges so a hover has room around the text. */
+/** Rows sit on the page itself and reach past its text: to the edges of a phone, a little way out on wider screens. */
 export const listClass = "-mx-3";
 
 export const rowClass =
-  "relative scroll-my-4 rounded-lg bg-background transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:active:bg-(--row-hover)";
+  "relative scroll-my-4 bg-background sm:rounded-lg transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:active:bg-(--row-hover)";
 
-/** A word on a closed row. Color is kept for what needs the human. */
-export interface RowStatus {
-  label: string;
-  tone: "neutral" | "warn" | "danger";
-}
-
-const toneClass: Record<RowStatus["tone"], string> = {
-  neutral: "",
-  warn: "font-medium text-warning",
-  danger: "font-medium text-destructive",
-};
-
-/** Under the names, clear of the pictures on the left; the whole width of a phone. */
+/**
+ * As wide as the page: edge to edge on a phone. It takes a whole pixel however thin it is drawn,
+ * since half a pixel puts the next row off the grid and over the line after it.
+ */
 export function RowDivider() {
-  return <div aria-hidden="true" className="pointer-events-none mr-3 ml-14 max-sm:-mx-2 h-(--border-hairline) bg-border" />;
+  return <div aria-hidden="true" className="pointer-events-none h-px border-t-(length:--border-hairline) sm:mx-3" />;
 }
 
 /** The line down the left that joins a post to what follows it. */
 export const ThreadLine = ({ className }: { className?: string }) => (
-  <span aria-hidden="true" className={cn("w-[2px] flex-1 rounded-full bg-border", className)} />
+  <span aria-hidden="true" className={cn("w-[2px] flex-1 rounded-full bg-(--thread-line)", className)} />
 );
-
-/** Lets a row of pictures run from under the avatar out to the edge, past the text it lines up with. */
-export const galleryBleed = "-ml-14 pl-14 scroll-pl-14 -mr-3 pr-3 max-sm:-ml-16 max-sm:pl-16 max-sm:scroll-pl-16 max-sm:-mr-5 max-sm:pr-5";
 
 interface FeedRowProps {
   motionId: string;
@@ -94,42 +83,27 @@ export function FeedRow({
       onOpenChange={onOpenChange}
       className={rowClass}
     >
-      <div className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 px-3 pt-3">
+      <div className={cn(postGrid, "relative px-3 pt-3")}>
         {/* Covers the row; links and pictures sit above it */}
         <CollapsibleTrigger
           data-toggle=""
-          className="absolute inset-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="absolute inset-0 outline-none sm:rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <span className="sr-only">{label}</span>
         </CollapsibleTrigger>
-        <div className="pointer-events-none relative flex flex-col items-center">
+        <div className={cn(avatarColumn, "pointer-events-none relative")}>
           {avatar ?? <ProjectAvatar name={name} />}
           {(open || said) && <ThreadLine className={cn("mt-1.5", said && "rounded-b-none")} />}
         </div>
         <div className={cn("pointer-events-none relative min-w-0", open ? "pb-4" : said ? "pb-2" : "pb-3")}>
-          <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground select-none">
-            <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{name}</span>
-            {status && <span className={cn("shrink-0", toneClass[status.tone])}>{status.label}</span>}
-            {/* Wide enough for any age, so nothing moves as it ticks */}
-            <span className={cn("ml-auto min-w-7 shrink-0 text-right tabular-nums", isNew && "font-medium text-foreground")}>
-              {isNew && <span className="sr-only">New, </span>}
-              {time}
-            </span>
-          </div>
+          <PostHeader name={name} status={status} time={time} isNew={isNew} />
           {open ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
               {meta}
             </div>
           ) : (
             <>
-              <p
-                className={cn(
-                  "text-[15px] leading-[22px] wrap-anywhere text-foreground/90 text-pretty",
-                  lines === 2 ? "line-clamp-2" : "line-clamp-3"
-                )}
-              >
-                {text}
-              </p>
+              <p className={cn(postText, "wrap-anywhere", lines === 2 ? "line-clamp-2" : "line-clamp-3")}>{text}</p>
               {extra}
             </>
           )}

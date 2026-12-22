@@ -18,6 +18,7 @@ import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
+import { avatarClass, avatarColumn, postGrid } from "./components/Post";
 import { BEHIND_PAGE } from "./components/PostPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
@@ -912,7 +913,7 @@ export function App() {
         <div
           aria-hidden="true"
           className={cn(
-            "bodo-header-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
+            "bodo-header-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-background/90 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
             scrolled ? "opacity-100" : "opacity-0"
           )}
           style={{ top: "env(safe-area-inset-top, 0px)" }}
@@ -920,8 +921,8 @@ export function App() {
         <div
           className="relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
           style={{
-            paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
-            paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
+            paddingRight: "calc(var(--bodo-page-x) + env(safe-area-inset-right, 0px))",
+            paddingLeft: "calc(var(--bodo-page-x) + env(safe-area-inset-left, 0px))",
           }}
         >
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1077,9 +1078,9 @@ export function App() {
         className="mx-auto max-w-[680px]"
         style={{
           paddingTop: "1rem",
-          paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
+          paddingRight: "calc(var(--bodo-page-x) + env(safe-area-inset-right, 0px))",
           paddingBottom: "calc(3rem + var(--bodo-tab-bar) + env(safe-area-inset-bottom, 0px))",
-          paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
+          paddingLeft: "calc(var(--bodo-page-x) + env(safe-area-inset-left, 0px))",
         }}
       >
 
@@ -1096,14 +1097,18 @@ export function App() {
           </div>
         ) : (
           <div aria-label="Connecting" role="status" className="animate-pulse motion-reduce:animate-none">
-            <div className="mb-5 select-none">
-              <div className="h-8 w-52 rounded-md bg-foreground/8" />
-              <div className="mt-2 h-4 w-32 rounded-md bg-foreground/5" />
-            </div>
-            <div className="flex flex-col gap-5">
-              <div className="h-4 w-4/5 rounded-md bg-foreground/5" />
-              <div className="h-4 w-3/5 rounded-md bg-foreground/5" />
-            </div>
+            {["w-4/5", "w-3/5", "w-2/3"].map((width) => (
+              <div key={width} className={cn(postGrid, "pt-3 pb-6")}>
+                <div className={avatarColumn}>
+                  <div className={cn(avatarClass, "bg-foreground/8")} />
+                </div>
+                <div className="flex flex-col gap-2.5 pt-1.5">
+                  <div className="h-3 w-28 rounded-full bg-foreground/8" />
+                  <div className="h-3 w-full rounded-full bg-foreground/5" />
+                  <div className={cn("h-3 rounded-full bg-foreground/5", width)} />
+                </div>
+              </div>
+            ))}
           </div>
         )
       ) : (
@@ -1189,7 +1194,7 @@ export function App() {
                     <ChevronDown
                       aria-hidden="true"
                       className={cn(
-                        "size-3.5 transition-transform duration-(--duration-state) ease-(--easing-state)",
+                        "-mr-0.5 size-3.5 transition-transform duration-(--duration-state) ease-(--easing-state)",
                         showRunning && "rotate-180"
                       )}
                     />

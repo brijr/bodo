@@ -9,6 +9,7 @@ import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
 import { AgentIcon, Meta, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
+import { PostHeader, postGrid, postText } from "./Post";
 import { RowDivider, listClass, rowClass } from "./Row";
 import { SwipeCard } from "./SwipeCard";
 import { Button } from "./ui/button";
@@ -67,7 +68,7 @@ export function TodoSection({
             actionLabel="Done"
             actionIcon={<Check className="size-4 stroke-[2.5]" />}
             actionClassName="bg-success/15 text-success"
-            radiusClassName="rounded-lg"
+            radiusClassName="sm:rounded-lg"
             onTrigger={() => complete(p)}
           >
           <Collapsible
@@ -78,7 +79,7 @@ export function TodoSection({
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
             className={rowClass}
           >
-            <div className="relative grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-3 px-3 py-3">
+            <div className={cn(postGrid, "relative items-start px-3 py-3")}>
               <button
                 type="button"
                 data-done=""
@@ -87,22 +88,20 @@ export function TodoSection({
                   e.stopPropagation();
                   complete(p);
                 }}
-                className="relative z-1 mt-1 flex size-6 justify-self-center shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative z-1 mt-2.5 flex size-6 justify-self-center shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <Check aria-hidden="true" className="size-3.5 stroke-[2.5]" />
               </button>
 
               <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground select-none">
-                <span className="min-w-0 truncate text-[15px] font-medium text-foreground">
-                  {(repoFilter ? null : p.repo) ?? (fromAgent ? p.agent : "You")}
-                </span>
-                <span className="shrink-0">Your task</span>
-                <span className="ml-auto min-w-7 shrink-0 text-right tabular-nums">{timeAgo(p.createdAt)}</span>
-              </div>
+              <PostHeader
+                name={(repoFilter ? null : p.repo) ?? (fromAgent ? p.agent : "You")}
+                status={{ label: "Your task", tone: "neutral" }}
+                time={timeAgo(p.createdAt)}
+              />
               <CollapsibleTrigger
                 data-toggle=""
-                className="block w-full min-w-0 text-left text-[15px] leading-[22px] text-foreground/90 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+                className={cn(postText, "block w-full min-w-0 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 sm:after:rounded-lg")}
               >
                 <span
                   className={cn("block", isExpanded ? "wrap-anywhere" : "line-clamp-2 wrap-anywhere")}
@@ -121,15 +120,15 @@ export function TodoSection({
             </div>
 
             {isExpanded && (
-              <span aria-hidden="true" className="pointer-events-none absolute top-11 bottom-3 left-[27px] w-[2px] rounded-full bg-border" />
+              <span aria-hidden="true" className="pointer-events-none absolute top-13 bottom-3 left-[29px] w-[2px] rounded-full bg-(--thread-line)" />
             )}
             {isExpanded && (
               <CollapsiblePanel>
-                <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-14">
+                <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-15">
                   {hasBody &&
                     // The title already says it, unless it holds links or formatting
                     (p.message.trim() !== plainText(p.message) || p.details) && (
-                      <div className="flex flex-col gap-2 text-[15px] leading-[22px] text-foreground text-pretty">
+                      <div className={cn(postText, "flex flex-col gap-2")}>
                         {p.message.trim() !== plainText(p.message) && <Markdown text={p.message} />}
                         {p.details && <Markdown text={p.details} />}
                       </div>

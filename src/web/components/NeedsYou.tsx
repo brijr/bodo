@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowUpRight, Check, Clock, Ellipsis } from "lucide-react";
+import { AlignLeft, ArrowUpRight, Check, Clock, Ellipsis, MessageCircle } from "lucide-react";
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
@@ -24,7 +24,8 @@ import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
 import { SwipeCard } from "./SwipeCard";
 import { ProjectAvatar } from "./Icons";
-import { RowDivider, ThreadLine, galleryBleed, listClass } from "./Row";
+import { PostHeader, avatarColumn, galleryBleed, postGrid, postText } from "./Post";
+import { RowDivider, ThreadLine, listClass } from "./Row";
 import { AgentAvatar, Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
 import {
@@ -49,7 +50,7 @@ interface ThreadPeek {
 }
 
 const quietAction =
-  "relative self-start rounded-sm text-[13px] leading-5 font-medium text-muted-foreground transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3";
+  "relative inline-flex items-center gap-1 self-start rounded-sm text-[13px] leading-5 text-foreground/75 transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3";
 
 async function copy(text: string, done: string) {
   toast((await copyToClipboard(text)) ? done : "Could not copy");
@@ -204,7 +205,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 data-choice=""
                 aria-pressed={multi ? chosen.includes(c) : undefined}
                 className={cn(
-                  "h-auto min-h-10 w-full justify-start py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11",
+                  "h-auto min-h-10 w-full justify-start rounded-xl py-2 text-left text-[15px] leading-5 font-semibold whitespace-normal max-sm:min-h-11",
                   multi &&
                     chosen.includes(c) &&
                     "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
@@ -284,7 +285,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             label={`Reply to ${item.actor}`}
             placeholder="Reply…"
             quiet={choices.length > 0}
-            className="max-w-md"
+            // Its words line up with the answers above
+            className="max-w-md pl-4"
             value={drafts[item.id] || ""}
             onChange={(v) => setDraft(item.id, v)}
             onSend={() => void sendDraft(item)}
@@ -309,12 +311,14 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 }}
                 className={quietAction}
               >
+                <MessageCircle aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
                 Reply
                 <span className="sr-only">{` to ${item.actor}`}</span>
               </button>
             )}
             {(details || source) && (
               <button type="button" data-toggle="" aria-expanded={false} onClick={() => setOpen(true)} className={quietAction}>
+                <AlignLeft aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
                 Details
                 <span className="sr-only">{` from ${item.actor}`}</span>
               </button>
@@ -328,11 +332,11 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         data-nav-item=""
         tabIndex={-1}
         className={cn(
-          "scroll-mb-20 rounded-lg bg-background px-3 pt-3 pb-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          "scroll-mb-20 bg-background px-3 pt-3 pb-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:rounded-lg"
         )}
       >
-        <div className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
-        <div className="flex flex-col items-center">
+        <div className={postGrid}>
+        <div className={avatarColumn}>
           {item.repo ? (
             <ProjectAvatar name={item.repo} />
           ) : (
@@ -341,17 +345,17 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
           {threaded && <ThreadLine className="mt-1.5" />}
         </div>
         <div className={cn("flex min-w-0 flex-col gap-2.5", threaded && "pb-4")}>
-        <div className="-mb-2.5 flex h-[22px] select-none items-center gap-2 text-[13px] text-muted-foreground">
-          <span className="flex min-w-0 flex-1 items-center gap-2 leading-[22px]">
-            <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{item.repo ?? item.actor}</span>
-            <span className={cn("shrink-0 font-medium", isBlocked ? "text-destructive" : "text-warning")}>
-              {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Needs you"}
-            </span>
-            {item.kind === "post" && rexBlock && !item.rexConnected && (
-              <span className="shrink-0">watcher offline</span>
-            )}
-          </span>
-          <span className="shrink-0 tabular-nums">{timeAgo(item.createdAt)}</span>
+        <div>
+        <PostHeader
+          name={item.repo ?? item.actor}
+          status={
+            isBlocked
+              ? { label: "Blocked", tone: "danger" }
+              : { label: isT3Approval ? "Approval" : "Needs you", tone: "warn" }
+          }
+          time={timeAgo(item.createdAt)}
+          note={item.kind === "post" && rexBlock && !item.rexConnected && "watcher offline"}
+        >
           {(canPeekThread || openT3Url || rexBlock || dismiss) && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -360,12 +364,12 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                     variant="ghost"
                     size="icon-sm"
                     aria-label="More actions"
-                    className="-mr-1.5 -ml-1 shrink-0 text-muted-foreground"
+                    className="-my-1.5 -mr-1.5 shrink-0 text-muted-foreground"
                     disabled={busy[item.id]}
                   />
                 }
               >
-                <Ellipsis aria-hidden="true" className="size-4" />
+                <Ellipsis aria-hidden="true" className="size-5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
                 {canPeekThread && item.kind === "post" && (
@@ -423,27 +427,25 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               onClick={(e) => act(e, item, "Dismissed", dismiss)}
             />
           )}
-        </div>
+        </PostHeader>
 
-        {threadTitle && <p className="text-[15px] leading-snug text-muted-foreground">{threadTitle}</p>}
+        {threadTitle && <p className={cn(postText, "mb-1 text-muted-foreground")}>{threadTitle}</p>}
         {isT3Approval ? (
           <pre className="rounded-lg bg-foreground/5 px-2.5 py-2 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
             {item.message}
           </pre>
         ) : (
-          <div>
-            <Markdown
-              text={item.message}
-              className="text-[15px] leading-[22px] text-foreground text-pretty"
-            />
+          <>
+            <Markdown text={item.message} className={postText} />
             {detailsOpen && (
-              <button type="button" data-toggle="" aria-expanded onClick={() => setOpen(false)} className={cn(quietAction, "mt-0.5")}>
+              <button type="button" data-toggle="" aria-expanded onClick={() => setOpen(false)} className={cn(quietAction, "mt-1.5")}>
                 Less
                 <span className="sr-only">{` from ${item.actor}`}</span>
               </button>
             )}
-          </div>
+          </>
         )}
+        </div>
 
         {item.kind === "post" && item.images.length > 0 && (
           <Gallery images={item.images} bleed={galleryBleed} />
@@ -483,7 +485,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             {detailsOpen && (
               <ThreadPost key="details" name={item.actor} time={timeAgo(item.createdAt)}>
                 {details && (
-                  <Markdown text={details} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                  <Markdown text={details} className={postText} />
                 )}
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
                   {source && <span className="min-w-0 wrap-anywhere">{source}</span>}
@@ -502,7 +504,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               const you = r.source === "human";
               return (
                 <ThreadPost key={r.id} you={you} name={you ? "You" : r.author} time={timeAgo(r.createdAt)}>
-                  <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                  <Markdown text={r.message} className={postText} />
                 </ThreadPost>
               );
             })}
@@ -512,7 +514,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                   <>
                     <Markdown
                       text={peek.message.text}
-                      className="text-[15px] leading-[22px] text-foreground text-pretty"
+                      className={postText}
                     />
                     <CopyTextButton
                       text={peek.message.text}
@@ -536,7 +538,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                     </Button>
                   </div>
                 ) : (
-                  <p className="text-[15px] leading-[22px] text-muted-foreground">
+                  <p className={cn(postText, "text-muted-foreground")}>
                     {peek && !peek.loading ? "No messages from the agent yet." : "Loading thread…"}
                   </p>
                 )}
@@ -561,7 +563,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         actionLabel="Later"
         actionIcon={<Clock className="size-4" />}
         actionClassName="bg-muted text-foreground"
-        radiusClassName="rounded-lg"
+        radiusClassName="sm:rounded-lg"
         onTrigger={() => {
           guard.expect();
           defer(item.id, "Moved to tasks", () => deferToTodo(item.postId));

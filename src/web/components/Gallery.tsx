@@ -14,7 +14,7 @@ const fit = (image: PostImage, min: number, max: number) =>
 const frame =
   "relative block shrink-0 overflow-hidden rounded-lg bg-muted outline-none transition-transform duration-(--duration-state) ease-(--easing-state) active:scale-[0.98] focus-visible:ring-3 focus-visible:ring-ring/50 " +
   // A hairline inside the edge, so a white screenshot doesn't melt into a white card
-  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:ring-inset dark:after:ring-white/10";
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-border after:ring-inset";
 
 const ZOOM_MS = 340;
 const ZOOM_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";

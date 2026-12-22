@@ -7,6 +7,7 @@ import { timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { copyToClipboard, plainText } from "./Markdown";
 import { ProjectAvatar } from "./Icons";
+import { PostHeader, avatarColumn, postGrid, postText } from "./Post";
 import { RowDivider, listClass } from "./Row";
 import { AgentAvatar } from "./Thread";
 import { Button } from "./ui/button";
@@ -46,18 +47,20 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
         return (
           <React.Fragment key={p.id}>
           {i > 0 && <RowDivider />}
-          <div data-motion={`p:${p.id}`} data-nav-item="" tabIndex={-1} className="grid scroll-mb-20 grid-cols-[2rem_minmax(0,1fr)] gap-x-3 rounded-lg p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {p.repo ? <ProjectAvatar name={p.repo} /> : <AgentAvatar agent={p.agent} provider={p.provider} />}
-            <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
-              <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{p.repo ?? p.agent}</span>
-              <span className="shrink-0 font-medium text-warning">Not delivered</span>
-              <span className="ml-auto shrink-0 tabular-nums">{timeAgo(p.resolvedAt ?? p.createdAt)}</span>
+          <div data-motion={`p:${p.id}`} data-nav-item="" tabIndex={-1} className={cn(postGrid, "scroll-mb-20 p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:rounded-lg")}>
+            <div className={avatarColumn}>
+              {p.repo ? <ProjectAvatar name={p.repo} /> : <AgentAvatar agent={p.agent} provider={p.provider} />}
             </div>
-            <p className="text-[15px] leading-[22px] text-foreground wrap-anywhere">
+            <div className="min-w-0">
+            <PostHeader
+              name={p.repo ?? p.agent}
+              status={{ label: "Not delivered", tone: "warn" }}
+              time={timeAgo(p.resolvedAt ?? p.createdAt)}
+            />
+            <p className={cn(postText, "wrap-anywhere")}>
               {`${p.agent} didn’t get your answer${answer ? `: “${plainText(answer)}”` : ""}`}
             </p>
-            <p className="text-[15px] leading-[22px] text-muted-foreground text-pretty">{plainText(p.message)}</p>
+            <p className={cn(postText, "text-muted-foreground")}>{plainText(p.message)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {p.canNudge ? (
                 <Button variant="outline" size="sm" disabled={sendingId === p.id} onClick={() => void sendAgain(p)}>

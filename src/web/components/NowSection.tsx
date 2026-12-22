@@ -18,7 +18,8 @@ import { useAnimateLayout } from "./BoardMotion";
 import { Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
-import { FeedRow, RowDivider, listClass, type RowStatus } from "./Row";
+import { postText, type RowStatus } from "./Post";
+import { FeedRow, RowDivider, listClass } from "./Row";
 import { PostPage } from "./PostPage";
 import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
 import { Button } from "./ui/button";
@@ -259,7 +260,7 @@ export function NowSection({
           }}
           meta={
             <>
-              <p className="w-full text-[15px] leading-[22px] text-foreground wrap-anywhere">{title}</p>
+              <p className={cn(postText, "w-full wrap-anywhere")}>{title}</p>
               {parts}
             </>
           }
@@ -299,7 +300,7 @@ export function NowSection({
       updatedAt: a.updatedAt,
       posts: (
           <ThreadPost name={a.agent} provider={a.provider} time={timeAgo(a.updatedAt)}>
-            <Markdown text={a.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+            <Markdown text={a.message} className={postText} />
             {a.rexBlock && (
               <div className="mt-2">
                 <RexTarget target={a} />
@@ -355,12 +356,12 @@ export function NowSection({
                 time={timeAgo(t.post.updatedAt)}
                 note="on Bodo"
               >
-                <Markdown text={t.post.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                <Markdown text={t.post.message} className={postText} />
               </ThreadPost>
             )}
             {(!detail || (detail.loading && detail.messages.length === 0)) && (
               <ThreadPost key="loading" name={who} provider={t.provider}>
-                <p className="text-[15px] leading-[22px] text-muted-foreground">
+                <p className={cn(postText, "text-muted-foreground")}>
                   {t.latestMessage ? plainText(t.latestMessage) : "Loading messages…"}
                 </p>
               </ThreadPost>
@@ -374,7 +375,7 @@ export function NowSection({
                   name={you ? "You" : m.role === "assistant" ? who : m.role}
                   provider={t.provider}
                 >
-                  <Markdown text={m.text} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                  <Markdown text={m.text} className={postText} />
                 </ThreadPost>
               );
             })}
@@ -444,7 +445,7 @@ export function NowSection({
           variant="ghost"
           size="sm"
           data-motion="more-agents"
-          className="mb-1 ml-11.5 text-muted-foreground"
+          className="mb-1 ml-[49px] text-muted-foreground"
           onClick={() => animateLayout(() => setShowAll((v) => !v))}
         >
           {showAll ? "Show fewer" : `Show ${hiddenCount} more`}

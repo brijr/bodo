@@ -2,6 +2,7 @@ import React, { createContext, useContext } from "react";
 import { Bot } from "lucide-react";
 import { cn } from "cn";
 import type { T3Project } from "../../shared/types";
+import { avatarClass } from "./Post";
 
 type ProjectIconSpec = NonNullable<T3Project["icon"]>;
 
@@ -89,9 +90,9 @@ export function ProjectAvatar({ name }: { name: string }) {
   return (
     <span
       aria-hidden="true"
-      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[14px] leading-none font-semibold text-foreground/70 uppercase select-none"
+      className={cn(avatarClass, "bg-foreground/[0.07] text-[15px] leading-none font-semibold text-foreground/70 uppercase select-none")}
     >
-      {icon ? <ProjectIcon name={name} className="size-4" /> : firstGrapheme(name)}
+      {icon ? <ProjectIcon name={name} className="size-4.5" /> : firstGrapheme(name)}
     </span>
   );
 }

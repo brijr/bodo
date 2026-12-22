@@ -3,16 +3,15 @@ import { Ellipsis, User } from "lucide-react";
 import { cn } from "cn";
 import { useAnimateLayout } from "./BoardMotion";
 import { AgentIcon } from "./Icons";
-
-const avatarClass = "flex size-8 shrink-0 items-center justify-center rounded-full";
+import { PostHeader, avatarClass, avatarColumn, postGrid } from "./Post";
 
 /** Lines a quiet reply box up with the avatar beside it. */
-export const replyInThread = "-mt-[5px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5";
+export const replyInThread = "mt-px -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5";
 
 export function AgentAvatar({ agent, provider }: { agent: string; provider?: string }) {
   return (
     <span className={cn(avatarClass, "bg-foreground/[0.07] text-foreground")}>
-      <AgentIcon agent={agent} provider={provider} className="size-4" />
+      <AgentIcon agent={agent} provider={provider} className="size-4.5" />
     </span>
   );
 }
@@ -60,14 +59,14 @@ export function Thread({
         <Entry
           avatar={
             <span className={cn(avatarClass, "text-muted-foreground")}>
-              <Ellipsis aria-hidden="true" className="size-4" />
+              <Ellipsis aria-hidden="true" className="size-5" />
             </span>
           }
         >
           <button
             type="button"
             onClick={() => animateLayout(() => setShowAll(true))}
-            className="relative mt-[5px] rounded-sm text-[13px] leading-[22px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
+            className="relative mt-3 rounded-sm text-[15px] leading-[21px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
           >
             {`Show ${hidden} earlier`}
           </button>
@@ -83,10 +82,10 @@ function Entry({ avatar, children }: { avatar: React.ReactNode; children: React.
   const entrance = useContext(EntranceContext);
   const [enters] = useState(entrance);
   return (
-    <div data-enters={enters} className="bodo-post group/post grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
-      <div className="flex flex-col items-center">
+    <div data-enters={enters} className={cn(postGrid, "bodo-post group/post")}>
+      <div className={avatarColumn}>
         {avatar}
-        <span aria-hidden="true" className="bodo-thread-line my-1.5 w-[2px] flex-1 rounded-full bg-border group-last/post:hidden" />
+        <span aria-hidden="true" className="bodo-thread-line my-1.5 w-[2px] flex-1 rounded-full bg-(--thread-line) group-last/post:hidden" />
       </div>
       <div className="min-w-0 pb-5 group-last/post:pb-0">{children}</div>
     </div>
@@ -106,7 +105,7 @@ export function ThreadPost({
   name?: string;
   provider?: string;
   time?: string;
-  /** A few quiet words after the name. */
+  /** A few quiet words after the time. */
   note?: string | false | null;
   children: React.ReactNode;
 }) {
@@ -115,20 +114,14 @@ export function ThreadPost({
       avatar={
         you ? (
           <span className={cn(avatarClass, "bg-foreground text-background")}>
-            <User aria-hidden="true" className="size-4" />
+            <User aria-hidden="true" className="size-4.5" />
           </span>
         ) : (
           <AgentAvatar agent={name ?? ""} provider={provider} />
         )
       }
     >
-      {name && (
-        <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
-          <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{name}</span>
-          {time && <span className="shrink-0 tabular-nums">{time}</span>}
-          {note && <span className="min-w-0 truncate">{note}</span>}
-        </div>
-      )}
+      {name && <PostHeader name={name} time={time} note={note} />}
       {children}
     </Entry>
   );

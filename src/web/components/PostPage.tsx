@@ -105,7 +105,7 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
           {action}
         </div>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="px-5 pt-4 pb-8">{children}</div>
+          <div className="px-3 pt-4 pb-8">{children}</div>
         </div>
         {reply && (
           <div

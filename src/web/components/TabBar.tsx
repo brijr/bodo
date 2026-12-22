@@ -39,11 +39,16 @@ export function TabBar({ current, waiting, onSelect }: TabBarProps) {
               }}
               className={cn(
                 "flex items-center justify-center outline-none transition-[scale,color] duration-(--duration-state) ease-(--easing-state) active:scale-90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
-                active ? "text-foreground" : "text-muted-foreground/70"
+                active ? "text-foreground" : "text-foreground/35"
               )}
             >
               <span className="relative">
-                <Icon aria-hidden="true" className="size-[26px]" strokeWidth={active ? 2.5 : 2} />
+                <Icon
+                  aria-hidden="true"
+                  // Home fills in, door and all; the others have no inside to fill
+                  className={cn("size-[26px]", active && id === "home" && "fill-current [&>path:first-child]:hidden")}
+                  strokeWidth={active ? 2.75 : 2.25}
+                />
                 {marked && (
                   <span aria-hidden="true" className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warning ring-2 ring-background" />
                 )}
