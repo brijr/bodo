@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { flushSync } from "react-dom";
 import { ArrowUpRight, Check, Clock, Ellipsis } from "lucide-react";
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
 import type { NeedsYouItem } from "../../shared/types";
-import { deferToTodo, dismissItem, errorText, replyToPost, resolvePost, setAlwaysYes, t3Action } from "../api";
+import { answerItem, deferToTodo, dismissItem, errorText, resolvePost, setAlwaysYes, t3Action } from "../api";
 import { haptic } from "../haptics";
 import { useDrafts, useShiftGuard } from "../hooks";
 import {
@@ -14,6 +15,7 @@ import {
   linkLabel,
   t3LinkProps,
   timeAgo,
+  truncate,
   type ThreadMessage,
 } from "../utils";
 import { CopyTextButton, Markdown, copyToClipboard } from "./Markdown";
@@ -21,7 +23,9 @@ import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
 import { SwipeCard } from "./SwipeCard";
-import { Thread, ThreadPost } from "./Thread";
+import { ProjectAvatar } from "./Icons";
+import { RowDivider, ThreadLine, galleryBleed, listClass } from "./Row";
+import { AgentAvatar, Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -34,8 +38,6 @@ import { Kbd } from "./ui/kbd";
 interface NeedsYouProps {
   items: NeedsYouItem[];
   multiHost: boolean;
-  /** The question a tapped alert is about, shown first. */
-  firstId: string | null;
   onRefresh: () => void;
   defer: (id: string, label: string, run: () => Promise<void>) => void;
 }
@@ -46,20 +48,14 @@ interface ThreadPeek {
   error?: string;
 }
 
-/** Longer than this, a question reads better as text than as a headline. */
-const HEADLINE_MAX = 200;
-
-function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
+const quietAction =
+  "relative self-start rounded-sm text-[13px] leading-5 font-medium text-muted-foreground transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3";
 
 async function copy(text: string, done: string) {
   toast((await copyToClipboard(text)) ? done : "Could not copy");
 }
 
-export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, defer }: NeedsYouProps) {
-  const first = newestFirst.find((i) => i.id === firstId);
-  const items = first ? [first, ...newestFirst.filter((i) => i !== first)] : newestFirst;
+export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) {
   const [drafts, setDraft] = useDrafts("bodo:drafts:needs-you");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -76,15 +72,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
       return { ...p, [id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
     });
   };
-  const [spread, setSpread] = useState(false);
   const animateLayout = useAnimateLayout();
-  const setSpreadAnimated = (next: boolean) => animateLayout(() => setSpread(next));
-
-  // Down to one card, the stack starts over closed
-  useEffect(() => {
-    if (items.length <= 1) setSpread(false);
-  }, [items.length]);
-
   const guard = useShiftGuard(
     items.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
   );
@@ -99,26 +87,6 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
     defer(item.id, label, run);
   }
 
-  function answer(item: NeedsYouItem, choice: string): Promise<void> {
-    if (item.kind === "post") return replyToPost(item.postId, choice, true);
-    if (item.kind === "t3-question") {
-      return t3Action(
-        {
-          host: item.host,
-          action: "signal",
-          runId: item.runId,
-          waitName: item.waitName,
-          value: { choice },
-        },
-        "Failed to answer workflow"
-      ).then(() => undefined);
-    }
-    return t3Action(
-      { host: item.host, action: "send", threadId: item.threadId, message: choice },
-      "Failed to send message to T3"
-    ).then(() => undefined);
-  }
-
   async function sendDraft(item: NeedsYouItem) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
@@ -126,7 +94,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
     setBusy((b) => ({ ...b, [item.id]: true }));
     setErrors((e) => ({ ...e, [item.id]: "" }));
     try {
-      await answer(item, text);
+      await answerItem(item, text);
       setDraft(item.id, "");
       if (item.kind !== "post") {
         setNotices((n) => ({ ...n, [item.id]: "Sent. Waiting for T3 to sync…" }));
@@ -221,10 +189,13 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
           : null;
     const threaded = detailsOpen || threadOpen || replies.length > 0;
     const canAnswer = choices.length > 0 || !isT3Approval;
+    // With answers to tap, writing one is a tap away
+    const canReply = !isT3Approval && (choices.length === 0 || detailsOpen || Boolean(drafts[item.id]));
+    const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
     const answerBox = canAnswer && (
       <div className="flex flex-col gap-3">
         {choices.length > 0 && (
-          <div className="flex flex-wrap gap-2 max-sm:flex-col">
+          <div className="flex max-w-md flex-col gap-1.5">
             {choices.map((c, i) => (
               <Button
                 key={c}
@@ -233,7 +204,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
                 data-choice=""
                 aria-pressed={multi ? chosen.includes(c) : undefined}
                 className={cn(
-                  "h-auto min-h-10 max-w-full py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11 max-sm:justify-start",
+                  "h-auto min-h-10 w-full justify-start py-2 text-left text-[15px] whitespace-normal max-sm:min-h-11",
                   multi &&
                     chosen.includes(c) &&
                     "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
@@ -242,7 +213,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
                 onClick={(e) =>
                   multi
                     ? toggle(item.id, c)
-                    : act(e, item, `Answered “${truncate(c, 32)}”`, () => answer(item, c))
+                    : act(e, item, `Answered “${truncate(c, 32)}”`, () => answerItem(item, c))
                 }
               >
                 {multi && (
@@ -296,7 +267,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
               className="max-sm:flex-1"
               disabled={busy[item.id] || chosen.length === 0}
               onClick={(e) =>
-                act(e, item, `Answered “${truncate(multiAnswer, 32)}”`, () => answer(item, multiAnswer))
+                act(e, item, `Answered “${truncate(multiAnswer, 32)}”`, () => answerItem(item, multiAnswer))
               }
             >
               {chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
@@ -308,12 +279,12 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
           </div>
         )}
 
-        {!isT3Approval && (
+        {canReply && (
           <ReplyForm
             label={`Reply to ${item.actor}`}
             placeholder="Reply…"
             quiet={choices.length > 0}
-            className={choices.length > 0 ? "-mt-1" : undefined}
+            className="max-w-md"
             value={drafts[item.id] || ""}
             onChange={(v) => setDraft(item.id, v)}
             onSend={() => void sendDraft(item)}
@@ -325,6 +296,31 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
         {note && <p className="text-[13px] leading-5 text-muted-foreground text-pretty">{note}</p>}
       </div>
     );
+    const actions = !detailsOpen && !isT3Approval && (!canReply || details || source) && (
+          <div className="flex items-center gap-4">
+            {!canReply && (
+              <button
+                type="button"
+                data-toggle=""
+                onClick={(e) => {
+                  const post = e.currentTarget.closest("[data-nav-item]");
+                  flushSync(() => setOpen(true));
+                  post?.querySelector<HTMLElement>("[data-reply]")?.focus();
+                }}
+                className={quietAction}
+              >
+                Reply
+                <span className="sr-only">{` to ${item.actor}`}</span>
+              </button>
+            )}
+            {(details || source) && (
+              <button type="button" data-toggle="" aria-expanded={false} onClick={() => setOpen(true)} className={quietAction}>
+                Details
+                <span className="sr-only">{` from ${item.actor}`}</span>
+              </button>
+            )}
+          </div>
+        );
     const cardBody = (
       <div
         key={canDefer ? undefined : item.id}
@@ -332,21 +328,25 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
         data-nav-item=""
         tabIndex={-1}
         className={cn(
-          "flex scroll-my-16 flex-col gap-3 rounded-xl bg-background px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          "scroll-mb-20 rounded-lg bg-background px-3 pt-3 pb-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         )}
       >
-        <div className="-mb-2 flex min-h-7 select-none items-center justify-between gap-3 text-[13px] text-muted-foreground">
-          <span className="flex min-w-0 flex-1 items-center gap-2 leading-5">
-            <span
-              aria-hidden="true"
-              className={cn("size-[7px] shrink-0 rounded-full", isBlocked ? "bg-destructive" : "bg-warning")}
-            />
-            {(isBlocked || isT3Approval) && (
-              <span className={cn("shrink-0 font-medium", isBlocked ? "text-destructive" : "text-warning")}>
-                {isBlocked ? "Blocked" : "Approval"}
-              </span>
-            )}
-            <span className="min-w-0 truncate">{item.repo ?? item.actor}</span>
+        <div className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
+        <div className="flex flex-col items-center">
+          {item.repo ? (
+            <ProjectAvatar name={item.repo} />
+          ) : (
+            <AgentAvatar agent={item.actor} provider={item.kind === "post" ? item.provider : undefined} />
+          )}
+          {threaded && <ThreadLine className="mt-1.5" />}
+        </div>
+        <div className={cn("flex min-w-0 flex-col gap-2.5", threaded && "pb-4")}>
+        <div className="-mb-2.5 flex h-[22px] select-none items-center gap-2 text-[13px] text-muted-foreground">
+          <span className="flex min-w-0 flex-1 items-center gap-2 leading-[22px]">
+            <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{item.repo ?? item.actor}</span>
+            <span className={cn("shrink-0 font-medium", isBlocked ? "text-destructive" : "text-warning")}>
+              {isBlocked ? "Blocked" : isT3Approval ? "Approval" : "Needs you"}
+            </span>
             {item.kind === "post" && rexBlock && !item.rexConnected && (
               <span className="shrink-0">watcher offline</span>
             )}
@@ -360,7 +360,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
                     variant="ghost"
                     size="icon-sm"
                     aria-label="More actions"
-                    className="-mr-1.5 shrink-0 text-muted-foreground"
+                    className="-mr-1.5 -ml-1 shrink-0 text-muted-foreground"
                     disabled={busy[item.id]}
                   />
                 }
@@ -390,7 +390,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
                   <DropdownMenuItem
                     onClick={(e) =>
                       act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async () => {
-                        await answer(item, always.answer);
+                        await answerItem(item, always.answer);
                         await setAlwaysYes(always.repo, always.kind, true);
                       })
                     }
@@ -434,28 +434,19 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
           <div>
             <Markdown
               text={item.message}
-              className={cn(
-                "text-foreground text-pretty",
-                item.message.length <= HEADLINE_MAX
-                  ? "text-[20px] leading-7 font-semibold tracking-[-0.015em]"
-                  : "text-[17px] leading-[25px] font-medium"
-              )}
+              className="text-[15px] leading-[22px] text-foreground text-pretty"
             />
-            <button
-              type="button"
-              aria-expanded={detailsOpen}
-              data-toggle=""
-              onClick={() => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: !o[item.id] })))}
-              className="relative mt-0.5 rounded-sm text-[13px] font-medium text-foreground/80 transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3"
-            >
-              {detailsOpen ? "Less" : "Details"}
-              <span className="sr-only">{` from ${item.actor}`}</span>
-            </button>
+            {detailsOpen && (
+              <button type="button" data-toggle="" aria-expanded onClick={() => setOpen(false)} className={cn(quietAction, "mt-0.5")}>
+                Less
+                <span className="sr-only">{` from ${item.actor}`}</span>
+              </button>
+            )}
           </div>
         )}
 
         {item.kind === "post" && item.images.length > 0 && (
-          <Gallery images={item.images} bleed="-mx-4 px-4 scroll-px-4" />
+          <Gallery images={item.images} bleed={galleryBleed} />
         )}
 
         {item.kind === "post" && item.actionUrl && (
@@ -482,8 +473,13 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
           </Button>
         )}
 
-        {threaded ? (
-          <Thread className="my-1">
+        {!threaded && answerBox}
+        {!threaded && actions}
+        </div>
+        </div>
+
+        {threaded && (
+          <Thread>
             {detailsOpen && (
               <ThreadPost key="details" name={item.actor} time={timeAgo(item.createdAt)}>
                 {details && (
@@ -549,11 +545,10 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
             {canAnswer && (
               <ThreadPost key="answer" you>
                 {answerBox}
+                {actions && <div className="mt-2.5">{actions}</div>}
               </ThreadPost>
             )}
           </Thread>
-        ) : (
-          answerBox
         )}
       </div>
     );
@@ -566,7 +561,7 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
         actionLabel="Later"
         actionIcon={<Clock className="size-4" />}
         actionClassName="bg-muted text-foreground"
-        radiusClassName="rounded-xl"
+        radiusClassName="rounded-lg"
         onTrigger={() => {
           guard.expect();
           defer(item.id, "Moved to tasks", () => deferToTodo(item.postId));
@@ -577,36 +572,14 @@ export function NeedsYou({ items: newestFirst, multiHost, firstId, onRefresh, de
     );
   }
 
-  const shown = spread ? items : items.slice(0, 1);
-  const waiting = [
-    ...new Set(items.slice(1).map((i) => i.repo || i.actor).filter(Boolean)),
-  ];
-
   return (
-    <section className="-mx-3 mb-8" aria-label="Needs you">
-      <div className="flex flex-col gap-6">{shown.map(card)}</div>
-      {items.length > 1 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="mt-1 ml-0.5 max-w-[calc(100%-0.5rem)] text-muted-foreground"
-          aria-expanded={spread}
-          onClick={() => setSpreadAnimated(!spread)}
-        >
-          {spread ? (
-            "Show one at a time"
-          ) : (
-            <span className="truncate">
-              {`${items.length - 1} more`}
-              <span className="ml-2 font-normal text-muted-foreground/75">
-                {waiting.length <= 3
-                  ? waiting.join(", ")
-                  : `${waiting.slice(0, 2).join(", ")} +${waiting.length - 2}`}
-              </span>
-            </span>
-          )}
-        </Button>
-      )}
+    <section className={cn("feed-part", listClass)} aria-label="Needs you">
+      {items.map((item, i) => (
+        <React.Fragment key={item.id}>
+          {i > 0 && <RowDivider />}
+          {card(item)}
+        </React.Fragment>
+      ))}
     </section>
   );
 }

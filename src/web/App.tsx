@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, ChevronDown, Loader2, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered } from "./fold";
-import { formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
+import { answerItem } from "./api";
+import { formatCount, isActiveT3Status, isFailedT3Status, truncate } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConnectDrawer } from "./components/ConnectDrawer";
@@ -21,6 +22,7 @@ import { BEHIND_PAGE } from "./components/PostPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
+import { TabBar, type Tab } from "./components/TabBar";
 import { TodoSection } from "./components/TodoSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
@@ -60,6 +62,18 @@ const NO_ITEMS: NeedsYouItem[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 const jumpClass =
   "relative cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5";
+
+/** Only answers that fit on one line, and only when the whole question and nothing to look at is in the banner. */
+const canAnswerInBanner = (
+  i: NeedsYouItem,
+  text: string
+): i is Extract<NeedsYouItem, { kind: "post" | "t3-question" }> =>
+  (i.kind === "post" ? !i.multiSelect && i.images.length === 0 : i.kind === "t3-question") &&
+  "choices" in i &&
+  i.choices.length > 0 &&
+  i.choices.length <= 3 &&
+  i.choices.every((c) => c.length <= 36 / i.choices.length) &&
+  text.length <= 110;
 
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
@@ -451,8 +465,6 @@ export function App() {
   }, [state, repoFilter]);
   const repos = useStableOrder(repoNames, (r) => r.toLowerCase());
 
-  /** Which question to put first, after an alert about it is tapped. */
-  const [firstNeedsYou, setFirstNeedsYou] = useState<string | null>(null);
   // Remembered on this device, like a draft
   const [clearedAnswers, setClearedAnswer] = useDrafts("bodo:cleared-answers");
 
@@ -651,16 +663,21 @@ export function App() {
     const known = new Map<string, string>();
     const bannerFor = new Map<string, Banner>();
     const postFor = new Map<string, string>();
-    const meta = (...parts: Array<string | null>) => parts.filter(Boolean).join(" · ");
     for (const i of orderedNeedsYou) {
       const id = `n:${i.id}`;
-      const blocked = i.state === "blocked";
       known.set(id, id);
+      if (hidden.has(i.id)) continue;
+      const blocked = i.state === "blocked";
+      const text = plainText(i.message);
       bannerFor.set(id, {
         id,
-        tone: blocked ? "danger" : "warn",
-        title: plainText(i.message),
-        meta: meta(blocked ? "Blocked" : "Needs you", i.repo, i.actor),
+        name: i.repo || i.actor,
+        status: blocked ? { label: "Blocked", tone: "danger" } : { label: "Needs you", tone: "warn" },
+        text,
+        ...(canAnswerInBanner(i, text) && {
+          choices: i.choices,
+          recommended: i.kind === "post" ? i.recommended : null,
+        }),
       });
     }
     // Known even while it sits in Needs You, so its row isn't news once you answer.
@@ -672,9 +689,9 @@ export function App() {
       if (!runningShown || !filtered?.agents.includes(a)) continue;
       bannerFor.set(id, {
         id,
-        tone: "live",
-        title: plainText(a.message),
-        meta: meta("Running", a.repo, a.agent),
+        name: a.repo || a.agent,
+        status: { label: "Running", tone: "neutral" },
+        text: plainText(a.message),
       });
     }
     for (const t of state?.now.t3Threads ?? []) {
@@ -692,35 +709,74 @@ export function App() {
       if ((!failed && !runningShown) || !filtered?.t3Threads.includes(t)) continue;
       bannerFor.set(id, {
         id,
-        tone: failed ? "danger" : "live",
-        title: t.title,
-        meta: meta(failed ? "Failed" : "Started", t.projectTitle, t.provider),
+        name: t.projectTitle || t.provider || "T3",
+        status: failed ? { label: "Failed", tone: "danger" } : { label: "Started", tone: "neutral" },
+        text: t.title,
       });
     }
     // From all posts, so one leaving Needs You isn't news
     for (const p of state?.todos ?? []) known.set(`todo:${p.id}`, `todo:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
     return { known, bannerFor, postFor };
-  }, [state, filtered, orderedNeedsYou, runningShown]);
+  }, [state, filtered, orderedNeedsYou, hidden, runningShown]);
 
   const activePostIds = useMemo(() => new Set(postFor.values()), [postFor]);
 
-  const [banners, setBanners] = useState<Banner[]>([]);
+  const [bannerIds, setBannerIds] = useState<string[]>([]);
   const dismissBanner = useCallback((id: string) => {
-    setBanners((prev) => prev.filter((b) => b.id !== id));
+    setBannerIds((prev) => prev.filter((b) => b !== id));
   }, []);
-  const showMissed = (ids: string[]) => {
+  // Looked up as they show, so one answered elsewhere goes by itself
+  const covered = composerOpen || connectOpen || shortcutsOpen;
+  const banners = covered ? [] : bannerIds.flatMap((id) => bannerFor.get(id) ?? []);
+  const inView = (id: string) => {
+    if (document.querySelector("[data-post-page]")) return false;
     // An agent's post can be in view while its row is not
-    const postInView = (id: string) => {
-      const row = rowFor(`p:${postFor.get(id)}`);
+    return [rowFor(id), rowFor(`p:${postFor.get(id)}`)].some((row) => {
       if (!row?.offsetParent) return false;
       const { top } = row.getBoundingClientRect();
       return top >= 0 && top + 48 <= innerHeight;
-    };
-    const fresh = ids.filter((id) => !postInView(id)).flatMap((id) => bannerFor.get(id) ?? []);
+    });
+  };
+  // Came in above where you had scrolled to
+  const [newIds, setNewIds] = useState<string[]>([]);
+  useEffect(() => setNewIds([]), [activityOpen, repoFilter, searchQuery]);
+  const newAbove = banners.length > 0 ? [] : newIds.filter((id) => !bannerIds.includes(id));
+  const showNew = () => {
+    const rows = newAbove.flatMap((id) => rowFor(id) ?? []);
+    setNewIds([]);
+    const top = rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    top?.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  };
+  const showMissed = (ids: string[]) => {
+    const above = ids.filter((id) => (rowFor(id)?.getBoundingClientRect().top ?? 0) < 0);
+    if (above.length > 0) setNewIds((prev) => [...new Set([...above, ...prev])]);
+    const fresh = ids.filter((id) => bannerFor.has(id) && !inView(id));
     if (fresh.length === 0) return;
-    const freshIds = new Set(fresh.map((b) => b.id));
-    setBanners((prev) => [...fresh, ...prev.filter((b) => !freshIds.has(b.id))].slice(0, 3));
+    // Questions go in front of news
+    setBannerIds((prev) => {
+      const all = [...fresh, ...prev.filter((id) => !fresh.includes(id))];
+      const asks = (id: string) => id.startsWith("n:");
+      return [...all.filter(asks), ...all.filter((id) => !asks(id))].slice(0, 20);
+    });
+  };
+  // Once you get to the row yourself, there is nothing left to announce
+  const inViewRef = useRef(inView);
+  inViewRef.current = inView;
+  const hasNews = banners.length > 0 || newIds.length > 0;
+  useEffect(() => {
+    if (!hasNews) return;
+    const drop = (gone: (id: string) => boolean) => (prev: string[]) => (prev.some(gone) ? prev.filter((id) => !gone(id)) : prev);
+    const timer = setInterval(() => {
+      setBannerIds(drop((id) => inViewRef.current(id)));
+      setNewIds(drop((id) => inViewRef.current(id) || !rowFor(id)));
+    }, 400);
+    return () => clearInterval(timer);
+  }, [hasNews]);
+  const answerBanner = (id: string, choice: string) => {
+    const item = openNeedsYou.find((i) => `n:${i.id}` === id);
+    if (item) defer(item.id, `Answered “${truncate(choice, 32)}”`, () => answerItem(item, choice));
   };
 
   const jumpToSection = (id: string) => {
@@ -732,6 +788,12 @@ export function App() {
   };
 
   const openBanner = (id: string) => {
+    if (document.querySelector("[data-post-page][data-open]")) {
+      // Close the post first; going back is how it closes
+      window.addEventListener("popstate", () => setTimeout(() => openBannerRef.current(id)), { once: true });
+      history.back();
+      return;
+    }
     if (activityOpen) flushSync(closeActivity);
     const find = () => rowFor(id);
     const go = () => {
@@ -741,12 +803,14 @@ export function App() {
       row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
       row.focus({ preventScroll: true });
     };
-    if (id.startsWith("n:")) flushSync(() => setFirstNeedsYou(id.slice(2)));
     if (find()) return go();
     // It belongs to a repo that is filtered out
     flushSync(() => setRepoFilter(ALL_REPOS));
     go();
   };
+
+  const openBannerRef = useRef(openBanner);
+  openBannerRef.current = openBanner;
 
   useEffect(() => {
     if (!pendingItem || !openNeedsYou.some((i) => i.id === pendingItem)) return;
@@ -768,14 +832,51 @@ export function App() {
     filtered.t3Threads.length === 0 &&
     filtered.stream.length === 0;
 
+  const quiet =
+    filtered &&
+    filtered.needsYou.length + filtered.todos.length + filtered.failed + undelivered.length === 0;
+  const nothingFound =
+    hasSearch &&
+    filtered &&
+    filtered.needsYou.length + filtered.todos.length + filtered.agents.length + filtered.stream.length === 0 &&
+    !filtered.t3Threads.some((t) => !t.isSubagent);
+
+  const tab: Tab = activityOpen ? "activity" : searchOpen || hasSearch ? "search" : "home";
+  const toTop = (smooth: boolean) =>
+    window.scrollTo({
+      top: 0,
+      behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
+    });
+  const selectTab = (next: Tab) => {
+    // Where you already are, it takes you back to the top
+    if (next === tab && next !== "search") return toTop(true);
+    if (next === "activity") {
+      clearSearch();
+      openActivity();
+      return;
+    }
+    if (activityOpen) flushSync(closeActivity);
+    if (next === "home") {
+      if (tab === "search") {
+        clearSearch();
+        toTop(false);
+      }
+      return;
+    }
+    // Focused in the same tap, or a phone won't bring up its keyboard
+    flushSync(openSearch);
+    toTop(false);
+    searchInputRef.current?.focus();
+  };
+
   const searchField = (searchOpen || hasSearch) && (
     <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
       <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <input
         ref={searchInputRef}
         type="search"
-        aria-label="Filter board"
-        placeholder="Filter tasks, agents, updates, PRs…"
+        aria-label="Search"
+        placeholder="Search posts, tasks and agents"
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -788,7 +889,7 @@ export function App() {
       />
       <button
         type="button"
-        aria-label="Close filter"
+        aria-label="Close search"
         onClick={clearSearch}
         className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
@@ -909,16 +1010,16 @@ export function App() {
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label="Filter board"
+                aria-label="Search"
                 aria-expanded={searchOpen || hasSearch}
                 className={cn(
-                  "gap-1.5 text-muted-foreground",
+                  "gap-1.5 text-muted-foreground max-sm:hidden",
                   (searchOpen || hasSearch) && "bg-muted text-foreground"
                 )}
                 onClick={() => (searchOpen && !hasSearch ? setSearchOpen(false) : openSearch())}
               >
                 <Search className="size-3.5" aria-hidden="true" />
-                <span className="max-sm:hidden">Filter</span>
+                <span>Search</span>
                 <Kbd aria-hidden="true" className="pointer-coarse:hidden max-sm:hidden">
                   /
                 </Kbd>
@@ -977,7 +1078,7 @@ export function App() {
         style={{
           paddingTop: "1rem",
           paddingRight: "calc(1.25rem + env(safe-area-inset-right, 0px))",
-          paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 0px))",
+          paddingBottom: "calc(3rem + var(--bodo-tab-bar) + env(safe-area-inset-bottom, 0px))",
           paddingLeft: "calc(1.25rem + env(safe-area-inset-left, 0px))",
         }}
       >
@@ -1040,9 +1141,15 @@ export function App() {
             </>
           ) : (
           <>
-            <div className={cn("select-none", filtered.needsYou.length > 0 ? "mb-5" : "mb-8")}>
-              {searchField}
-              <div className="flex items-center gap-2">
+            {searchField}
+            {nothingFound && (
+              <p className="text-[15px] text-muted-foreground">No matches for “{searchQuery.trim()}”.</p>
+            )}
+            {!hasSearch && (
+            <div className="mb-2 select-none">
+              {/* The feed says what there is; this is for when it has nothing to ask */}
+              {quiet && (
+              <div className="mb-1 flex items-center gap-2">
                 {justCleared && (
                   <span
                     aria-hidden="true"
@@ -1060,23 +1167,13 @@ export function App() {
                     </svg>
                   </span>
                 )}
-                {/* A question is the headline when there is one */}
-                {filtered.needsYou.length === 0 && (
-                  <p className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums sm:text-[26px]">
-                    {justCleared
-                      ? "All clear"
-                      : undelivered.length > 0
-                        ? `${formatCount(undelivered.length)} ${undelivered.length === 1 ? "answer" : "answers"} not delivered`
-                        : filtered.failed > 0
-                        ? `${formatCount(filtered.failed)} ${filtered.failed === 1 ? "run failed" : "runs failed"}`
-                        : filtered.todos.length > 0
-                          ? `${formatCount(filtered.todos.length)} ${filtered.todos.length === 1 ? "task for you" : "tasks for you"}`
-                          : "Nothing needs you"}
-                  </p>
-                )}
+                <p className="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-foreground">
+                  {justCleared ? "All clear" : "Nothing needs you"}
+                </p>
               </div>
+              )}
 
-              <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
+              <p className="text-[13px] leading-5 text-muted-foreground tabular-nums">
                 {filtered.needsYou.length > 0 && `${formatCount(filtered.needsYou.length)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button
@@ -1100,8 +1197,7 @@ export function App() {
                 ) : (
                   filtered.needsYou.length > 0 ? "nothing running" : "Nothing running"
                 )}
-                {/* The headline says it when nothing else needs you */}
-                {filtered.failed > 0 && (filtered.needsYou.length > 0 || undelivered.length > 0 || justCleared) && (
+                {filtered.failed > 0 && (
                   <>
                     {", "}
                     <button
@@ -1115,10 +1211,11 @@ export function App() {
                 )}
               </p>
             </div>
+            )}
+            <div className="mb-6">
             <NeedsYou
               items={filtered.needsYou}
               multiHost={multiHost}
-              firstId={firstNeedsYou}
               onRefresh={() => void fetchState()}
               defer={defer}
             />
@@ -1140,7 +1237,6 @@ export function App() {
               multiHost={multiHost}
               repoFilter={activeRepo}
               open={showRunning || hasSearch}
-              onHide={hasSearch ? undefined : () => setShowRunning(false)}
               onRefresh={() => void fetchState()}
             />
             <StreamSection
@@ -1154,12 +1250,22 @@ export function App() {
               onShowAll={openActivity}
               onRefresh={() => void fetchState()}
             />
+            </div>
             <AlwaysYes
               rules={(state?.alwaysYes ?? []).filter((r) => !activeRepo || r.repo === activeRepo)}
               onRefresh={() => void fetchState()}
             />
             <div className="-ml-2.5 flex items-center gap-1">
-              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={openActivity}>
+              {/* In the header where there is room */}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground sm:hidden"
+                onClick={() => openComposer()}
+              >
+                New
+              </Button>
+              <Button variant="ghost" size="sm" className="text-muted-foreground max-sm:hidden" onClick={openActivity}>
                 Activity
               </Button>
               <Button
@@ -1227,26 +1333,33 @@ export function App() {
       <p className="sr-only" role="status">
         {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
       </p>
-      <ArrivalBanners banners={banners} onOpen={openBanner} onDismiss={dismissBanner} />
-      <ToastRegion side="bottom" align="center" expanded />
-      {state && (
+      <ProjectIconsContext.Provider value={projectIcons}>
+        <ArrivalBanners
+          banners={banners}
+          onOpen={(id) => {
+            // The others would cover what you came to see, and the board lists them
+            setBannerIds([]);
+            openBanner(id);
+          }}
+          onAnswer={answerBanner}
+          onDismiss={dismissBanner}
+        />
+      </ProjectIconsContext.Provider>
+      {newAbove.length > 0 && (
         <button
           type="button"
-          aria-label="New thread, task, or note"
           onClick={() => {
             haptic("light");
-            openComposer();
+            showNew();
           }}
-          className={cn(
-            "bodo-fab fixed right-5 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[translate,scale,opacity] ease-(--easing-enter) outline-none active:scale-[0.95] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-opacity motion-reduce:translate-y-0 motion-reduce:scale-100 sm:hidden",
-            !composerOpen && !connectOpen && !shortcutsOpen && banners.length === 0
-              ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-200"
-              : "pointer-events-none translate-y-3 scale-90 opacity-0 duration-150"
-          )}
+          className="bodo-new-pill fixed top-[calc(3.75rem+var(--bodo-header-inset))] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground pr-4 pl-3 text-[14px] font-medium text-background tabular-nums shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <Plus className="size-5 stroke-[2.25]" aria-hidden="true" />
+          <ArrowUp aria-hidden="true" className="size-4" />
+          {formatCount(newAbove.length)} new
         </button>
       )}
+      {state && <TabBar current={tab} waiting={needsYouCount} onSelect={selectTab} />}
+      <ToastRegion side="bottom" align="center" expanded />
     </div>
   );
 }

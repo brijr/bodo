@@ -47,6 +47,7 @@
 :root {
   color-scheme: light;
   --bodo-header-inset: env(safe-area-inset-top, 0px);
+  --bodo-tab-bar: 0px;
   --background: oklch(0.978 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -285,38 +286,31 @@
   }
 }
 
-.arrival-banners {
-  transition: transform 260ms var(--easing-enter);
-
-  /* Clear of the undo toast */
-  body:has([data-slot="toast"]) & {
-    transform: translateY(-4.25rem);
-  }
-}
-
+/* Drops in from the top; the ones waiting peek out below it. */
 .arrival-banner {
-  transform: translateY(calc(var(--banner-index) * -4.5rem));
+  transform-origin: bottom;
   transition:
-    transform 260ms var(--easing-enter),
-    scale 150ms var(--easing-state),
-    opacity 170ms var(--easing-enter);
-
-  /* Invisible hover bridge across the 0.5rem gap between stacked banners */
-  &::after {
-    content: "";
-    position: absolute;
-    inset: -0.5rem 0 0 0;
-  }
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms var(--easing-enter);
 
   @starting-style {
     opacity: 0;
-    transform: translateY(3.5rem);
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  &[data-index="1"] {
+    transform: translateY(0.5rem) scale(0.95);
+  }
+
+  &[data-index="2"] {
+    transform: translateY(1rem) scale(0.9);
   }
 
   &[data-leaving] {
     opacity: 0;
-    transform: translateY(calc(var(--banner-index) * -4.5rem + 0.75rem));
-    transition-duration: 170ms;
+    transform: translateY(calc(-100% - 1rem));
+    transition-duration: 200ms;
+    transition-timing-function: var(--easing-enter);
   }
 }
 
@@ -342,19 +336,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .arrival-banners {
-    transition: none;
-  }
-
   .arrival-banner {
     transition: opacity 200ms ease;
 
     @starting-style {
-      transform: translateY(calc(var(--banner-index) * -4.5rem));
+      transform: none;
     }
 
     &[data-leaving] {
-      transform: translateY(calc(var(--banner-index) * -4.5rem));
+      transform: none;
     }
   }
 }
@@ -419,16 +409,55 @@
  * While you write a reply, the compose button would sit on its send arrow. Tapping that arrow takes
  * focus from the text first, so the button waits before it returns or it would catch the tap.
  */
-.bodo-fab {
-  transition:
-    translate 200ms var(--easing-enter),
-    scale 200ms var(--easing-enter),
-    opacity 200ms var(--easing-enter),
-    visibility 0s 500ms;
+/* The parts of the feed run on as one list: the line between two posts also falls between two parts. */
+.feed-part ~ .feed-part::before {
+  content: "";
+  display: block;
+  height: var(--border-hairline);
+  margin: 0 0.75rem 0 3.5rem;
+  background: var(--border);
 }
-:root:has(textarea:focus) .bodo-fab {
+
+@media (max-width: 639.98px) {
+  :root {
+    --bodo-tab-bar: 3.25rem;
+  }
+
+  .feed-part ~ .feed-part::before {
+    margin: 0 -0.5rem;
+  }
+}
+
+/* Out of the way of the keyboard, and back only once what you tapped to leave it has been hit */
+.bodo-tabs {
+  transition: visibility 0s 300ms;
+}
+
+:root:has(textarea:focus) .bodo-tabs {
   visibility: hidden;
   transition-delay: 0s;
+}
+
+.bodo-new-pill {
+  transition:
+    translate 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms var(--easing-enter),
+    scale 150ms var(--easing-state);
+
+  @starting-style {
+    opacity: 0;
+    translate: -50% -1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bodo-new-pill {
+    transition: opacity 200ms ease;
+
+    @starting-style {
+      translate: -50% 0;
+    }
+  }
 }
 
 /* Posts joining a thread. One you open unrolls from the top; a reply lands at the end of its line. */

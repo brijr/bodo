@@ -1,5 +1,5 @@
 import type { AlwaysKind } from "../shared/always";
-import type { AgentHookSummary, HookEvent, T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, HookEvent, NeedsYouItem, T3ActionRequest } from "../shared/types";
 import { parseErrorResponse } from "./utils";
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
@@ -49,6 +49,28 @@ export async function t3Action(req: T3ActionRequest, fallback: string): Promise<
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
   if (!json.ok) throw new Error(json.error || fallback);
   return json.output;
+}
+
+/** Sends an answer to wherever the question came from. */
+export async function answerItem(item: NeedsYouItem, choice: string): Promise<void> {
+  if (item.kind === "post") return replyToPost(item.postId, choice, true);
+  if (item.kind === "t3-question") {
+    await t3Action(
+      {
+        host: item.host,
+        action: "signal",
+        runId: item.runId,
+        waitName: item.waitName,
+        value: { choice },
+      },
+      "Failed to answer workflow"
+    );
+    return;
+  }
+  await t3Action(
+    { host: item.host, action: "send", threadId: item.threadId, message: choice },
+    "Failed to send message to T3"
+  );
 }
 
 export async function saveAgentHook(input: {

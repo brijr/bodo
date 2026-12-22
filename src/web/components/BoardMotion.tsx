@@ -172,12 +172,14 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
     this.play(before.boxes, after, arrived);
 
+    // A post open as a page hides the board, wherever its rows are
+    const covered = document.querySelector("[data-post-page]") !== null;
     const missed: string[] = [];
     for (const id of arrived) {
       const box = after.get(id);
       if (document.hidden) this.unseen.add(id);
       else highlight(box?.el);
-      const visible = box && box.top >= -4 && box.top + Math.min(box.height, 48) <= innerHeight;
+      const visible = !covered && box && box.top >= -4 && box.top + Math.min(box.height, 48) <= innerHeight;
       if (!visible) missed.push(id);
     }
     if (missed.length > 0) this.props.onMissed(missed);

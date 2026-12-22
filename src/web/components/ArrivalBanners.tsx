@@ -1,71 +1,101 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { ToastRegion, createToaster } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "../haptics";
-import { StatusDot, type StatusTone } from "./StatusDot";
+import { ProjectAvatar } from "./Icons";
+import type { RowStatus } from "./Row";
+import { Button } from "./ui/button";
 
 export interface Banner {
   id: string;
-  tone: StatusTone;
-  title: string;
-  meta: string;
+  /** The project, or the agent when it has none. */
+  name: string;
+  status: RowStatus;
+  text: string;
+  /** Answers short enough to tap right here. */
+  choices?: string[];
+  recommended?: string | null;
 }
 
 const SHOW_MS = 6000;
-const EXIT_MS = 170;
-const MAX_SHOWN = 3;
+/** A question takes longer to read, and to decide. */
+const ASK_MS = 12_000;
+const EXIT_MS = 200;
+/** A tap already on its way down when the card landed under it isn't an answer. */
+const LANDING_MS = 450;
+const MAX_STACKED = 3;
 
 interface ArrivalBannersProps {
   banners: Banner[];
   onOpen: (id: string) => void;
+  onAnswer: (id: string, choice: string) => void;
   onDismiss: (id: string) => void;
 }
 
-/** Announces arrivals whose row is out of view. Newest at the bottom edge. */
-export function ArrivalBanners({ banners, onOpen, onDismiss }: ArrivalBannersProps) {
-  const [held, setHeld] = useState(false);
-  const shown = banners.slice(0, MAX_SHOWN);
+// While a post is open as a page, only a toast shows above it and can be tapped.
+// So the whole stack is one toast, there for as long as it has something to show.
+const layer = createToaster();
 
-  function open(id: string) {
-    // The card goes away under the pointer, so no leave event follows
-    setHeld(false);
-    onOpen(id);
-  }
+/** Announces arrivals whose row is out of view. One at a time; the rest wait behind it. */
+export function ArrivalBanners({ banners, onOpen, onAnswer, onDismiss }: ArrivalBannersProps) {
+  const showing = banners.length > 0;
+  useLayoutEffect(() => {
+    if (!showing) return;
+    const id = layer("", { duration: Infinity, dismissible: false });
+    return () => layer.dismiss(id);
+  }, [showing]);
 
   return (
-    <div
-      role="status"
-      onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      className="arrival-banners pointer-events-none fixed inset-x-0 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-40 mx-auto w-[min(24rem,calc(100%-2rem))]"
+    <ToastRegion
+      toaster={layer}
+      side="top"
+      align="center"
+      aria-label="New on the board"
+      className="pointer-events-none mt-[calc(3.75rem+var(--bodo-header-inset))] w-[min(26rem,calc(100%-1.5rem))] overflow-visible border-0 bg-transparent p-0"
     >
-      {shown.map((b, i) => (
-        <BannerCard key={b.id} banner={b} index={i} held={held} onOpen={open} onDismiss={onDismiss} />
-      ))}
-    </div>
+      {() => (
+        <li role="status" className="relative block">
+          {banners.slice(0, MAX_STACKED).map((b, i) => (
+            <BannerCard
+              key={b.id}
+              banner={b}
+              index={i}
+              waiting={banners.length - 1}
+              onOpen={onOpen}
+              onAnswer={onAnswer}
+              onDismiss={onDismiss}
+            />
+          ))}
+        </li>
+      )}
+    </ToastRegion>
   );
 }
 
 function BannerCard({
   banner,
   index,
-  held,
+  waiting,
   onOpen,
+  onAnswer,
   onDismiss,
-}: {
-  banner: Banner;
-  index: number;
-  held: boolean;
-  onOpen: (id: string) => void;
-  onDismiss: (id: string) => void;
-}) {
+}: Omit<ArrivalBannersProps, "banners"> & { banner: Banner; index: number; waiting: number }) {
   const [leaving, setLeaving] = useState(false);
+  const [held, setHeld] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [pressed, setPressed] = useState(false);
-  const [dragY, setDragY] = useState(0);
+  const [dragY, setDragY] = useState<number | null>(null);
   const [pageHidden, setPageHidden] = useState(document.hidden);
-  const remainingRef = useRef(SHOW_MS);
-  const drag = useRef({ active: false, startY: 0, lastY: 0, startTime: 0, swiped: false });
-  const paused = held || focused || pressed || dragY !== 0 || pageHidden;
+  const front = index === 0;
+  const remaining = useRef(banner.choices ? ASK_MS : SHOW_MS);
+  const landedAt = useRef(0);
+  const drag = useRef<{ y: number; at: number; dy: number } | null>(null);
+  const swiped = useRef(false);
+  const paused = !front || held || focused || dragY !== null || pageHidden;
+
+  useLayoutEffect(() => {
+    if (front) landedAt.current = performance.now();
+  }, [front]);
 
   useEffect(() => {
     const onVisibility = () => setPageHidden(document.hidden);
@@ -76,13 +106,10 @@ function BannerCard({
   useEffect(() => {
     if (paused || leaving) return;
     const startedAt = performance.now();
-    const timer = setTimeout(() => {
-      remainingRef.current = 0;
-      setLeaving(true);
-    }, Math.max(0, remainingRef.current));
+    const timer = setTimeout(() => setLeaving(true), remaining.current);
     return () => {
       clearTimeout(timer);
-      remainingRef.current = Math.max(0, remainingRef.current - (performance.now() - startedAt));
+      remaining.current = Math.max(0, remaining.current - (performance.now() - startedAt));
     };
   }, [paused, leaving]);
 
@@ -92,91 +119,130 @@ function BannerCard({
     return () => clearTimeout(timer);
   }, [leaving, banner.id, onDismiss]);
 
-  function open() {
-    if (drag.current.swiped) {
-      drag.current.swiped = false;
-      return;
+  /** detail is 0 for keyboard clicks, which target a known button. */
+  const tapped = (e: React.MouseEvent) =>
+    !leaving &&
+    !swiped.current &&
+    (e.detail === 0 || performance.now() - landedAt.current > LANDING_MS);
+
+  function endDrag() {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || dragY === null) return;
+    const speed = -d.dy / Math.max(1, performance.now() - d.at);
+    if (d.dy < -28 || (d.dy < -10 && speed > 0.11)) {
+      haptic("light");
+      setLeaving(true);
     }
-    setLeaving(true);
-    onOpen(banner.id);
+    setDragY(null);
   }
 
   return (
-    <button
-      type="button"
-      onClick={open}
+    <div
+      role="group"
+      aria-label={`${banner.name}, ${banner.status.label}`}
+      inert={!front || leaving}
+      data-index={index}
+      data-leaving={leaving || undefined}
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      onPointerDown={() => setPressed(true)}
-      onPointerUp={() => setPressed(false)}
-      onPointerCancel={() => setPressed(false)}
-      onTouchStart={(e) => {
-        if (e.touches.length !== 1) return;
-        drag.current = {
-          active: true,
-          startY: e.touches[0]!.clientY,
-          lastY: 0,
-          startTime: performance.now(),
-          swiped: false,
-        };
+      onPointerDown={(e) => {
+        swiped.current = false;
+        if (e.pointerType !== "mouse" && e.isPrimary) drag.current = { y: e.clientY, at: performance.now(), dy: 0 };
       }}
-      onTouchMove={(e) => {
-        if (!drag.current.active) return;
-        if (e.touches.length !== 1) {
-          drag.current.active = false;
-          drag.current.lastY = 0;
-          setDragY(0);
-          return;
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || !e.isPrimary) return;
+        const raw = e.clientY - d.y;
+        if (!swiped.current && Math.abs(raw) < 6) return;
+        if (!swiped.current) {
+          swiped.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
         }
-        const rawDy = e.touches[0]!.clientY - drag.current.startY;
-        const dy = rawDy >= 0 ? rawDy : -Math.min(14, Math.sqrt(-rawDy) * 2);
-        if (Math.abs(rawDy) > 6) drag.current.swiped = true;
-        drag.current.lastY = dy;
-        setDragY(dy);
+        // Follows the finger up and off; pulls back the other way
+        d.dy = raw < 0 ? raw : Math.min(14, Math.sqrt(raw) * 2);
+        setDragY(d.dy);
       }}
-      onTouchEnd={() => {
-        if (!drag.current.active) return;
-        const elapsed = Math.max(1, performance.now() - drag.current.startTime);
-        const velocity = drag.current.lastY / elapsed;
-        const shouldDismiss = drag.current.lastY >= 32 || (drag.current.lastY >= 14 && velocity > 0.11);
-        drag.current.active = false;
-        drag.current.lastY = 0;
-        setDragY(0);
-        if (shouldDismiss) {
-          haptic("light");
-          setLeaving(true);
-        }
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      style={{
+        zIndex: MAX_STACKED - index,
+        ...(dragY !== null && { transform: `translateY(${dragY}px)`, transition: "none" }),
       }}
-      onTouchCancel={() => {
-        drag.current.active = false;
-        drag.current.lastY = 0;
-        setDragY(0);
-      }}
-      data-leaving={leaving || undefined}
-      // Nearer the edge is on top, so shadows fall away from it
-      style={
-        {
-          "--banner-index": index,
-          zIndex: MAX_SHOWN - index,
-          ...(dragY !== 0
-            ? {
-                transform: `translate3d(0, calc(var(--banner-index) * -4.5rem + ${dragY}px), 0)`,
-                opacity: dragY > 0 ? Math.max(0.25, 1 - dragY / 90) : 1,
-                transition: "none",
-              }
-            : {}),
-        } as React.CSSProperties
-      }
       className={cn(
-        "arrival-banner absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 rounded-2xl bg-popover px-4 text-left text-popover-foreground shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50",
-        leaving ? "pointer-events-none" : "pointer-events-auto"
+        "arrival-banner touch-none overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-(--elevation-overlay) select-none",
+        front ? "relative" : "absolute inset-0",
+        front && !leaving ? "pointer-events-auto" : "pointer-events-none"
       )}
     >
-      <StatusDot tone={banner.tone} pulse={banner.tone === "live"} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] leading-[22px] font-medium">{banner.title}</span>
-        <span className="block truncate text-[13px] leading-5 text-muted-foreground">{banner.meta}</span>
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          if (!tapped(e)) return;
+          setLeaving(true);
+          onOpen(banner.id);
+        }}
+        className="absolute inset-0 rounded-2xl outline-none active:bg-(--row-hover) focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset pointer-fine:hover:bg-(--row-hover)"
+      >
+        <span className="sr-only">Open</span>
+      </button>
+      <div
+        className={cn(
+          "pointer-events-none relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 p-3.5 transition-opacity duration-150",
+          !front && "opacity-0"
+        )}
+      >
+        <ProjectAvatar name={banner.name} />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
+            <span className="truncate text-[15px] font-semibold text-foreground">{banner.name}</span>
+            <span
+              className={cn(
+                "shrink-0",
+                banner.status.tone === "danger" && "font-medium text-destructive",
+                banner.status.tone === "warn" && "font-medium text-warning"
+              )}
+            >
+              {banner.status.label}
+            </span>
+            {front && waiting > 0 && (
+              <span className="ml-auto shrink-0 tabular-nums">{waiting} more</span>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setLeaving(true)}
+              className={cn(
+                "pointer-events-auto -mr-1 flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:sr-only",
+                !(front && waiting > 0) && "ml-auto"
+              )}
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
+          <p className="line-clamp-3 text-[15px] leading-[22px] text-pretty wrap-anywhere">{banner.text}</p>
+          {banner.choices && (
+            <div className="mt-2.5 flex gap-2">
+              {banner.choices.map((c) => (
+                <Button
+                  key={c}
+                  variant={c === banner.recommended ? "default" : "outline"}
+                  className="pointer-events-auto h-9 min-w-0 flex-1 px-2 pointer-coarse:h-10"
+                  onClick={(e) => {
+                    if (!tapped(e)) return;
+                    setLeaving(true);
+                    onAnswer(banner.id, c);
+                  }}
+                >
+                  <span className="truncate">{c}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

@@ -299,36 +299,29 @@ export function StreamSection({
     </PostPage>
   );
 
-  if (!full && rows.length === 0) return postPage;
+  if (!asked && rows.length === 0) return postPage;
   const more = full ? 0 : rows.length - RECENT;
 
   return (
-    <section className={cn("mb-8", asked && "bodo-view-in")}>
+    <section aria-label={asked ? "Activity" : "Finished"} className={asked ? "bodo-view-in mb-8" : "feed-part -mx-3"}>
       {postPage}
+      {asked && (
       <div className="mb-0.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {onBack && (
-            <Button variant="ghost" size="icon-sm" aria-label="Back to the board" className="-ml-2" onClick={onBack}>
+            <Button variant="ghost" size="icon-sm" aria-label="Back to the board" className="-ml-2 max-sm:hidden" onClick={onBack}>
               <ChevronLeft aria-hidden="true" className="size-5" />
             </Button>
           )}
           <h2
             id="updates"
             data-motion="h:done"
-            className={cn(
-              "scroll-mt-16",
-              asked ? "-ml-1 text-[17px] leading-8 font-semibold" : "text-[13px] font-medium text-muted-foreground"
-            )}
+            className="scroll-mt-16 text-[17px] leading-8 font-semibold sm:-ml-1"
           >
-            {full ? "Activity" : "Finished"}
+            Activity
           </h2>
         </div>
-        {!full && onMarkSeen && (
-          <Button variant="ghost" size="xs" className="-mr-2 text-muted-foreground" onClick={() => animateLayout(onMarkSeen)}>
-            Clear
-          </Button>
-        )}
-        {full && filterOptions.length > 1 && (
+        {filterOptions.length > 1 && (
           <FilterTabs
             options={filterOptions}
             value={activeFilter}
@@ -336,6 +329,7 @@ export function StreamSection({
           />
         )}
       </div>
+      )}
       {posts.length === 0 ? (
         <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
           {searchQuery?.trim()
@@ -352,9 +346,9 @@ export function StreamSection({
             </p>
           )}
           {days.map((day, i) => (
-            <div key={day.label} className={cn(i > 0 && "mt-4")}>
+            <div key={day.label} className={cn(asked && i > 0 && "mt-4")}>
               {/* Today goes without saying */}
-              {day.label && !(i === 0 && day.label === "Today") && (
+              {asked && day.label && !(i === 0 && day.label === "Today") && (
                 <h3
                   data-motion={`d:${day.label}`}
                   className="mb-0.5 text-[12px] font-medium text-muted-foreground/80"
@@ -362,7 +356,7 @@ export function StreamSection({
                   {day.label}
                 </h3>
               )}
-              <div className={listClass}>
+              <div className={asked ? listClass : undefined}>
                 {day.posts.map((p, idx) => (
                   <React.Fragment key={p.id}>
                     {idx > 0 && <RowDivider />}
@@ -383,16 +377,24 @@ export function StreamSection({
               Show older
             </Button>
           )}
-          {more > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              data-motion="all-updates"
-              className="mt-1 -ml-2.5 flex text-muted-foreground"
-              onClick={onShowAll}
-            >
-              {`${more} more`}
-            </Button>
+          {!full && (
+            <div data-motion="all-updates" className="mt-1 ml-11.5 flex items-center gap-1">
+              {more > 0 && (
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onShowAll}>
+                  {`${more} more`}
+                </Button>
+              )}
+              {onMarkSeen && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={() => animateLayout(onMarkSeen)}
+                >
+                  Clear finished
+                </Button>
+              )}
+            </div>
           )}
         </>
       )}

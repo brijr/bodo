@@ -7,7 +7,7 @@ import { resolvePost } from "../api";
 import { linkLabel, t3LinkProps, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
-import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
+import { AgentIcon, Meta, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { RowDivider, listClass, rowClass } from "./Row";
 import { SwipeCard } from "./SwipeCard";
@@ -40,16 +40,7 @@ export function TodoSection({
   }
 
   return (
-    <section className="mb-8" aria-labelledby="your-tasks">
-      <h2
-        id="your-tasks"
-        data-motion="h:your-tasks"
-        className="mb-0.5 scroll-mt-16 text-[13px] font-medium text-muted-foreground"
-      >
-        Your tasks
-      </h2>
-
-      <div className={listClass}>
+    <section className={cn("feed-part", listClass)} aria-label="Your tasks">
       {todos.map((p, idx) => {
         const isExpanded = expandedId === p.id;
         const fromAgent = p.agent.toLowerCase() !== "you";
@@ -62,7 +53,6 @@ export function TodoSection({
           p.message.length > 90 ||
           p.message.includes("\n");
         const meta: Array<React.ReactNode | null | undefined | false> = [
-          !repoFilter && p.repo && withIcon(<ProjectIcon name={p.repo} />, p.repo),
           fromAgent &&
             withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, `from ${p.agent}`),
           p.topic && p.topic !== p.repo && p.topic,
@@ -88,7 +78,7 @@ export function TodoSection({
             onOpenChange={(next) => animateLayout(() => setExpandedId(next ? p.id : null))}
             className={rowClass}
           >
-            <div className="relative grid grid-cols-[2rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2.5">
+            <div className="relative grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-3 px-3 py-3">
               <button
                 type="button"
                 data-done=""
@@ -97,46 +87,41 @@ export function TodoSection({
                   e.stopPropagation();
                   complete(p);
                 }}
-                className="relative z-1 mt-[2px] flex size-[18px] justify-self-center shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative z-1 mt-1 flex size-6 justify-self-center shrink-0 items-center justify-center rounded-full border border-foreground/30 text-transparent transition-[scale,color,background-color,border-color] duration-(--duration-state) ease-(--easing-state) outline-none after:absolute after:-inset-2.5 hover:border-foreground hover:bg-foreground/5 hover:text-foreground/70 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
               >
-                <Check aria-hidden="true" className="size-3 stroke-[2.5]" />
+                <Check aria-hidden="true" className="size-3.5 stroke-[2.5]" />
               </button>
 
+              <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground select-none">
+                <span className="min-w-0 truncate text-[15px] font-medium text-foreground">
+                  {(repoFilter ? null : p.repo) ?? (fromAgent ? p.agent : "You")}
+                </span>
+                <span className="shrink-0">Your task</span>
+                <span className="ml-auto min-w-7 shrink-0 text-right tabular-nums">{timeAgo(p.createdAt)}</span>
+              </div>
               <CollapsibleTrigger
                 data-toggle=""
-                className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+                className="block w-full min-w-0 text-left text-[15px] leading-[22px] text-foreground/90 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
               >
                 <span
-                  className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
+                  className={cn("block", isExpanded ? "wrap-anywhere" : "line-clamp-2 wrap-anywhere")}
                   title={isExpanded ? undefined : plainText(p.message)}
                 >
                   {plainText(p.message)}
                 </span>
               </CollapsibleTrigger>
 
-              <span className="flex items-center gap-3 text-[13px] leading-[22px] text-muted-foreground tabular-nums select-none">
-                {!repoFilter && !isExpanded && p.repo && (
-                  <span className="max-w-36 truncate max-sm:hidden">{p.repo}</span>
-                )}
-                <span className="min-w-7 text-right">{timeAgo(p.createdAt)}</span>
-              </span>
-
-              {isExpanded
-                ? meta.some(Boolean) && (
-                    <div className="pointer-events-none relative col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
-                      <Meta parts={meta} />
-                    </div>
-                  )
-                : !repoFilter &&
-                  p.repo && (
-                    <span className="pointer-events-none col-start-2 truncate text-[13px] leading-5 text-muted-foreground sm:hidden">
-                      {p.repo}
-                    </span>
-                  )}
+              {isExpanded && meta.some(Boolean) && (
+                <div className="pointer-events-none relative flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
+                  <Meta parts={meta} />
+                </div>
+              )}
+              </div>
             </div>
 
             {isExpanded && (
-              <span aria-hidden="true" className="pointer-events-none absolute top-9 bottom-3 left-[27px] w-[2px] rounded-full bg-border" />
+              <span aria-hidden="true" className="pointer-events-none absolute top-11 bottom-3 left-[27px] w-[2px] rounded-full bg-border" />
             )}
             {isExpanded && (
               <CollapsiblePanel>
@@ -200,7 +185,6 @@ export function TodoSection({
           </div>
         );
       })}
-      </div>
     </section>
   );
 }

@@ -27,12 +27,12 @@ That works in any agent with a shell on your tailnet, with nothing to install. T
 
 ## Why
 
-When you run agents across multiple machines, repos, and harnesses, status fragments across terminals and threads. Bodo gives you and your agents one quiet surface:
+When you run agents across multiple machines, repos, and harnesses, status fragments across terminals and threads. Bodo gives you and your agents one quiet feed, with questions first:
 
 - **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons). Answer inline from desktop or phone, or swipe left to defer to Tasks.
 - **Your tasks** — Silent `state="todo"` list for slower manual follow-ups that shouldn't buzz your phone. Swipe right or check off when done to notify the waiting agent.
 - **Running** — A count at the top that opens the list: live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
-- **Finished** — Only what finished since you last looked, live over SSE. Failed runs stay until they are dealt with, and **Activity** at the bottom keeps the full log.
+- **Finished** — Only what finished since you last looked, live over SSE. Failed runs stay until they are dealt with, and **Activity** keeps the full log.
 - **Alerts** — Turn them on in **Connect** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`bodo watch --for`), or `GET /api/inbox`.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.

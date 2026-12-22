@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { cn } from "cn";
 import { ArrowUpRight } from "lucide-react";
 import { RexTarget } from "./RexTarget";
 import type { AgentPresence, T3Thread } from "../../shared/types";
@@ -29,7 +30,6 @@ interface NowSectionProps {
   repoFilter: string | null;
   /** The whole list. Closed, only what failed shows. */
   open: boolean;
-  onHide?: () => void;
   onRefresh: () => void;
 }
 
@@ -72,12 +72,13 @@ function latestUpdate(t: T3Thread): string | null {
   return looksLikePrompt(said) || looksLikeLog(said) ? t.title : said;
 }
 
-/** Running goes without saying in a list of active agents. */
-function threadStatus(t: T3Thread): RowStatus | null {
+const RUNNING: RowStatus = { tone: "neutral", label: "Running" };
+
+function threadStatus(t: T3Thread): RowStatus {
   if (t.runStatus === "waiting" || t.pendingRequests.length > 0) {
     return { tone: "warn", label: "Waiting" };
   }
-  if (isActiveT3Status(t.runStatus)) return null;
+  if (isActiveT3Status(t.runStatus)) return RUNNING;
   if (isFailedT3Status(t.runStatus)) return { tone: "danger", label: "Failed" };
   return { tone: "neutral", label: t.runStatus === "completed" ? "Finished" : t.runStatus === "idle" ? "Idle" : `${t.runStatus[0]!.toUpperCase()}${t.runStatus.slice(1)}` };
 }
@@ -88,7 +89,6 @@ export function NowSection({
   multiHost,
   repoFilter,
   open,
-  onHide,
   onRefresh,
 }: NowSectionProps) {
   const animateLayout = useAnimateLayout();
@@ -286,7 +286,7 @@ export function NowSection({
     return renderRow({
       key: a.key,
       motionId: agentMotionId(a),
-      status: working ? null : { tone: "neutral", label: a.quiet ? "Quiet" : "Answered" },
+      status: working ? RUNNING : { tone: "neutral", label: a.quiet ? "Quiet" : "Answered" },
       name: (repoFilter ? null : a.repo) ?? a.agent,
       avatar: repoFilter || !a.repo ? <AgentAvatar agent={a.agent} provider={a.provider} /> : undefined,
       title: a.agent,
@@ -431,32 +431,20 @@ export function NowSection({
   if (rows.length === 0) return postPage;
 
   return (
-    <section className="mb-8" aria-labelledby="in-progress">
+    <section id="in-progress" className={cn("feed-part scroll-mt-16", listClass)} aria-label={open ? "Active agents" : "Failed"}>
       {postPage}
-      <div data-motion={open ? "h:in-progress" : "h:failed"} className="mb-0.5 flex items-center justify-between">
-        <h2 id="in-progress" className="scroll-mt-16 text-[13px] font-medium text-muted-foreground">
-          {open ? "Active agents" : "Failed"}
-        </h2>
-        {open && onHide && (
-          <Button variant="ghost" size="xs" className="-mr-2 text-muted-foreground" onClick={onHide}>
-            Hide
-          </Button>
-        )}
-      </div>
-      <div className={listClass}>
         {rows.map((r, idx) => (
           <React.Fragment key={r.key}>
             {idx > 0 && <RowDivider />}
             {render(r).row}
           </React.Fragment>
         ))}
-      </div>
       {open && (hiddenCount > 0 || showAll) && (
         <Button
           variant="ghost"
           size="sm"
           data-motion="more-agents"
-          className="mt-1 -ml-2.5 text-muted-foreground"
+          className="mb-1 ml-11.5 text-muted-foreground"
           onClick={() => animateLayout(() => setShowAll((v) => !v))}
         >
           {showAll ? "Show fewer" : `Show ${hiddenCount} more`}

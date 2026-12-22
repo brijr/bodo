@@ -30,7 +30,7 @@ import { buttonVariants } from "@/components/ui/button"
 // the ones behind peek out of a collapsed one. --toast-direction points from
 // the window's edge into the page.
 const toastRegionClassName =
-  "group/toast-region mx-4 mt-4 mb-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] h-(--toast-front-height) w-89 max-w-[calc(100%-2rem)] overflow-visible border-0 bg-transparent p-0 text-foreground [--toast-direction:-1] [--toast-gap:--spacing(3)] data-expanded:h-[calc(var(--toast-stack-height)+(var(--toast-count)-1)*var(--toast-gap))] data-[align=center]:mx-0 data-[side=top]:[--toast-direction:1]"
+  "group/toast-region mx-4 mt-4 mb-[calc(1rem+max(env(safe-area-inset-bottom,0px)+var(--bodo-tab-bar),var(--kb-inset,0px)))] h-(--toast-front-height) w-89 max-w-[calc(100%-2rem)] overflow-visible border-0 bg-transparent p-0 text-foreground [--toast-direction:-1] [--toast-gap:--spacing(3)] data-expanded:h-[calc(var(--toast-stack-height)+(var(--toast-count)-1)*var(--toast-gap))] data-[align=center]:mx-0 data-[side=top]:[--toast-direction:1]"
 
 /** A styled toast from the data passed to `toast()`. */
 function renderToast(item: ToastData<React.ReactNode>) {

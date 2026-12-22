@@ -1,10 +1,14 @@
 import React, { useState } from "react";
+import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import type { Post } from "../../shared/types";
 import { errorText, nudge } from "../api";
 import { timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { copyToClipboard, plainText } from "./Markdown";
+import { ProjectAvatar } from "./Icons";
+import { RowDivider, listClass } from "./Row";
+import { AgentAvatar } from "./Thread";
 import { Button } from "./ui/button";
 
 interface UndeliveredAnswersProps {
@@ -36,17 +40,21 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
   }
 
   return (
-    <section className="mb-8 flex flex-col gap-5" aria-label="Answers not delivered">
-      {posts.map((p) => {
+    <section className={cn("feed-part", listClass)} aria-label="Answers not delivered">
+      {posts.map((p, i) => {
         const answer = p.replies.findLast((r) => r.source === "human")?.message;
         return (
-          <div key={p.id} data-motion={`p:${p.id}`} data-nav-item="" tabIndex={-1} className="scroll-my-16 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <div className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
-              <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-warning" />
-              <span className="min-w-0 flex-1 truncate">{p.repo ?? p.agent}</span>
-              <span className="shrink-0 tabular-nums">{timeAgo(p.resolvedAt ?? p.createdAt)}</span>
+          <React.Fragment key={p.id}>
+          {i > 0 && <RowDivider />}
+          <div data-motion={`p:${p.id}`} data-nav-item="" tabIndex={-1} className="grid scroll-mb-20 grid-cols-[2rem_minmax(0,1fr)] gap-x-3 rounded-lg p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {p.repo ? <ProjectAvatar name={p.repo} /> : <AgentAvatar agent={p.agent} provider={p.provider} />}
+            <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[13px] leading-[22px] text-muted-foreground">
+              <span className="min-w-0 truncate text-[15px] font-medium text-foreground">{p.repo ?? p.agent}</span>
+              <span className="shrink-0 font-medium text-warning">Not delivered</span>
+              <span className="ml-auto shrink-0 tabular-nums">{timeAgo(p.resolvedAt ?? p.createdAt)}</span>
             </div>
-            <p className="mt-1 text-[15px] leading-[22px] font-medium text-foreground wrap-anywhere">
+            <p className="text-[15px] leading-[22px] text-foreground wrap-anywhere">
               {`${p.agent} didn’t get your answer${answer ? `: “${plainText(answer)}”` : ""}`}
             </p>
             <p className="text-[15px] leading-[22px] text-muted-foreground text-pretty">{plainText(p.message)}</p>
@@ -81,7 +89,9 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
                 {errors[p.id]}
               </p>
             )}
+            </div>
           </div>
+          </React.Fragment>
         );
       })}
     </section>
