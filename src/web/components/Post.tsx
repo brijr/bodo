@@ -53,7 +53,8 @@ export function PostHeader({ name, status, time, isNew, note, className, childre
           {time}
         </span>
       )}
-      {note && <span className="min-w-0 truncate">{note}</span>}
+      {/* The name is cut short last */}
+      {note && <span className="min-w-12 shrink-[20] truncate">{note}</span>}
       {children && <span className="ml-auto flex shrink-0 items-center gap-2">{children}</span>}
     </div>
   );

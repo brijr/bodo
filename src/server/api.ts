@@ -17,10 +17,10 @@ import { normalizeHookEvents } from "./db";
 import type { BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
-import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints } from "./mcp";
+import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
-import { hookInput, postInput, replyInput, validate } from "./validate";
+import { authorInput, hookInput, postInput, replyInput, validate } from "./validate";
 import { validateWebhookUrl } from "./webhook";
 
 function json(data: unknown, status = 200): Response {
@@ -66,6 +66,12 @@ async function describeCaller(req: Request, peer: () => Promise<Peer | null>): P
   const host = p?.name || (writtenInBrowser(req) ? "local" : "");
   const client = shortClient(req.headers.get("user-agent"));
   return [host, client].filter(Boolean).join(" · ");
+}
+
+/** The name an agent gives itself. "you" is the human, and only the board itself can say that. */
+function agentName(raw: unknown): string | null {
+  const name = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  return name && name.toLowerCase() !== "you" ? name : null;
 }
 
 async function readJson<T>(req: Request): Promise<T | null> {
@@ -175,7 +181,10 @@ export async function handleApiRequest(
     }
     const seen = pickedUpByRead(hub, opts, scope);
     const summary = formatStateSummary(hub, opts, scope);
-    if (!fromBrowser(req)) hub.pickedUp(seen);
+    if (!fromBrowser(req)) {
+      hub.pickedUp(seen);
+      sawResultsByRead(hub, opts, scope);
+    }
     return new Response(summary + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
@@ -195,16 +204,18 @@ export async function handleApiRequest(
     const ackParam = q("ack");
     const shouldAck = ackParam !== "false" && ackParam !== "0" && !fromBrowser(req);
     const answered = hub.db.listAnsweredPosts(target, { repo, host, rexBlock, policy: scope?.policy });
+    // One that is taken is under way, not waiting
     const handoffs = hub.db
-      .listPosts({ forTarget: target, since, limit: 10, policy: scope?.policy })
-      .filter((p) => !p.resolvedAt);
+      .listDirected(target, { since, policy: scope?.policy })
+      .filter((p) => !p.resolvedAt && p.handoff?.status !== "taken");
 
     if (answered.length === 0 && handoffs.length === 0) {
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     }
 
-    if (shouldAck && answered.length > 0) {
-      hub.pickedUp(answered.map((p) => p.id));
+    if (shouldAck) {
+      if (answered.length > 0) hub.pickedUp(answered.map((p) => p.id));
+      sawResultsByRead(hub, { for: target, since }, scope);
     }
 
     const wantsJson =
@@ -488,9 +499,10 @@ export async function handleApiRequest(
       rexBlock: input.rexBlock,
       policy: scope?.policy,
     });
-    const post = hub.createPost({ ...input, source: input.source || "http" });
+    const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human });
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
+    if (wake) hints.unshift(wake);
     if (post.replies.some((r) => r.author === ALWAYS_AUTHOR)) {
       hints.unshift("Already answered: the human always says yes to this kind of question here. See `replies`.");
     }
@@ -600,9 +612,29 @@ export async function handleApiRequest(
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
     }
     const browser = !scope && writtenInBrowser(req);
-    const post = hub.resolvePost(postId, browser ? "you" : null, browser);
+    const body = await readJson<{ author?: unknown }>(req);
+    const post = hub.resolvePost(postId, browser ? "you" : agentName(body?.author), browser);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
+  }
+
+  const takeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/take$/);
+  if (takeMatch && req.method === "POST") {
+    const postId = decodeURIComponent(takeMatch[1]!);
+    const checked = validate(await readJson(req), authorInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const author = agentName(checked.value.author);
+    if (!author) return badRequest("Body: `author` must be your agent name.");
+    const existing = hub.db.getPost(postId);
+    if (!existing || (scope && !scope.policy.allowsPost(existing))) return json({ error: "Post not found" }, 404);
+    const res = hub.takeHandoff(postId, author);
+    if (!res) return json({ error: "This post is not a handoff, so there is nothing to take." }, 409);
+    const { status, by } = res.post.handoff!;
+    // Asking again for one you have is fine
+    if (!res.won && !(status === "taken" && by?.toLowerCase() === author.toLowerCase())) {
+      return json({ error: `Leave this one: it is already ${status}${by ? ` by ${by}` : ""}.`, post: res.post }, 409);
+    }
+    return json(res.post);
   }
 
   const todoMatch = pathname.match(/^\/api\/posts\/([^/]+)\/todo$/);

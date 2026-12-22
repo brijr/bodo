@@ -14,6 +14,8 @@ export interface MaintenanceOptions {
 export interface MaintenanceResult {
   backupCreated: string | null;
   backupsPruned: number;
+  /** Pictures copied beside the backups for the first time. */
+  imagesBackedUp: number;
   imagesPruned: number;
   pushLogsPruned: number;
 }
@@ -51,6 +53,7 @@ export function runDailyMaintenance(db: BoardDb, opts: MaintenanceOptions): Main
 
   let backupCreated: string | null = null;
   let backupsPruned = 0;
+  let imagesBackedUp = 0;
 
   if (isRealDbPath(opts.dbPath)) {
     const backupDir = opts.backupDir ?? path.join(path.dirname(opts.dbPath), "backups");
@@ -72,6 +75,9 @@ export function runDailyMaintenance(db: BoardDb, opts: MaintenanceOptions): Main
         backupsPruned++;
       }
     }
+
+    // After the database, so every picture it names is here, and before any are pruned
+    imagesBackedUp = db.backUpImagesTo(path.join(backupDir, "images"), keepDailyBackups, now);
   }
 
   const imagesPruned = db.pruneOldImages(imageRetentionDays, 24, now);
@@ -80,6 +86,7 @@ export function runDailyMaintenance(db: BoardDb, opts: MaintenanceOptions): Main
   return {
     backupCreated,
     backupsPruned,
+    imagesBackedUp,
     imagesPruned,
     pushLogsPruned,
   };

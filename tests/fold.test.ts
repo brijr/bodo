@@ -7,7 +7,7 @@ const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
   id: `p${n++}`, createdAt: "", agent: "claude", source: "mcp", host: "studio", repo: "shop", branch: "main",
   topic: null, to: null, state, message: "", details: null, threadId: null, choices: [], multiSelect: false, recommended: null,
   images: [], actionUrl: null, touches: [], expiresAt: null, resolvedBy: null,
-  resolvedAt: null, pickup: null, nudgedAt: null, replies: [], ...extra,
+  resolvedAt: null, pickup: null, nudgedAt: null, handoff: null, replies: [], ...extra,
 });
 /** Rows left over, and what is in each Done. */
 const fold = (posts: Post[], keep?: (p: Post) => boolean) => {

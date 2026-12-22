@@ -7,7 +7,7 @@ import type { Post } from "../../shared/types";
 import { errorText, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats, isAutoAnswered } from "../fold";
 import { useDrafts, useIsPhone } from "../hooks";
-import { dayLabel, linkLabel, timeAgo } from "../utils";
+import { dayLabel, handoffLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
@@ -190,7 +190,7 @@ export function StreamSection({
       minute: "2-digit",
     });
     const meta = [
-      p.to && `for ${p.to}`,
+      handoffLabel(p, true),
       p.topic,
       p.branch,
       p.host,
@@ -268,6 +268,7 @@ export function StreamSection({
           status={shownState}
           time={timeAgo(p.createdAt)}
           isNew={isNew}
+          note={handoffLabel(p)}
           text={plainText(p.message)}
           extra={p.images.length > 0 && <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />}
           answer={said ? { text: said.message, always: said.author === ALWAYS_AUTHOR } : null}

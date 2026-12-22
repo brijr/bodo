@@ -536,7 +536,7 @@ export function isDirectHumanMessage(msg: T3UserMessageMeta): boolean {
   if (msg.senderThreadId || msg.hasNotification || msg.hasDelegated || msg.hasScheduled) return false;
   const text = typeof msg.text === "string" ? msg.text.trim() : "";
   if (
-    /^(\[Bodo reply\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
+    /^(\[Bodo\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
       text
     )
   ) {

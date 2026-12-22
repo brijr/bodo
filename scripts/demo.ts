@@ -36,6 +36,9 @@ type DemoPost = Omit<CreatePostInput, "source" | "host" | "images"> & {
   /** Minutes since the human answered. */
   answered?: number;
   pickedUp?: boolean;
+  /** Minutes since the agent it is for took it, or finished it. */
+  taken?: number;
+  finished?: number;
 };
 type DemoThread = Partial<T3Thread> & { title: string; age: number };
 
@@ -57,7 +60,9 @@ const history: DemoPost[] = [
   { agent: "claude", repo: "storefront", state: "working", age: 21, message: "Review comments on PR #132 are fixed, waiting for checks" },
   { agent: "claude", repo: "storefront", state: "working", age: 52, message: "Starting the saved-cards page" },
   { agent: "codex", repo: "ops", state: "done", age: 33, message: "Scheduled production check: no change. Ledger updated." },
-  { agent: "codex", repo: "api", state: "note", to: "claude", age: 44, message: LONG_NOTE },
+  { agent: "docs-lead", repo: "docs", state: "note", to: "release-lead", age: 27, message: "The 2.0 notes are drafted. Can you check the upgrade steps before I publish?" },
+  { agent: "codex", repo: "api", state: "note", to: "uploads-agent", age: 44, taken: 41, message: LONG_NOTE },
+  { agent: "release-lead", repo: "mobile", state: "note", to: "qa-agent", age: 96, taken: 95, finished: 70, message: "Try the new sign-in on an older iPhone before the rollout.", replies: [{ author: "qa-agent", message: "Works on iOS 16 and 17. Passkeys fall back to a code, as expected." }] },
   { agent: "claude", repo: "api", state: "done", branch: "fix/cache-key", age: 62, message: "**Root cause:** stale cache key in `getUser()`. Fixed, with a regression test." },
   { agent: "claude", repo: "api", state: "working", branch: "fix/cache-key", age: 130, message: "Looking into stale profiles after a rename" },
   { agent: "antigravity", repo: "docs", state: "done", age: 74, message: "Published the CLI quickstart and updated `/llms.txt`." },
@@ -200,12 +205,13 @@ function startScenario(s: Scenario, port: number): string {
 
   const activeAges = new Map<string, number>();
 
-  for (const { age, replies, answered, pickedUp, shots, ...post } of s.posts.toReversed()) {
+  for (const { age, replies, answered, pickedUp, taken, finished, shots, ...post } of s.posts.toReversed()) {
     const images = (shots ?? []).map((make) => {
       const bytes = make();
       return hub.db.saveImage(bytes, sniffImage(bytes)!).id;
     });
-    const { id } = hub.createPost({ host: "studio", ...post, images, source: "mcp" });
+    // Straight into the database: a handoff here must not look for a real agent to wake
+    const { id } = hub.db.createPost({ host: "studio", ...post, images, source: "mcp" }, "studio");
     for (const r of replies ?? []) {
       hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human });
     }
@@ -216,6 +222,11 @@ function startScenario(s: Scenario, port: number): string {
       // It is a thread that stopped, or an agent that went elsewhere
       sql.query("DELETE FROM presence WHERE post_id = ?1").run(id);
     } else if (post.state !== "done" && age < 45) activeAges.set(id, age);
+    if (post.to) sql.query("UPDATE posts SET woken_at = ?1 WHERE id = ?2").run(ago(age), id);
+    if (taken !== undefined) sql.query("UPDATE posts SET taken_at = ?1, taken_by = to_target WHERE id = ?2").run(ago(taken), id);
+    if (finished !== undefined) {
+      sql.query("UPDATE posts SET resolved_at = ?1, resolved_by = to_target WHERE id = ?2").run(ago(finished), id);
+    }
     sql.query("UPDATE posts SET created_at = ?1 WHERE id = ?2").run(ago(age), id);
     sql.query("UPDATE presence SET updated_at = ?1 WHERE post_id = ?2").run(ago(age), id);
   }

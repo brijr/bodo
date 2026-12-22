@@ -35,6 +35,7 @@ function makePost(id: string, overrides: Partial<Post> = {}): Post {
     touches: [],
     expiresAt: null,
     resolvedBy: null,
+    handoff: null,
     replies: [],
     ...overrides,
   };

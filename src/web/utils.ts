@@ -1,3 +1,4 @@
+import type { Post } from "../shared/types";
 import type { AlwaysKind } from "../shared/always";
 /** "merges in ui": what a standing yes covers. */
 export function alwaysLabel(kind: AlwaysKind, repo: string): string {
@@ -73,6 +74,19 @@ export function writeStored(key: string, value: string): void {
 export function ago(iso: string): string {
   const t = timeAgo(iso);
   return !t ? "" : t === "now" ? "just now" : `${t} ago`;
+}
+
+/** Where something left for an agent has got to, the status first: a few words in a list, more once it is open. */
+export function handoffLabel(p: Pick<Post, "to" | "handoff">, full = false): string | null {
+  if (!p.to) return null;
+  const who = `for ${p.to}`;
+  if (!p.handoff) return who;
+  const { status, by, at, wokenAt } = p.handoff;
+  if (status === "open") return `open ${who}${full && wokenAt ? `, woken ${ago(wokenAt)}` : ""}`;
+  if (!by) return `${status} ${who}`;
+  const label = `${status} by ${by}`;
+  if (!full) return label;
+  return `${by.toLowerCase() === p.to.toLowerCase() ? "" : `${who}, `}${label} ${ago(at)}`;
 }
 
 export function dayLabel(iso: string): string {

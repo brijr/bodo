@@ -36,6 +36,8 @@ interface FeedRowProps {
   status?: RowStatus | null;
   time: string;
   isNew?: boolean;
+  /** A few quiet words after the time. */
+  note?: string | null;
   text: string;
   /** Lines of text before it is cut short. */
   lines?: 2 | 3;
@@ -62,6 +64,7 @@ export function FeedRow({
   status,
   time,
   isNew,
+  note,
   text,
   lines = 3,
   extra,
@@ -96,7 +99,7 @@ export function FeedRow({
           {(open || said) && <ThreadLine className={cn("mt-1.5", said && "rounded-b-none")} />}
         </div>
         <div className={cn("pointer-events-none relative min-w-0", open ? "pb-4" : said ? "pb-2" : "pb-3")}>
-          <PostHeader name={name} status={status} time={time} isNew={isNew} />
+          <PostHeader name={name} status={status} time={time} isNew={isNew} note={!open && note} />
           {open ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
               {meta}

@@ -547,8 +547,9 @@ export function ComposerModal({
                           (h) => h.agent.toLowerCase() === target && h.events.includes("handoff")
                         )
                       : undefined;
-                    return match ? (
-                      <FieldDescription>Wakes @{match.agent} via webhook.</FieldDescription>
+                    if (match) return <FieldDescription>Wakes @{match.agent} via webhook.</FieldDescription>;
+                    return target ? (
+                      <FieldDescription>Wakes that agent if it has posted from T3 lately.</FieldDescription>
                     ) : null;
                   })()}
                 </Field>

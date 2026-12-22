@@ -504,7 +504,8 @@ export async function runReply(opts: {
       message: opts.message,
       author: opts.author || process.env.USER || "cli",
       source: "cli",
-      resolve: !opts.keepOpen,
+      // Left out, it closes a question but not a handoff
+      resolve: opts.keepOpen ? false : undefined,
     }),
   });
   if (!res.ok) {
@@ -514,10 +515,27 @@ export async function runReply(opts: {
   console.log(`${ansi.cyan("↳")} Replied to ${ansi.dim(opts.postId)}`);
 }
 
-export async function runResolve(opts: { postId: string; url?: string }): Promise<void> {
+export async function runTake(opts: { postId: string; author?: string; url?: string }): Promise<void> {
+  const hubUrl = resolveHubUrl(opts.url);
+  const res = await safeFetch(`${hubUrl}/api/posts/${encodeURIComponent(opts.postId)}/take`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ author: opts.author || process.env.USER || "cli" }),
+  });
+  if (!res.ok) {
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    console.error(error ?? `Failed to take it (${res.status})`);
+    process.exit(1);
+  }
+  console.log(`${ansi.green("✓")} Took ${ansi.dim(opts.postId)}`);
+}
+
+export async function runResolve(opts: { postId: string; author?: string; url?: string }): Promise<void> {
   const hubUrl = resolveHubUrl(opts.url);
   const res = await safeFetch(`${hubUrl}/api/posts/${encodeURIComponent(opts.postId)}/resolve`, {
     method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ author: opts.author }),
   });
   if (!res.ok) {
     console.error(`Failed to resolve (${res.status}): ${await res.text()}`);

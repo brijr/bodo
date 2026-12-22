@@ -162,6 +162,9 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const webDir = opts.webDir ?? DEFAULT_WEB_DIR;
   const dbPath = opts.dbPath ?? defaultDbPath();
   const db = new BoardDb(dbPath);
+  const { moved, stayed } = db.moveImagesToFiles();
+  if (moved > 0) console.log(`Moved ${moved} pictures out of the database into files.`);
+  if (stayed.length > 0) console.error(`Left ${stayed.length} pictures in the database: ${stayed.join(", ")}`);
   const boardUrl = opts.boardUrl || `http://127.0.0.1:${port}`;
   const maintenance =
     dbPath !== ":memory:" && opts.maintenance !== false
@@ -191,6 +194,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     const scopeHost = cfg.hostname ?? "127.0.0.1";
     const initialUrl = (cfg.url || "").trim().replace(/\/$/, "") || `http://127.0.0.1:${cfg.port}`;
     const scope = createScopeContext(cfg, initialUrl);
+    hub.addScope(scope);
     const scopedServer = Bun.serve({
       port: cfg.port,
       hostname: scopeHost,

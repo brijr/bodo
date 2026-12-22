@@ -9,6 +9,7 @@ import type {
   CreatePostInput,
   CreateReplyInput,
   Decision,
+  Handoff,
   HookEvent,
   Post,
   PostImage,
@@ -17,6 +18,8 @@ import type {
   T3NodeSyncPayload,
   WorkState,
 } from "../shared/types";
+import type { AgentSession } from "./handoffs";
+import { ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
 import type { ScopePolicy } from "./scope";
 import { validateWebhookUrl } from "./webhook";
@@ -91,12 +94,38 @@ function scopePostSql(
   };
 }
 
+/** Something left for an agent to take on. A post in any other state is about its own author's work. */
+const IS_HANDOFF = `(state = 'note' AND to_target IS NOT NULL)`;
+/** A handoff nobody finishes closes by itself after this long. */
+const HANDOFF_DAYS = 14;
+
+const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3_600_000).toISOString();
+
+function handoffOf(row: Record<string, unknown>): Handoff | null {
+  if (row.state !== "note" || !row.to_target) return null;
+  const text = (value: unknown) => (value ? String(value) : null);
+  const wokenAt = text(row.woken_at);
+  if (row.resolved_at) {
+    const by = text(row.resolved_by);
+    return by === "expired"
+      ? { status: "expired", by: null, at: String(row.resolved_at), wokenAt }
+      : { status: "done", by, at: String(row.resolved_at), wokenAt };
+  }
+  if (row.taken_at) return { status: "taken", by: text(row.taken_by), at: String(row.taken_at), wokenAt };
+  // From before this was recorded
+  if (row.taken_at === "") return null;
+  return { status: "open", by: null, at: String(row.created_at), wokenAt };
+}
+
 export class BoardDb {
   readonly db: Database;
+  /** Where pictures are kept. A board in memory has no folder and keeps them in the database. */
+  private readonly imageFiles: ImageFiles | null = null;
 
   constructor(dbPath = defaultDbPath()) {
     if (dbPath !== ":memory:") {
       mkdirSync(path.dirname(dbPath), { recursive: true });
+      this.imageFiles = new ImageFiles(path.join(path.dirname(dbPath), "images"));
     }
     this.db = new Database(dbPath, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
@@ -138,6 +167,7 @@ export class BoardDb {
         mime TEXT NOT NULL,
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
+        -- Empty when the picture is a file in the images folder
         data BLOB NOT NULL
       );
       CREATE TABLE IF NOT EXISTS image_scopes (
@@ -259,6 +289,12 @@ export class BoardDb {
       // Nobody recorded who saw these answers; '' means unknown
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
+      `ALTER TABLE posts ADD COLUMN taken_by TEXT;`,
+      `ALTER TABLE posts ADD COLUMN woken_at TEXT;`,
+      // Nobody recorded what became of these either, so old ones don't all come back as open
+      `ALTER TABLE posts ADD COLUMN taken_at TEXT;
+       UPDATE posts SET taken_at = ''
+       WHERE to_target IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 days');`,
     ]) {
       try {
         this.db.exec(sql);
@@ -321,7 +357,8 @@ export class BoardDb {
                AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
                AND lower(scope) = ?5
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
-               AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)`
+               AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
+               AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )
           .run(agent, replaceKey, rexBlock, host, scope);
       } else {
@@ -331,7 +368,8 @@ export class BoardDb {
              WHERE lower(agent) = lower(?1) AND replace_key = ?2
                AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
-               AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)`
+               AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
+               AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )
           .run(agent, replaceKey, rexBlock, host);
       }
@@ -501,6 +539,7 @@ export class BoardDb {
       pickup: null,
       nudgedAt: null,
       scope,
+      handoff: state === "note" && to ? { status: "open", by: null, at: createdAt, wokenAt: null } : null,
       replies: [],
     };
   }
@@ -883,6 +922,153 @@ export class BoardDb {
     return opts?.policy ? posts.filter((p) => opts.policy!.allowsPost(p)) : posts;
   }
 
+  /**
+   * What is waiting for an agent: notes left for it until they are done, results until it has seen
+   * them, and questions sent its way, with the answer for a day after.
+   */
+  listDirected(agent: string, opts: { since?: string; limit?: number; policy?: ScopePolicy } = {}): Post[] {
+    return this.queryPosts(
+      `lower(to_target) = lower(?) AND (? IS NULL OR created_at > ?)
+       AND CASE state
+         WHEN 'note' THEN resolved_at IS NULL AND taken_at IS NOT ''
+         WHEN 'done' THEN resolved_at IS NULL AND taken_at IS NULL AND created_at > ?
+         WHEN 'working' THEN created_at > ?
+         ELSE resolved_at IS NULL OR resolved_at > ? END`,
+      [agent.replace(/^@/, ""), opts.since ?? null, opts.since ?? null, daysAgo(7), daysAgo(1), daysAgo(1)],
+      `created_at DESC, rowid DESC`,
+      opts.limit ?? 10,
+      opts.policy
+    );
+  }
+
+  /** Notes agents left for each other: unfinished first, then those finished in the last day. */
+  listHandoffs(opts: { from?: string; repo?: string; limit?: number; policy?: ScopePolicy } = {}): Post[] {
+    const from = opts.from?.replace(/^@/, "") ?? null;
+    const repo = normalizeRepo(opts.repo);
+    return this.queryPosts(
+      `${IS_HANDOFF} AND taken_at IS NOT '' AND (resolved_at IS NULL OR resolved_at > ?)
+       AND (? IS NULL OR lower(agent) = lower(?)) AND (? IS NULL OR lower(repo) = lower(?))`,
+      [daysAgo(1), from, from, repo, repo],
+      `resolved_at IS NOT NULL, created_at DESC, rowid DESC`,
+      opts.limit ?? 10,
+      opts.policy
+    );
+  }
+
+  private queryPosts(
+    where: string,
+    params: (string | null)[],
+    order: string,
+    limit: number,
+    policy?: ScopePolicy
+  ): Post[] {
+    const scoped = policy ? scopePostSql(policy) : null;
+    const rows = this.db
+      .query(`SELECT * FROM posts WHERE ${where} ${scoped ? `AND ${scoped.clause}` : ""} ORDER BY ${order} LIMIT ?`)
+      .all(...params, ...(scoped ? scoped.params : []), limit) as Record<string, unknown>[];
+    const replies = this.listRepliesForPosts(rows.map((r) => String(r.id)));
+    const posts = rows.map((r) => this.mapPost(r, replies.get(String(r.id)) || []));
+    return policy ? posts.filter((p) => policy.allowsPost(p)) : posts;
+  }
+
+  /** Marks a handoff as somebody's. `won` is false when it was already taken or closed. */
+  takeHandoff(postId: string, by: string): { post: Post; won: boolean } | null {
+    const { changes } = this.db
+      .query(
+        `UPDATE posts SET taken_at = ?1, taken_by = ?2
+         WHERE id = ?3 AND ${IS_HANDOFF} AND resolved_at IS NULL AND (taken_at IS NULL OR taken_at = '')`
+      )
+      .run(new Date().toISOString(), by.trim().slice(0, 80), postId);
+    const post = this.getPost(postId);
+    return post?.handoff ? { post, won: changes > 0 } : null;
+  }
+
+  /** The agent a post is for was told about it. A result needs nothing more than that. */
+  markWoken(postId: string): void {
+    const now = new Date().toISOString();
+    this.db.query(`UPDATE posts SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
+    this.markResultsSeen([postId]);
+  }
+
+  /** Records that the agent a finished update was for has seen it. */
+  markResultsSeen(postIds: string[]): void {
+    if (postIds.length === 0) return;
+    this.db
+      .query(
+        `UPDATE posts SET taken_at = ?1
+         WHERE id IN (SELECT value FROM json_each(?2))
+           AND state = 'done' AND to_target IS NOT NULL AND taken_at IS NULL`
+      )
+      .run(new Date().toISOString(), JSON.stringify(postIds));
+  }
+
+  /** T3 threads an agent has posted from since `since`, the latest first. */
+  listAgentSessions(agent: string, since: string): AgentSession[] {
+    const rows = this.db
+      .query(
+        `SELECT thread_id, host, repo, scope, max(created_at) AS last_at,
+                (SELECT min(q.created_at) FROM posts q
+                 WHERE q.thread_id = p.thread_id AND lower(q.agent) = lower(p.agent)) AS first_at
+         FROM posts p
+         WHERE lower(agent) = lower(?1) AND thread_id IS NOT NULL AND created_at > ?2
+         GROUP BY thread_id ORDER BY last_at DESC`
+      )
+      .all(agent, since) as Array<Record<string, string | null>>;
+    return rows.map((r) => ({
+      threadId: r.thread_id!,
+      host: r.host!,
+      repo: r.repo,
+      scope: r.scope,
+      firstAt: r.first_at!,
+      lastAt: r.last_at!,
+    }));
+  }
+
+  /** Where an agent last posted from. Its older T3 threads say nothing once it has moved elsewhere. */
+  lastPostedFrom(agent: string): "t3" | "rex" | "elsewhere" | null {
+    const row = this.db
+      .query(
+        `SELECT thread_id, rex_block FROM posts WHERE lower(agent) = lower(?1) ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(agent) as { thread_id: string | null; rex_block: string | null } | null;
+    if (!row) return null;
+    return row.rex_block ? "rex" : row.thread_id ? "t3" : "elsewhere";
+  }
+
+  /** Who has posted from a T3 thread since `since`, the latest first, and how often. */
+  listThreadAgents(threadId: string, since: string): { agent: string; posts: number }[] {
+    return this.db
+      .query(
+        `SELECT agent, count(*) AS posts FROM posts WHERE thread_id = ?1 AND created_at > ?2
+         GROUP BY lower(agent) ORDER BY max(created_at) DESC, max(rowid) DESC`
+      )
+      .all(threadId, since) as { agent: string; posts: number }[];
+  }
+
+  /** How many notes and results `from` left for `to` since `since`. */
+  countDirected(from: string, to: string, since: string): number {
+    const row = this.db
+      .query(
+        `SELECT count(*) AS n FROM posts
+         WHERE lower(agent) = lower(?1) AND lower(to_target) = lower(?2) AND state IN ('note', 'done') AND created_at > ?3`
+      )
+      .get(from, to, since) as { n: number };
+    return row.n;
+  }
+
+  /** Whether a post with this key would replace a handoff still waiting for the same agent. */
+  hasWaitingHandoff(from: string, to: string, replaceKey: string): boolean {
+    return Boolean(
+      this.db
+        .query(
+          `SELECT 1 FROM posts
+           WHERE lower(agent) = lower(?1) AND lower(to_target) = lower(?2) AND replace_key = ?3
+             AND ${IS_HANDOFF} AND resolved_at IS NULL AND taken_at IS NULL LIMIT 1`
+        )
+        .get(from, to, replaceKey)
+    );
+  }
+
   /** Open questions. */
   listUnresolvedAttentionPosts(policy?: ScopePolicy): Post[] {
     const scoped = policy ? scopePostSql(policy) : null;
@@ -948,6 +1134,9 @@ export class BoardDb {
   }
 
   resolvePost(postId: string, by: string | null = null): Post | null {
+    // Whoever finished a handoff first is who finished it
+    const existing = this.getPost(postId);
+    if (existing?.handoff && existing.resolvedAt) return existing;
     const now = new Date().toISOString();
     const res = this.db
       .query(`UPDATE posts SET resolved_at = ?1, resolved_by = ?3 WHERE id = ?2`)
@@ -1002,6 +1191,8 @@ export class BoardDb {
       } else {
         this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.postId);
       }
+    } else if (input.resolve === true && existing.handoff) {
+      this.resolvePost(input.postId, author);
     }
 
     const updated = this.getPost(input.postId)!;
@@ -1353,6 +1544,7 @@ export class BoardDb {
             : "waiting",
       nudgedAt: row.nudged_at ? String(row.nudged_at) : null,
       scope: row.scope ? String(row.scope) : null,
+      handoff: handoffOf(row),
       replies,
     };
   }
@@ -1386,15 +1578,17 @@ export class BoardDb {
     return null;
   }
 
-  /** Closes open questions whose time ran out. Returns whether any did. */
+  /** Closes open questions whose time ran out, and handoffs nobody finished. Returns whether any did. */
   tick(): boolean {
     const now = new Date().toISOString();
     const expired = this.db
       .query(
         `SELECT id FROM posts
-         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL AND expires_at <= ?1`
+         WHERE resolved_at IS NULL
+           AND ((state IN ('needs-you', 'blocked') AND expires_at <= ?1)
+                OR (${IS_HANDOFF} AND taken_at IS NOT '' AND coalesce(taken_at, created_at) <= ?2))`
       )
-      .all(now) as Array<{ id: string }>;
+      .all(now, daysAgo(HANDOFF_DAYS)) as Array<{ id: string }>;
     for (const { id } of expired) this.resolvePost(id, "expired");
     return expired.length > 0;
   }
@@ -1445,12 +1639,14 @@ export class BoardDb {
 
   /** Stores an image, once per picture: the same bytes get the same ID. */
   saveImage(bytes: Uint8Array, info: ImageInfo, scope?: string | null): PostImage {
-    const id = `img_${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 20)}`;
-    this.db
-      .query(
-        `INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
-      )
-      .run(id, new Date().toISOString(), info.mime, info.width, info.height, bytes);
+    const id = imageId(bytes);
+    // The file first: a row must never point to a picture that isn't there
+    this.imageFiles?.write({ id, mime: info.mime }, bytes);
+    const values = [id, new Date().toISOString(), info.mime, info.width, info.height] as const;
+    const insert = (data: string) =>
+      `INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, ${data})`;
+    if (this.imageFiles) this.db.query(insert("x''")).run(...values);
+    else this.db.query(insert("?6")).run(...values, bytes);
     const cleanScope = scope?.trim().toLowerCase() || null;
     if (cleanScope) {
       this.db
@@ -1462,9 +1658,58 @@ export class BoardDb {
 
   getImage(id: string): { mime: string; data: Uint8Array } | null {
     const row = this.db.query(`SELECT mime, data FROM images WHERE id = ?1`).get(id) as
-      | { mime: string; data: Uint8Array }
+      | { mime: string; data: Uint8Array | null }
       | null;
-    return row ?? null;
+    if (!row) return null;
+    const data = row.data?.length ? row.data : this.imageFiles?.read({ id, mime: row.mime });
+    return data ? { mime: row.mime, data } : null;
+  }
+
+  /**
+   * Moves pictures an earlier version kept in the database out to files. A picture leaves the
+   * database only once its file reads back as the same picture, so stopping halfway loses nothing
+   * and the next start carries on. Returns how many moved, and any that had to stay.
+   */
+  moveImagesToFiles(): { moved: number; stayed: string[] } {
+    const files = this.imageFiles;
+    if (!files) return { moved: 0, stayed: [] };
+    const ids = this.db.query(`SELECT id FROM images WHERE length(data) > 0`).all() as Array<{ id: string }>;
+    const stayed: string[] = [];
+    for (const { id } of ids) {
+      const { mime, data } = this.db.query(`SELECT mime, data FROM images WHERE id = ?1`).get(id) as {
+        mime: string;
+        data: Uint8Array;
+      };
+      try {
+        files.write({ id, mime }, data);
+        const saved = files.read({ id, mime });
+        if (!saved || imageId(saved) !== id) throw new Error("the file is not the same picture");
+        this.db.query(`UPDATE images SET data = x'' WHERE id = ?1`).run(id);
+      } catch {
+        stayed.push(id);
+      }
+    }
+    this.reclaimSpace();
+    return { moved: ids.length - stayed.length, stayed };
+  }
+
+  /** Gives disk space back when most of the database file is empty. */
+  private reclaimSpace(): void {
+    const pragma = (name: string) => Number(Object.values(this.db.query(`PRAGMA ${name}`).get() as object)[0]);
+    if (pragma("freelist_count") * 2 < pragma("page_count")) return;
+    try {
+      this.db.exec("VACUUM;");
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // Somebody else is reading it. The space is reused meanwhile, and the next start tries again.
+    }
+  }
+
+  /** Copies pictures to `dir`, for database backups kept `keepDays` to go with. Returns how many were new. */
+  backUpImagesTo(dir: string, keepDays: number, now = new Date()): number {
+    if (!this.imageFiles) return 0;
+    const live = this.db.query(`SELECT id, mime FROM images WHERE length(data) = 0`).all() as StoredImage[];
+    return this.imageFiles.backUpTo(dir, live, keepDays, now);
   }
 
   /** Whether an image was uploaded under `policy` or attached to a post allowed by `policy`. */
@@ -1513,7 +1758,7 @@ export class BoardDb {
     });
   }
 
-  /** Safe online snapshot (WAL-compatible) via VACUUM INTO + atomic rename. */
+  /** Safe online snapshot (WAL-compatible) via VACUUM INTO + atomic rename. Pictures are copied separately. */
   backupTo(destPath: string): void {
     const dir = path.dirname(destPath);
     mkdirSync(dir, { recursive: true });
@@ -1556,21 +1801,16 @@ export class BoardDb {
       }
     }
 
-    if (keepIds.size === 0) {
-      const { changes } = this.db
-        .query(`DELETE FROM images WHERE created_at < ?1`)
-        .run(orphanCutoff);
-      return changes;
-    }
-
-    const { changes } = this.db
+    const pruned = this.db
       .query(
         `DELETE FROM images
          WHERE created_at < ?1
-           AND id NOT IN (SELECT value FROM json_each(?2))`
+           AND id NOT IN (SELECT value FROM json_each(?2))
+         RETURNING id, mime`
       )
-      .run(orphanCutoff, JSON.stringify([...keepIds]));
-    return changes;
+      .all(orphanCutoff, JSON.stringify([...keepIds])) as StoredImage[];
+    for (const image of pruned) this.imageFiles?.remove(image);
+    return pruned.length;
   }
 
   /** Internal server-only lookup for a post's optional per-post webhook callback. */

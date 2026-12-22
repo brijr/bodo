@@ -85,7 +85,20 @@ export interface Post extends RexContext {
   resolvedBy: string | null;
   /** Optional isolation scope (e.g. "cag") when created via a scoped listener. */
   scope?: string | null;
+  /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
+  handoff: Handoff | null;
   replies: Reply[];
+}
+
+/** Where something one agent left for another has got to. */
+export interface Handoff {
+  status: "open" | "taken" | "done" | "expired";
+  /** Who took it, or closed it. */
+  by: string | null;
+  /** When it got there. */
+  at: string;
+  /** When the agent it is for was woken with it. */
+  wokenAt: string | null;
 }
 
 /** A question the human answered: their word on it, for agents to look back on. */

@@ -4,6 +4,7 @@ import {
   runPost,
   runReply,
   runResolve,
+  runTake,
   runSetUrl,
   runTail,
   runWatch,
@@ -83,7 +84,8 @@ function printHelp() {
   console.log(`  ${ansi.bold("bodo post")} "<msg>" [--state ...] [--rex-block <id> --rex-session <label>]`);
   console.log(`  ${ansi.bold("bodo tail")} [-n 20] [--repo X]        Show recent stream updates`);
   console.log(`  ${ansi.bold("bodo reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
-  console.log(`  ${ansi.bold("bodo resolve")} <post-id>              Mark a needs-you/blocked post resolved`);
+  console.log(`  ${ansi.bold("bodo take")} <post-id>                 Take a handoff before starting on it (--author <agent>)`);
+  console.log(`  ${ansi.bold("bodo resolve")} <post-id>              Mark a question answered or a handoff finished`);
   console.log(`  ${ansi.bold("bodo service")} install|uninstall|status|restart`);
   console.log(`  ${ansi.bold("bodo config set-url")} <hub-url>       Save default hub URL`);
   console.log("");
@@ -270,13 +272,23 @@ switch (cmd) {
     break;
   }
 
+  case "take": {
+    const postId = positional[1];
+    if (!postId) {
+      console.error("Usage: bodo take <post-id> [--author <agent>]");
+      process.exit(1);
+    }
+    await runTake({ postId, author: strFlag(flags, "author"), url: strFlag(flags, "url") });
+    break;
+  }
+
   case "resolve": {
     const postId = positional[1];
     if (!postId) {
       console.error("Usage: bodo resolve <post-id>");
       process.exit(1);
     }
-    await runResolve({ postId, url: strFlag(flags, "url") });
+    await runResolve({ postId, author: strFlag(flags, "author"), url: strFlag(flags, "url") });
     break;
   }
 

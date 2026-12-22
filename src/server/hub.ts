@@ -15,6 +15,16 @@ import type {
   WorkState,
 } from "../shared/types";
 import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
+import {
+  currentSession,
+  handoffText,
+  SESSION_DAYS,
+  SHARED_NAME,
+  threadOwner,
+  wakeNote,
+  WAKES_PER_HOUR,
+  type WakeRoute,
+} from "./handoffs";
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
@@ -65,6 +75,16 @@ const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
+/** Tries to wake an agent whose machine doesn't answer, one each time it checks in, for a day. */
+const WAKE_TRIES = 3;
+const WAKE_WITHIN_MS = 24 * 60 * 60 * 1000;
+
+/** Where a post came in, which decides who it speaks for and what it can reach. */
+export interface PostContext {
+  scope?: ScopeContext;
+  /** Written on the primary board itself, so it is the human's word. */
+  byHuman?: boolean;
+}
 
 export class BoardHub {
   readonly rex = new RexWatchers(() => this.broadcastStateAndAlerts());
@@ -75,6 +95,10 @@ export class BoardHub {
   /** Answers about to be delivered, and when the first of them came in. */
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
+  /** Handoffs whose agent couldn't be reached, tried again when its machine checks in. */
+  private unwoken = new Map<string, { host: string; tries: number; send: () => Promise<boolean> }>();
+  /** Scoped boards by name, to tell what an agent on one of them can see. */
+  private scopes = new Map<string, ScopeContext>();
   /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
   private handledFailedDeliveries = new Set<string>();
   /** Monotonic sequence + short in-memory replay buffer for `GET /api/events/agent` `Last-Event-ID`. */
@@ -131,6 +155,10 @@ export class BoardHub {
     if (!normalized || normalized === this.boardUrl) return;
     this.boardUrl = normalized;
     this.emit({ type: "state", data: this.getState() });
+  }
+
+  addScope(scope: ScopeContext): void {
+    this.scopes.set(scope.policy.name, scope);
   }
 
   setLocalT3Refresh(fn: (() => Promise<void>) | null): void {
@@ -733,39 +761,145 @@ export class BoardHub {
     return this.db.getT3Node(host) !== null;
   }
 
-  createPost(input: CreatePostInput): Post {
+  createPost(input: CreatePostInput, ctx: PostContext = {}): Post {
+    return this.createPostFor(input, ctx).post;
+  }
+
+  /** Posts it, wakes the agent it is for, and says whether it could. */
+  createPostFor(input: CreatePostInput, ctx: PostContext = {}): { post: Post; wake: string | null } {
     const fallbackHost = input.source === "mcp" ? "remote" : this.hubHost;
+    const to = input.to?.trim().replace(/^@/, "");
+    // A monitor's next run says the same thing again
+    const repeats = Boolean(
+      to &&
+        input.replaceKey &&
+        (input.state === "done" || this.db.hasWaitingHandoff(input.agent ?? "", to, input.replaceKey.trim()))
+    );
     const post = this.db.createPost(input, fallbackHost);
     this.emit({ type: "post", data: post });
-    if (post.to && post.to.toLowerCase() !== post.agent.toLowerCase()) {
-      const text = [
-        `[Bodo handoff post:${post.id}] ${post.agent} sent you a ${post.state} on Bodo.`,
-        post.message,
-        ...(post.details ? [post.details] : []),
-      ].join("\n\n");
-      this.emitAgentEvent({
-        event: "handoff",
-        agent: post.to,
-        postId: post.id,
-        createdAt: post.createdAt,
-        text,
-        post,
-      });
-      const hook = this.db.getAgentHook(post.to);
-      if (hook && hook.events.includes("handoff")) {
-        void this.deliverWebhookToHook(hook, {
-          event: "handoff",
-          boardUrl: this.boardUrl,
-          agent: hook.agent,
-          text,
-          post: summarizePost(post),
-        });
-      }
-    }
+    const wake = this.wakeRecipient(post, ctx, repeats);
     const settled = this.answerAlways(post);
-    if (settled) return settled;
+    if (settled) return { post: settled, wake };
     this.broadcastStateAndAlerts();
-    return post;
+    return { post, wake };
+  }
+
+  /** Tells the agent a post is for about it. Returns what to tell the one who left it. */
+  private wakeRecipient(post: Post, ctx: PostContext, repeats: boolean): string | null {
+    if (!post.to || post.to.toLowerCase() === post.agent.toLowerCase()) return null;
+    const byHuman = ctx.byHuman === true && !ctx.scope;
+    const text = handoffText(post, { byHuman, boardUrl: this.boardUrl });
+    this.emitAgentEvent({
+      event: "handoff",
+      agent: post.to,
+      postId: post.id,
+      createdAt: post.createdAt,
+      text,
+      post,
+    });
+    const hook = this.db.getAgentHook(post.to);
+    if (hook && hook.events.includes("handoff")) {
+      void this.deliverWebhookToHook(hook, {
+        event: "handoff",
+        boardUrl: this.boardUrl,
+        agent: hook.agent,
+        text,
+        post: summarizePost(post),
+      }).then((res) => {
+        if (res.ok && !this.stopped) this.db.markWoken(post.id);
+      });
+      return wakeNote(post, { kind: "webhook" });
+    }
+    if (post.state !== "note" && post.state !== "done") return null;
+
+    const found = this.findRecipient(post, ctx, repeats);
+    if (found.route.kind === "t3") {
+      const { host, threadId } = found.route;
+      const message = handoffText(post, { byHuman, boardUrl: found.boardUrl });
+      const send = async () => {
+        const res = await this.runT3Action({ action: "send", host, threadId, message }, ctx.scope).catch(() => null);
+        return res?.ok === true;
+      };
+      void this.wake(post.id, { host, tries: 0, send });
+    }
+    return wakeNote(post, found.route);
+  }
+
+  private async wake(postId: string, job: { host: string; tries: number; send: () => Promise<boolean> }): Promise<void> {
+    this.unwoken.delete(postId);
+    const post = this.db.getPost(postId);
+    // Closed, taken or replaced since: nothing left to wake anyone for
+    if (!post || post.resolvedAt || post.handoff?.status === "taken") return;
+    const sent = await job.send();
+    if (this.stopped) return;
+    if (sent) {
+      this.db.markWoken(postId);
+      this.broadcastStateAndAlerts();
+    } else if (job.tries + 1 < WAKE_TRIES) {
+      this.unwoken.set(postId, { ...job, tries: job.tries + 1 });
+    }
+  }
+
+  /** The machine is there again: tell its agents what came in for them meanwhile. */
+  private wakeAgentsOn(host: string): void {
+    for (const [postId, job] of this.unwoken) {
+      if (job.host !== host) continue;
+      const post = this.db.getPost(postId);
+      if (!post || Date.now() - Date.parse(post.createdAt) > WAKE_WITHIN_MS) this.unwoken.delete(postId);
+      else void this.wake(postId, job);
+    }
+  }
+
+  /** The T3 thread the agent a post is for works in, or why it can't be told. Never a guess. */
+  private findRecipient(post: Post, ctx: PostContext, repeats: boolean): { route: WakeRoute; boardUrl: string } {
+    const none = (why: string) => ({ route: { kind: "none" as const, why }, boardUrl: this.boardUrl });
+    const to = post.to!;
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    if (repeats) return none("this repeats an update it already has");
+    if (SHARED_NAME.test(to)) return none("several agents go by that name, so use the one it posts under");
+    if (!ctx.byHuman && this.db.countDirected(post.agent, to, ago(60 * 60_000)) > WAKES_PER_HOUR) {
+      return none(`you left it more than ${WAKES_PER_HOUR} things in the last hour`);
+    }
+
+    // Each side has to be able to see the other: a scoped board is closed both ways
+    const policy = ctx.scope?.policy;
+    const unknown = "no T3 thread or webhook is known for that name";
+    const place = this.db.lastPostedFrom(to);
+    if (place === "rex" || place === "elsewhere") {
+      if (policy) return none(unknown);
+      return none(place === "rex" ? "it runs in a Rex pane, which only takes the human's answers" : "it last posted from outside T3");
+    }
+    const since = ago(SESSION_DAYS * 24 * 60 * 60_000);
+    const seesPost = (scope: string | null) => !scope || this.scopes.get(scope)?.policy.allowsPost(post) === true;
+    const sessions = this.db
+      .listAgentSessions(to, since)
+      .filter((s) => seesPost(s.scope) && (!policy || (policy.allowsHost(s.host) && policy.allowsPost(s))));
+    const session = currentSession(sessions);
+    if (session === "several") return none("it is posting from several T3 threads at once, so send to one with bodo_t3");
+    if (!session) return none(unknown);
+    if (session.threadId === post.threadId) return none("it is the thread you are in");
+    const owner = threadOwner(to, this.db.listThreadAgents(session.threadId, since));
+    if (owner) return none(policy ? unknown : `the thread it last posted from is ${owner}'s`);
+    const nodes = this.db.listT3Nodes();
+    if (nodes.some((n) => n.payload.threads.some((t) => t.id === session.threadId && t.isSubagent))) {
+      return none("that name belongs to a subagent");
+    }
+    const host = this.nudgeHost(session, nodes);
+    if (!host || (policy && !policy.allowsHost(host))) return none("its machine can't be reached");
+    const boardUrl = (session.scope && this.scopes.get(session.scope)?.boardUrl) || this.boardUrl;
+    return { route: { kind: "t3", host, threadId: session.threadId }, boardUrl };
+  }
+
+  /** Someone starts on a handoff. Returns null when the post isn't one. */
+  takeHandoff(postId: string, by: string): { post: Post; won: boolean } | null {
+    const res = this.db.takeHandoff(postId, by);
+    if (res?.won) this.broadcastStateAndAlerts();
+    return res;
+  }
+
+  /** Records that an agent has seen the results left for it. */
+  sawResults(postIds: string[]): void {
+    this.db.markResultsSeen(postIds);
   }
 
   /** What a post asks for, when it is something the human may always say yes to. */
@@ -960,7 +1094,7 @@ export class BoardHub {
   }
 
   /** The machine whose T3 can be told about this answer. */
-  private nudgeHost(post: Post, nodes: StoredT3Node[]): string | null {
+  private nudgeHost(post: Pick<Post, "threadId" | "host">, nodes: StoredT3Node[]): string | null {
     if (!post.threadId) return null;
     const node =
       nodes.find((n) => n.payload.threads.some((t) => t.id === post.threadId)) ??
@@ -1133,6 +1267,7 @@ export class BoardHub {
     clearInterval(this.ticker);
     for (const { timer } of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
+    this.unwoken.clear();
   }
 
   syncT3Node(payload: T3NodeSyncPayload): void {
@@ -1159,6 +1294,7 @@ export class BoardHub {
       }
     }
     this.db.syncThreadPresence(payload.host, live, stopped);
+    this.wakeAgentsOn(payload.host);
     const activeCount = payload.threads.filter(
       (t) =>
         !t.isSubagent &&

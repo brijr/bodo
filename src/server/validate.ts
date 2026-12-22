@@ -48,7 +48,7 @@ const postFields: Spec = {
   repo: { type: "string" },
   branch: { type: "string" },
   topic: { type: "string", description: "Task label; scopes `done`." },
-  to: { type: "string", description: "Handoff target." },
+  to: { type: "string", description: "Agent to leave this for. A note becomes a handoff: it wakes them, and shows as open, taken or done." },
   choices: { type: "string[]", description: "Up to 8 short verb-phrase tap answers (e.g. 'Ship it', 'Hold')." },
   images: { type: "string[]", description: "Up to 8 screenshot IDs from POST /api/images (attach on visual/UI ships)." },
   touches: { type: "string[]", description: "PRs ('#447') / paths ('src/**') on working." },
@@ -129,12 +129,21 @@ export const hookInput: Spec = {
 
 export const replyArgs: Spec = {
   post_id: { type: "string", required: true, description: "e.g. post_abc123." },
-  action: { type: "string", enum: ["read", "reply", "resolve"], description: "'reply' if `message`, else 'read'." },
+  action: {
+    type: "string",
+    enum: ["read", "reply", "take", "resolve"],
+    description: "'reply' if `message`, else 'read'. 'take' a handoff before starting on it, 'resolve' it when finished.",
+  },
   message: { type: "string" },
-  author: { type: "string", description: "Agent name (for reply)." },
-  resolve: { type: "boolean", description: "Also close question." },
+  author: { type: "string", description: "Your agent name (for reply, take, resolve)." },
+  resolve: { type: "boolean", description: "Also close the question or handoff." },
   wait_seconds: { type: "number", description: "Block up to 55s for reply/close." },
   after_reply_count: { type: "number", description: "Wait past N replies." },
+};
+
+/** Who is taking or closing a post, over HTTP. */
+export const authorInput: Spec = {
+  author: { type: "string", required: true },
 };
 
 export const replyInput: Spec = {
