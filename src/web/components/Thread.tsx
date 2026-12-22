@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Ellipsis, User } from "lucide-react";
 import { cn } from "cn";
 import { useAnimateLayout } from "./BoardMotion";
@@ -24,24 +24,37 @@ function flatten(children: React.ReactNode): React.ReactNode[] {
   );
 }
 
+/** How a post comes in: with the thread, one after the other, or on its own into a thread already open. */
+type Entrance = "still" | "cascade" | "arrive";
+const EntranceContext = createContext<() => Entrance>(() => "still");
+
 /** Posts one under the other, oldest first, joined by a line down the left. */
 export function Thread({
   children,
   max = 5,
+  still = false,
   className,
 }: {
   children: React.ReactNode;
   /** With more posts than this, the oldest wait behind a button. */
   max?: number;
+  /** Already there when it shows, as on a page that slides in. */
+  still?: boolean;
   className?: string;
 }) {
   const animateLayout = useAnimateLayout();
   const [showAll, setShowAll] = useState(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+  }, []);
+  const [entrance] = useState(() => () => (shown.current ? "arrive" : still ? "still" : "cascade") as Entrance);
   const posts = flatten(children);
   // A button in place of a single post saves nothing
   const hidden = showAll || posts.length <= max + 1 ? 0 : posts.length - max;
 
   return (
+    <EntranceContext.Provider value={entrance}>
     <div className={cn("flex flex-col", className)}>
       {hidden > 0 && (
         <Entry
@@ -62,15 +75,18 @@ export function Thread({
       )}
       {posts.slice(hidden)}
     </div>
+    </EntranceContext.Provider>
   );
 }
 
 function Entry({ avatar, children }: { avatar: React.ReactNode; children: React.ReactNode }) {
+  const entrance = useContext(EntranceContext);
+  const [enters] = useState(entrance);
   return (
-    <div className="group/post grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
+    <div data-enters={enters} className="bodo-post group/post grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3">
       <div className="flex flex-col items-center">
         {avatar}
-        <span aria-hidden="true" className="my-1.5 w-[2px] flex-1 rounded-full bg-border group-last/post:hidden" />
+        <span aria-hidden="true" className="bodo-thread-line my-1.5 w-[2px] flex-1 rounded-full bg-border group-last/post:hidden" />
       </div>
       <div className="min-w-0 pb-5 group-last/post:pb-0">{children}</div>
     </div>

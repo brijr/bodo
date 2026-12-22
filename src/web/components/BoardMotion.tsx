@@ -215,12 +215,18 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
       if (was) fadeOut(was);
       if (!onScreen(top, height)) continue;
-      // Anything that isn't sliding in waits for the space to clear
+      // Anything that isn't sliding in rises into place once the space is mostly clear
       const slides = arrived.has(id) && !still && travel < 0;
-      el.animate(
-        [{ opacity: 0 }, { opacity: 0, offset: slides || still ? 0 : 0.6 }, { opacity: 1 }],
-        { duration: slides || still ? 180 : MOVE_MS, easing: FADE_EASING }
-      );
+      if (slides || still) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: FADE_EASING });
+      else {
+        el.animate(
+          [
+            { opacity: 0, transform: "translateY(10px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 260, delay: 110, easing: FADE_EASING, fill: "backwards" }
+        );
+      }
       if (slides) {
         // Out from under whatever is above, in step with the rows below
         glide(
@@ -231,7 +237,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       }
     }
 
-    for (const [id, box] of before) if (!after.has(id)) fadeOut(box);
+    for (const [id, box] of before) if (!after.has(id)) fadeOut(box, 0, still ? 0 : -8);
   }
 
   override render() {
@@ -249,7 +255,7 @@ function glide(el: HTMLElement, from: Keyframe, to: Keyframe) {
 }
 
 /** Leaves a fading copy where a row was. Fixed, so it can't affect the page's layout. */
-function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
+function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0, rise = 0) {
   if (!onScreen(top, height) || opacity === 0) return;
   const ghost = el.cloneNode(true) as HTMLElement;
   for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
@@ -257,6 +263,7 @@ function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
     node.removeAttribute("data-motion");
     node.removeAttribute("data-nav-item");
   }
+  ghost.dataset.ghost = "";
   ghost.inert = true;
   ghost.setAttribute("aria-hidden", "true");
   Object.assign(ghost.style, {
@@ -271,7 +278,7 @@ function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0) {
   });
   document.body.append(ghost);
   ghost
-    .animate([{ opacity }, { opacity: 0 }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
+    .animate([{ opacity, transform: "translateY(0)" }, { opacity: 0, transform: `translateY(${rise}px)` }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
     .finished.finally(() => ghost.remove());
 }
 

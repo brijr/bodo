@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
-import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerOutlet, DrawerTitle } from "@ui-sdk/react/drawer";
 
 interface PostPageProps {
   open: boolean;
@@ -10,16 +10,41 @@ interface PostPageProps {
   action?: React.ReactNode;
   /** Stays at the bottom while the post scrolls. */
   reply?: React.ReactNode;
+  /** Goes up with each reply sent from here, which is then scrolled to. */
+  sent?: number;
   children: React.ReactNode;
+}
+
+/** The part of the app a page slides over. */
+export const BEHIND_PAGE = "behind-page";
+
+const BACK = matchMedia("(prefers-reduced-motion: reduce)").matches ? undefined : { translate: ["0px", "-28vw"] };
+
+/** Hands the drawer an element that is already on the page, to move in step with the drawer. */
+function Behind({ ref }: { ref?: React.Ref<HTMLElement> }) {
+  const latest = useRef(ref);
+  latest.current = ref;
+  useLayoutEffect(() => {
+    const set = latest.current;
+    const el = document.getElementById(BEHIND_PAGE);
+    if (typeof set !== "function" || !el) return;
+    const cleanup = set(el);
+    return () => (typeof cleanup === "function" ? cleanup() : void set(null));
+  }, []);
+  return null;
 }
 
 /**
  * A post as its own page on a phone. It slides in over the board, which stays where it was
  * scrolled to; a swipe, the back button or the browser's own back closes it.
  */
-export function PostPage({ open, onClose, title, action, reply, children }: PostPageProps) {
+export function PostPage({ open, onClose, title, action, reply, sent = 0, children }: PostPageProps) {
+  const scroller = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // A drawer that is open from the start is simply there; opened a moment later, it slides in
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => setShown(open), [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -41,8 +66,25 @@ export function PostPage({ open, onClose, title, action, reply, children }: Post
     };
   }, [open]);
 
+  // Your reply lands at the end, once the board has it
+  useEffect(() => {
+    const el = scroller.current;
+    if (!sent || !el?.firstElementChild) return;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const toEnd = () => el.scrollTo({ top: el.scrollHeight, behavior: still ? "instant" : "smooth" });
+    const observer = new ResizeObserver(toEnd);
+    observer.observe(el.firstElementChild);
+    const done = setTimeout(() => observer.disconnect(), 4000);
+    return () => {
+      clearTimeout(done);
+      observer.disconnect();
+    };
+  }, [sent]);
+
   return (
-    <Drawer side="right" open={open} onOpenChange={(next) => !next && onClose()}>
+    <Drawer side="right" open={shown} onOpenChange={(next) => !next && onClose()}>
+      <DrawerOutlet keyframes={BACK} render={(props) => <Behind ref={props.ref} />} />
+      <DrawerBackdrop className="fixed inset-0 bg-black/25 dark:bg-black/60" />
       <DrawerContent
         data-post-page=""
         // Focusing the reply box would bring the keyboard up over what you came to read
@@ -62,7 +104,9 @@ export function PostPage({ open, onClose, title, action, reply, children }: Post
           <DrawerTitle className="min-w-0 flex-1 truncate py-3.5 text-[17px] leading-6 font-semibold">{title}</DrawerTitle>
           {action}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-8">{children}</div>
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="px-5 pt-4 pb-8">{children}</div>
+        </div>
         {reply && (
           <div
             className="shrink-0 border-t border-border/70 bg-background px-3 pt-2"

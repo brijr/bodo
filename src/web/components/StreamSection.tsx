@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
@@ -13,7 +13,7 @@ import { Meta } from "./Icons";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
-import { FeedRow, RowDivider, listClass, type RowStatus } from "./Row";
+import { FeedRow, RowDivider, galleryBleed, listClass, type RowStatus } from "./Row";
 import { PostPage } from "./PostPage";
 import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
 import { Button } from "./ui/button";
@@ -72,6 +72,7 @@ export function StreamSection({
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [sent, setSent] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<"all" | "done" | "answered" | "progress" | "notes">("all");
 
@@ -150,7 +151,7 @@ export function StreamSection({
       // Whatever you add to a question is an answer its agent should get
       await replyToPost(postId, text, state === "needs-you" || state === "blocked");
       setDraft(postId, "");
-      setOpenId(null);
+      setSent((n) => n + 1);
       onRefresh();
     } catch (err) {
       setErrors((e) => ({ ...e, [postId]: errorText(err) }));
@@ -159,7 +160,7 @@ export function StreamSection({
     }
   }
 
-  function renderPost(p: Post, highlightNew = false) {
+  function renderPost(p: Post, highlightNew = false, asPage = false) {
     const state = postState(p);
     const { label } = state;
     const shownState = state.tone === "neutral" ? null : state;
@@ -167,7 +168,7 @@ export function StreamSection({
     const open = openId === p.id;
     const isNew = highlightNew && isNewPost(p);
     // The task from its start: what led up to this post, then the post
-    const thread = open
+    const thread = open || asPage
       ? [...(partsBy.get(p.id) ?? []), ...(earlierBy.get(p.id) ?? []), p].sort((a, b) =>
           a.createdAt.localeCompare(b.createdAt)
         )
@@ -201,7 +202,7 @@ export function StreamSection({
               label={`from ${s.agent}`}
               className="text-[15px] leading-[22px] text-foreground text-pretty"
             />
-            <Gallery images={s.images} className="mt-2" />
+            <Gallery images={s.images} bleed={galleryBleed} className="mt-2" />
             {s.actionUrl && (
               <Button
                 variant="outline"
@@ -260,7 +261,7 @@ export function StreamSection({
           time={timeAgo(p.createdAt)}
           isNew={isNew}
           text={plainText(p.message)}
-          extra={p.images.length > 0 && <Gallery images={p.images} compact className="mt-2" />}
+          extra={p.images.length > 0 && <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />}
           answer={said ? { text: said.message, always: said.author === ALWAYS_AUTHOR } : null}
           open={inPlace}
           onOpenChange={(next) => (phone ? setOpenId(next ? p.id : null) : animateLayout(() => setOpenId(next ? p.id : null)))}
@@ -282,16 +283,16 @@ export function StreamSection({
   // What was opened, even if the board has since moved it out of the list
   const openPost = posts.find((p) => p.id === openId);
   if (openPost) lastOpen.current = openPost;
-  const page = phone && lastOpen.current ? renderPost(lastOpen.current) : null;
+  const page = phone && lastOpen.current ? renderPost(lastOpen.current, false, true) : null;
 
   if (posts.length === 0 && !searchQuery?.trim() && hasOtherItems) return null;
 
   return (
     <section className="mb-8">
       {page && (
-        <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()}>
+        <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()} sent={sent}>
           <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{page.meta}</div>
-          <Thread>{page.posts}</Thread>
+          <Thread still>{page.posts}</Thread>
         </PostPage>
       )}
       {posts.length === 0 ? (
@@ -326,29 +327,11 @@ export function StreamSection({
               )}
             </div>
             {full && filterOptions.length > 1 && (
-              <div
-                role="tablist"
-                aria-label="Filter activity"
-                className="inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
-              >
-                {filterOptions.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeFilter === opt.id}
-                    onClick={() => animateLayout(() => setFilter(opt.id))}
-                    className={cn(
-                      "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[background-color,color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      activeFilter === opt.id
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <FilterTabs
+                options={filterOptions}
+                value={activeFilter}
+                onChange={(id) => animateLayout(() => setFilter(id))}
+              />
             )}
           </div>
           )}
@@ -409,5 +392,56 @@ export function StreamSection({
         </>
       )}
     </section>
+  );
+}
+
+/** The highlight slides to the one you pick. */
+function FilterTabs<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: Array<{ id: T; label: string }>;
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
+  const labels = options.map((o) => o.label).join();
+  useLayoutEffect(() => {
+    const tab = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (tab) setThumb({ left: tab.offsetLeft, width: tab.offsetWidth });
+  }, [value, labels]);
+
+  return (
+    <div
+      ref={list}
+      role="tablist"
+      aria-label="Filter activity"
+      className="relative inline-flex items-center rounded-full bg-muted/80 p-0.5 text-[12px] select-none"
+    >
+      {thumb && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0.5 left-0 rounded-full bg-card shadow-2xs transition-[translate,width] duration-[260ms] ease-(--easing-enter) motion-reduce:transition-none"
+          style={{ translate: `${thumb.left}px`, width: thumb.width }}
+        />
+      )}
+      {options.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          role="tab"
+          aria-selected={value === opt.id}
+          onClick={() => onChange(opt.id)}
+          className={cn(
+            "relative cursor-pointer rounded-full px-2 py-0.5 font-medium transition-[color] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            value === opt.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
   );
 }

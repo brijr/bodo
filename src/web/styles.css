@@ -430,3 +430,65 @@
   visibility: hidden;
   transition-delay: 0s;
 }
+
+/* Posts joining a thread. One you open unrolls from the top; a reply lands at the end of its line. */
+@keyframes bodo-post-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--post-from));
+  }
+}
+
+@keyframes bodo-line-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.bodo-post {
+  --post-from: -6px;
+  --post-delay: 0ms;
+
+  &:nth-child(2) {
+    --post-delay: 35ms;
+  }
+  &:nth-child(3) {
+    --post-delay: 65ms;
+  }
+  &:nth-child(4) {
+    --post-delay: 90ms;
+  }
+  &:nth-child(n + 5) {
+    --post-delay: 110ms;
+  }
+
+  &[data-enters="cascade"],
+  &[data-enters="arrive"] {
+    animation: bodo-post-in 280ms var(--easing-state) var(--post-delay) backwards;
+  }
+  &[data-enters="arrive"] {
+    --post-from: 12px;
+    --post-delay: 60ms;
+  }
+}
+
+/* Also runs when a post stops being the last and its line appears */
+.bodo-thread-line {
+  transform-origin: top;
+  animation: bodo-line-in 320ms var(--easing-enter) var(--post-delay, 0ms) backwards;
+}
+
+/* A copy left fading where a row was must not play the row's entrance again */
+[data-ghost] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bodo-post {
+    --post-from: 0px !important;
+  }
+  .bodo-thread-line {
+    animation: none;
+  }
+}

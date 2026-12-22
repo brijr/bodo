@@ -24,15 +24,18 @@ const toneClass: Record<RowStatus["tone"], string> = {
   danger: "font-medium text-destructive",
 };
 
-/** Under the names, clear of the pictures on the left. */
+/** Under the names, clear of the pictures on the left; the whole width of a phone. */
 export function RowDivider() {
-  return <div aria-hidden="true" className="pointer-events-none mr-3 ml-14 h-(--border-hairline) bg-border" />;
+  return <div aria-hidden="true" className="pointer-events-none mr-3 ml-14 max-sm:-mx-2 h-(--border-hairline) bg-border" />;
 }
 
 /** The line down the left that joins a post to what follows it. */
 export const ThreadLine = ({ className }: { className?: string }) => (
   <span aria-hidden="true" className={cn("w-[2px] flex-1 rounded-full bg-border", className)} />
 );
+
+/** Lets a row of pictures run from under the avatar out to the edge, past the text it lines up with. */
+export const galleryBleed = "-ml-14 pl-14 scroll-pl-14 -mr-3 pr-3 max-sm:-ml-16 max-sm:pl-16 max-sm:scroll-pl-16 max-sm:-mr-5 max-sm:pr-5";
 
 interface FeedRowProps {
   motionId: string;

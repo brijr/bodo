@@ -95,6 +95,7 @@ export function NowSection({
   const [drafts, setDraft] = useDrafts("bodo:drafts:now");
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const [sendError, setSendError] = useState<Record<string, string>>({});
+  const [sent, setSent] = useState(0);
   const [sendNotice, setSendNotice] = useState<Record<string, string>>({});
 
   const topLevel = t3Threads.filter((t) => !t.isSubagent);
@@ -152,6 +153,7 @@ export function NowSection({
         "Failed to send"
       );
       setDraft(key, "");
+      setSent((n) => n + 1);
       setDetails((d) => ({
         ...d,
         [key]: {
@@ -228,7 +230,7 @@ export function NowSection({
         <>
           <p className="mb-1 text-[17px] leading-6 font-semibold text-pretty wrap-anywhere">{title}</p>
           <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{parts}</div>
-          <Thread max={4}>{posts}</Thread>
+          <Thread max={4} still>{posts}</Thread>
         </>
       ),
       row: (
@@ -413,6 +415,7 @@ export function NowSection({
       title={page.name}
       action={page.action}
       reply={page.reply}
+      sent={sent}
     >
       {page.body}
     </PostPage>

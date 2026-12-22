@@ -17,6 +17,7 @@ import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
+import { BEHIND_PAGE } from "./components/PostPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
@@ -762,6 +763,8 @@ export function App() {
 
   return (
     <div className="relative min-h-dvh isolate">
+      {/* Clipped, or a page on its way out briefly counts toward the width and the scroll position jumps */}
+      <div id={BEHIND_PAGE} className="overflow-x-clip">
       <header
         className={cn(
           "bodo-header sticky top-0 z-30 select-none border-b transition-[border-color] duration-(--duration-state)",
@@ -1146,6 +1149,7 @@ export function App() {
         </ProjectIconsContext.Provider>
       )}
       </main>
+      </div>
 
       {state && (
         <>

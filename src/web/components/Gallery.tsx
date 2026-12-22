@@ -16,6 +16,29 @@ const frame =
   // A hairline inside the edge, so a white screenshot doesn't melt into a white card
   "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:ring-inset dark:after:ring-white/10";
 
+const ZOOM_MS = 340;
+const ZOOM_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** The keyframe that makes a full picture look like its thumbnail, crop, corners and all. */
+function asThumb(rest: DOMRect, thumb: DOMRect, image: PostImage): Keyframe {
+  // The thumbnail covers its frame, held to the top
+  const scale = Math.max(thumb.width / image.width, thumb.height / image.height) * (image.width / rest.width);
+  const overX = Math.max(0, rest.width - thumb.width / scale) / 2;
+  const overY = Math.max(0, rest.height - thumb.height / scale);
+  const x = thumb.left - overX * scale - rest.left;
+  const y = thumb.top - rest.top;
+  return {
+    transform: `translate(${x}px, ${y}px) scale(${scale})`,
+    clipPath: `inset(0px ${overX}px ${overY}px ${overX}px round ${10 / scale}px)`,
+  };
+}
+
+const FULL: Keyframe = { transform: "translate(0px, 0px) scale(1)", clipPath: "inset(0px 0px 0px 0px round 6px)" };
+
+const inView = (r: DOMRect) =>
+  r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+
 /**
  * Pictures on a post. One shows at its own shape; several sit in a row you swipe through, like a
  * thread. Tapping one opens them full screen.
@@ -35,6 +58,7 @@ export function Gallery({
 }) {
   const [viewing, setViewing] = useState<number | null>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const frames = useRef<Array<HTMLButtonElement | null>>([]);
   const [edges, setEdges] = useState({ start: true, end: true });
 
   const measure = useCallback(() => {
@@ -74,6 +98,7 @@ export function Gallery({
       {lone ? (
         <button
           type="button"
+          ref={(el) => void (frames.current[0] = el)}
           aria-label="Open image"
           onClick={open(0)}
           className={frame}
@@ -97,6 +122,11 @@ export function Gallery({
           <div
             ref={strip}
             onScroll={measure}
+            // In a list, a tap beside the pictures is a tap on the post
+            onClick={(e) => {
+              if (!compact || e.target !== e.currentTarget) return;
+              e.currentTarget.closest("[data-motion]")?.querySelector<HTMLElement>("[data-toggle]")?.click();
+            }}
             className={cn(
               "flex gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
               bleed
@@ -105,6 +135,7 @@ export function Gallery({
             {images.map((image, i) => (
               <button
                 key={image.id}
+                ref={(el) => void (frames.current[i] = el)}
                 type="button"
                 aria-label={`Open image ${i + 1} of ${images.length}`}
                 onClick={open(i)}
@@ -146,29 +177,94 @@ export function Gallery({
           )}
         </>
       )}
-      <Viewer images={images} start={viewing} onClose={() => setViewing(null)} />
+      <Viewer images={images} start={viewing} frames={frames} onClose={() => setViewing(null)} />
     </div>
   );
 }
 
 /** The pictures full screen: swipe or use the arrow keys between them. */
-function Viewer({ images, start, onClose }: { images: PostImage[]; start: number | null; onClose: () => void }) {
+function Viewer({
+  images,
+  start,
+  frames,
+  onClose,
+}: {
+  images: PostImage[];
+  start: number | null;
+  /** The thumbnails, which the pictures grow out of and shrink back into. */
+  frames: React.RefObject<Array<HTMLButtonElement | null>>;
+  onClose: () => void;
+}) {
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [dragY, setDragY] = useState(0);
   const drag = useRef({ active: false, locked: false, startX: 0, startY: 0, lastY: 0, lockTime: 0 });
 
+  const [closing, setClosing] = useState(false);
+  const hiddenThumb = useRef<HTMLElement | null>(null);
+  // While its picture is up, the place it came from is empty
+  const hideThumb = (el: HTMLElement | null) => {
+    if (hiddenThumb.current) hiddenThumb.current.style.visibility = "";
+    hiddenThumb.current = el;
+    if (el) el.style.visibility = "hidden";
+  };
+  useEffect(() => () => hideThumb(null), []);
+
   // Open on the one that was tapped, without sliding there
   const placed = useCallback(
     (el: HTMLDivElement | null) => {
       track.current = el;
-      if (el && start !== null) {
-        el.scrollLeft = start * el.clientWidth;
-        setAt(start);
-      }
+      if (!el || start === null) return;
+      el.scrollLeft = start * el.clientWidth;
+      setAt(start);
+      setClosing(false);
+      const thumb = frames.current[start];
+      const img = el.querySelectorAll("img")[start];
+      if (!thumb || !img || reducedMotion()) return;
+      const from = thumb.getBoundingClientRect();
+      const rest = img.getBoundingClientRect();
+      if (rest.width === 0 || !inView(from)) return;
+      hideThumb(thumb);
+      img.animate([asThumb(rest, from, images[start]!), FULL], { duration: ZOOM_MS, easing: ZOOM_EASING });
     },
+    // The pictures of a post don't change while one is open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [start]
   );
+
+  /** Shrinks the picture back to its thumbnail from wherever it was let go. */
+  const close = () => {
+    if (closing) return;
+    const el = track.current;
+    const img = el?.querySelectorAll("img")[at];
+    const thumb = frames.current[at];
+    const done = () => {
+      hideThumb(null);
+      onClose();
+    };
+    if (!el || !img || !thumb || reducedMotion()) return done();
+    const now = img.getBoundingClientRect();
+    img.getAnimations().forEach((a) => a.cancel());
+    // The strip follows along to the picture you swiped to
+    const strip = thumb.parentElement;
+    if (images.length > 1 && strip) {
+      strip.scrollLeft = thumb.offsetLeft - (strip.clientWidth - thumb.offsetWidth) / 2;
+    }
+    const to = thumb.getBoundingClientRect();
+    if (!inView(to)) return done();
+    el.style.transition = "none";
+    el.style.transform = "none";
+    const rest = img.getBoundingClientRect();
+    hideThumb(thumb);
+    setClosing(true);
+    const from: Keyframe = {
+      transform: `translate(${now.left - rest.left}px, ${now.top - rest.top}px) scale(${now.width / rest.width})`,
+      clipPath: FULL.clipPath as string,
+    };
+    img
+      .animate([from, asThumb(rest, to, images[at]!)], { duration: 280, easing: ZOOM_EASING, fill: "forwards" })
+      .finished.then(done, done);
+  };
 
   const go = (i: number, instant = false) => {
     const el = track.current;
@@ -220,11 +316,11 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
     st.active = false;
     st.locked = false;
     st.lastY = 0;
-    setDragY(0);
     if (shouldClose) {
       haptic("light");
-      onClose();
+      close();
     }
+    setDragY(0);
   };
 
   const many = images.length > 1;
@@ -233,14 +329,14 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
   const backdropOpacity = dragY > 0 ? Math.max(0.25, 1 - dragY / 320) : 1;
 
   return (
-    <Dialog open={start !== null} onOpenChange={(next) => !next && onClose()}>
+    <Dialog open={start !== null} onOpenChange={(next) => !next && close()}>
       <DialogContent
         showCloseButton={false}
         mobileSheet={false}
         overlay={
           <DialogOverlay
-            className="bg-black/95"
-            style={dragY > 0 ? { opacity: backdropOpacity, transition: "none" } : undefined}
+            className={cn("bg-black/95", closing && "opacity-0 duration-[240ms]")}
+            style={dragY > 0 && !closing ? { opacity: backdropOpacity, transition: "none" } : undefined}
           />
         }
         onKeyDown={(e) => {
@@ -249,7 +345,7 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
             go(at + (e.key === "ArrowRight" ? 1 : -1), true);
           }
         }}
-        className="top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none"
+        className="top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none data-starting-style:scale-100 data-starting-style:opacity-100 data-ending-style:scale-100"
       >
         <DialogTitle className="sr-only">{many ? `Image ${at + 1} of ${images.length}` : "Image"}</DialogTitle>
         <div
@@ -263,7 +359,9 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
             setAt(Math.round(el.scrollLeft / el.clientWidth));
           }}
           style={
-            dragY !== 0
+            closing
+              ? { transform: "none", transition: "none" }
+              : dragY !== 0
               ? {
                   transform: `translate3d(0, ${dragY}px, 0) scale(${dragY > 0 ? Math.max(0.88, 1 - dragY / 1200) : 1})`,
                 }
@@ -271,14 +369,14 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
           }
           className={cn(
             "flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-            dragY === 0 && "transition-transform duration-(--duration-overlay) ease-(--easing-enter) motion-reduce:transition-none"
+            dragY === 0 && !closing && "transition-transform duration-(--duration-overlay) ease-(--easing-enter) motion-reduce:transition-none"
           )}
         >
           {images.map((image, i) => (
             <div
               key={image.id}
               // A tap beside the picture closes it
-              onClick={(e) => e.target === e.currentTarget && onClose()}
+              onClick={(e) => e.target === e.currentTarget && close()}
               className="flex size-full shrink-0 snap-center items-center justify-center pt-16 pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(4rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-16"
             >
               <img
@@ -287,18 +385,23 @@ function Viewer({ images, start, onClose }: { images: PostImage[]; start: number
                 width={image.width}
                 height={image.height}
                 decoding="async"
-                className="max-h-full w-auto max-w-full rounded-md object-contain -outline-offset-1 outline-1 outline-white/12"
+                className="max-h-full w-auto max-w-full origin-top-left rounded-md object-contain -outline-offset-1 outline-1 outline-white/12"
               />
             </div>
           ))}
         </div>
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-(--duration-state) starting:opacity-0",
+            closing && "opacity-0"
+          )}
+        >
           <span className="pl-2 text-[15px] tabular-nums text-white/80">{many && `${at + 1} / ${images.length}`}</span>
-          <button type="button" aria-label="Close" onClick={onClose} className={cn(control, "pointer-events-auto")}>
+          <button type="button" aria-label="Close" onClick={close} className={cn(control, "pointer-events-auto")}>
             <XIcon className="size-5" />
           </button>
         </div>
-        {many && (
+        {many && !closing && (
           <>
             <button
               type="button"
