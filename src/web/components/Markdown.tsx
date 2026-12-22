@@ -299,7 +299,7 @@ interface ClampedMarkdownProps {
   hotkey?: boolean;
   /** Set when whatever this sits in opens and closes it, instead of its own button. */
   open?: boolean;
-  /** How many lines show while it is closed. */
+  /** How many lines show while it is closed; 0 for all of them. */
   lines?: number;
 }
 
@@ -340,8 +340,8 @@ export function ClampedMarkdown({
 
   return (
     <div className={className}>
-      <div ref={ref} style={expanded ? undefined : { maxHeight: `${lines}lh` }} className={cn(
-          !expanded && "overflow-hidden",
+      <div ref={ref} style={expanded || !lines ? undefined : { maxHeight: `${lines}lh` }} className={cn(
+          !expanded && lines > 0 && "overflow-hidden",
           !expanded &&
             overflows &&
             "mask-[linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]"

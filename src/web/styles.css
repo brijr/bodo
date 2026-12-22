@@ -414,3 +414,19 @@
     animation: none;
   }
 }
+
+/*
+ * While you write a reply, the compose button would sit on its send arrow. Tapping that arrow takes
+ * focus from the text first, so the button waits before it returns or it would catch the tap.
+ */
+.bodo-fab {
+  transition:
+    translate 200ms var(--easing-enter),
+    scale 200ms var(--easing-enter),
+    opacity 200ms var(--easing-enter),
+    visibility 0s 500ms;
+}
+:root:has(textarea:focus) .bodo-fab {
+  visibility: hidden;
+  transition-delay: 0s;
+}

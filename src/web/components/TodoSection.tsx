@@ -8,7 +8,7 @@ import { linkLabel, t3LinkProps, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
 import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
-import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
+import { Markdown, plainText } from "./Markdown";
 import { RowAside, RowDivider, RowUnder, listClass, rowClass } from "./Row";
 import { SwipeCard } from "./SwipeCard";
 import { Button } from "./ui/button";
@@ -131,22 +131,19 @@ export function TodoSection({
             </div>
 
             {isExpanded && (
+              <span aria-hidden="true" className="pointer-events-none absolute top-9 bottom-3 left-5 w-[2px] rounded-full bg-border" />
+            )}
+            {isExpanded && (
               <CollapsiblePanel>
                 <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-10">
                   {hasBody &&
-                    (p.details ? (
-                      <ClampedMarkdown
-                        text={p.message}
-                        details={p.details}
-                        open
-                        className="text-[15px] leading-normal text-foreground text-pretty"
-                      />
-                    ) : (
-                      <Markdown
-                        text={p.message}
-                        className="text-[15px] leading-normal text-foreground text-pretty"
-                      />
-                    ))}
+                    // The title already says it, unless it holds links or formatting
+                    (p.message.trim() !== plainText(p.message) || p.details) && (
+                      <div className="flex flex-col gap-2 text-[15px] leading-[22px] text-foreground text-pretty">
+                        {p.message.trim() !== plainText(p.message) && <Markdown text={p.message} />}
+                        {p.details && <Markdown text={p.details} />}
+                      </div>
+                    )}
 
                   {p.images.length > 0 && (
                     <Gallery images={p.images} bleed="-mr-3 pr-3 scroll-px-3" />

@@ -85,3 +85,13 @@ export function groupRepeats(
   }
   return { rows: out, earlierBy };
 }
+
+/**
+ * An answer its agent never got. Long enough for a working agent to check in; after a day,
+ * sending it on would only confuse.
+ */
+export function isUndelivered(p: Post, now = Date.now()): boolean {
+  if (p.pickup !== "waiting" || p.nudgedAt || !p.resolvedAt) return false;
+  const minutes = (now - Date.parse(p.resolvedAt)) / 60_000;
+  return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
+}

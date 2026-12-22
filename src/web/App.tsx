@@ -4,6 +4,7 @@ import { ArrowDown, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
+import { isUndelivered } from "./fold";
 import { formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -17,6 +18,7 @@ import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
+import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
 import { TodoSection } from "./components/TodoSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
@@ -38,6 +40,7 @@ import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
   useBoardHotkeys,
+  useDrafts,
   useKeyboardInset,
   useLastSeen,
   useNewestFirst,
@@ -67,7 +70,6 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [composerOffscreen, setComposerOffscreen] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
@@ -88,7 +90,6 @@ export function App() {
   const [alertsHint, setAlertsHint] = useState("");
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
-  const composerBarRef = useRef<HTMLDivElement | null>(null);
   const updatePromptedRef = useRef(false);
   const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
     const raw = new URLSearchParams(location.search).get("compose");
@@ -184,24 +185,6 @@ export function App() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
-
-  // Observe inline composer visibility for mobile floating compose button
-  useEffect(() => {
-    const el = composerBarRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setComposerOffscreen(false);
-      return;
-    }
-    const obs = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry) return;
-        setComposerOffscreen(!entry.isIntersecting && entry.boundingClientRect.bottom < 80);
-      },
-      { threshold: 0 }
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [Boolean(state)]);
 
   useEffect(() => {
     let es: EventSource | null = null;
@@ -461,6 +444,11 @@ export function App() {
       .map(([, name]) => name);
   }, [state, repoFilter]);
   const repos = useStableOrder(repoNames, (r) => r.toLowerCase());
+
+  /** Which question to put first, after an alert about it is tapped. */
+  const [firstNeedsYou, setFirstNeedsYou] = useState<string | null>(null);
+  // Remembered on this device, like a draft
+  const [clearedAnswers, setClearedAnswer] = useDrafts("bodo:cleared-answers");
 
   const { seenBefore, markSeen } = useLastSeen();
 
@@ -744,6 +732,7 @@ export function App() {
       row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
       row.focus({ preventScroll: true });
     };
+    if (id.startsWith("n:")) flushSync(() => setFirstNeedsYou(id.slice(2)));
     if (find()) return go();
     // It belongs to a repo that is filtered out
     flushSync(() => setRepoFilter(ALL_REPOS));
@@ -758,6 +747,7 @@ export function App() {
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
   }, [pendingItem, openNeedsYou]);
 
+  const undelivered = (filtered?.stream ?? []).filter((p) => isUndelivered(p) && !clearedAnswers[p.id]);
   const hasSearch = searchQuery.trim().length > 0;
   const isBrandNewEmpty =
     filtered &&
@@ -894,15 +884,21 @@ export function App() {
                 </Kbd>
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground"
-              disabled={!state}
-              onClick={() => setConnectOpen(true)}
-            >
-              Connect
-            </Button>
+            {state && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-shortcut="c"
+                className="gap-1.5 text-muted-foreground max-sm:hidden"
+                onClick={() => openComposer()}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                New
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+                  C
+                </Kbd>
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -963,7 +959,6 @@ export function App() {
               <div className="h-8 w-52 rounded-md bg-foreground/8" />
               <div className="mt-2 h-4 w-32 rounded-md bg-foreground/5" />
             </div>
-            <div className="mb-8 h-11 rounded-xl bg-foreground/5" />
             <div className="flex flex-col gap-5">
               <div className="h-4 w-4/5 rounded-md bg-foreground/5" />
               <div className="h-4 w-3/5 rounded-md bg-foreground/5" />
@@ -990,7 +985,7 @@ export function App() {
             </Empty>
           ) : (
           <>
-            <div className="mb-4 select-none">
+            <div className={cn("select-none", filtered.needsYou.length > 0 ? "mb-5" : "mb-8")}>
               {(searchOpen || hasSearch) && (
                 <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
                   <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -1037,26 +1032,28 @@ export function App() {
                     </svg>
                   </span>
                 )}
-                <p className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums sm:text-[26px]">
-                  {filtered.needsYou.length > 0
-                    ? `${formatCount(filtered.needsYou.length)} waiting on you`
-                    : justCleared
+{/* A question is the headline when there is one */}
+                {filtered.needsYou.length === 0 && (
+                  <p className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums sm:text-[26px]">
+                    {justCleared
                       ? "All clear"
                       : filtered.failed > 0
                         ? `${formatCount(filtered.failed)} ${filtered.failed === 1 ? "run failed" : "runs failed"}`
                         : filtered.todos.length > 0
                           ? `${formatCount(filtered.todos.length)} ${filtered.todos.length === 1 ? "task for you" : "tasks for you"}`
                           : "Nothing needs you"}
-                </p>
+                  </p>
+                )}
               </div>
 
               <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
+                {filtered.needsYou.length > 0 && `${formatCount(filtered.needsYou.length)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button type="button" onClick={() => jumpToSection("in-progress")} className={jumpClass}>
                     {formatCount(filtered.working)} running
                   </button>
                 ) : (
-                  "Nothing running"
+                  filtered.needsYou.length > 0 ? "nothing running" : "Nothing running"
                 )}
                 {/* The headline says it when nothing else needs you */}
                 {filtered.failed > 0 && (filtered.needsYou.length > 0 || justCleared) && (
@@ -1076,26 +1073,15 @@ export function App() {
             <NeedsYou
               items={filtered.needsYou}
               multiHost={multiHost}
+              firstId={firstNeedsYou}
               onRefresh={() => void fetchState()}
               defer={defer}
             />
-            <div ref={composerBarRef} className="mb-8" data-motion="composer">
-              <button
-                type="button"
-                data-shortcut="c"
-                onClick={() => openComposer()}
-                className="flex h-11 w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-foreground/12 px-3.5 text-left text-[15px] text-muted-foreground transition-[border-color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:border-foreground/25 active:scale-[0.99] focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <span className="truncate">
-                  {state?.nodes.some((n) => n.online)
-                    ? "Give an agent work, or add a task…"
-                    : "Add a task or note…"}
-                </span>
-                <Kbd aria-hidden="true" className="shrink-0 pointer-coarse:hidden">
-                  C
-                </Kbd>
-              </button>
-            </div>
+            <UndeliveredAnswers
+              posts={undelivered}
+              onClear={(id) => setClearedAnswer(id, "1")}
+              onRefresh={() => void fetchState()}
+            />
             <TodoSection
               todos={filtered.todos}
               repoFilter={activeRepo}
@@ -1111,12 +1097,13 @@ export function App() {
               onRefresh={() => void fetchState()}
             />
             <StreamSection
-              posts={filtered.stream}
+              posts={filtered.stream.filter((p) => !undelivered.includes(p))}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
               searchQuery={searchQuery}
               hasOtherItems={
                 filtered.needsYou.length +
+                  undelivered.length +
                   filtered.todos.length +
                   filtered.agents.length +
                   filtered.working +
@@ -1127,15 +1114,25 @@ export function App() {
               onMarkSeen={markSeen}
               onRefresh={() => void fetchState()}
             />
-            <Button
-              variant="ghost"
-              size="xs"
-              className="-ml-2.5 text-muted-foreground pointer-coarse:hidden"
-              onClick={() => setShortcutsOpen(true)}
-            >
-              Shortcuts
-              <Kbd aria-hidden="true">?</Kbd>
-            </Button>
+            <div className="-ml-2.5 flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={() => setConnectOpen(true)}
+              >
+                Connect
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground pointer-coarse:hidden"
+                onClick={() => setShortcutsOpen(true)}
+              >
+                Shortcuts
+                <Kbd aria-hidden="true">?</Kbd>
+              </Button>
+            </div>
           </>
           )}
         </BoardMotion>
@@ -1193,8 +1190,8 @@ export function App() {
             openComposer();
           }}
           className={cn(
-            "fixed right-4 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[translate,scale,opacity] ease-(--easing-enter) outline-none active:scale-[0.95] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-opacity motion-reduce:translate-y-0 motion-reduce:scale-100 sm:hidden",
-            composerOffscreen && !composerOpen && !connectOpen && !shortcutsOpen && banners.length === 0
+            "bodo-fab fixed right-5 bottom-[calc(1rem+max(env(safe-area-inset-bottom,0px),var(--kb-inset,0px)))] z-30 flex size-12 items-center justify-center rounded-full bg-foreground/92 text-background shadow-(--elevation-overlay) backdrop-blur-md transition-[translate,scale,opacity] ease-(--easing-enter) outline-none active:scale-[0.95] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-opacity motion-reduce:translate-y-0 motion-reduce:scale-100 sm:hidden",
+            !composerOpen && !connectOpen && !shortcutsOpen && banners.length === 0
               ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-200"
               : "pointer-events-none translate-y-3 scale-90 opacity-0 duration-150"
           )}

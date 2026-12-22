@@ -6,7 +6,6 @@ import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useDrafts, useNewestFirst } from "../hooks";
 import {
-  ago,
   extractMessagesFromShow,
   isActiveT3Status,
   isFailedT3Status,
@@ -15,10 +14,23 @@ import {
   type ThreadMessage,
 } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
-import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
+import { Meta, ProjectIcon, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { ReplyForm } from "./ReplyForm";
-import { RowAside, RowDivider, RowUnder, listClass, rowClass, type RowStatus } from "./Row";
+import {
+  RowAside,
+  RowDivider,
+  RowLead,
+  RowUnder,
+  listClass,
+  rowClass,
+  rowGrid,
+  rowMeta,
+  rowText,
+  rowTime,
+  type RowStatus,
+} from "./Row";
+import { Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
 // The bare panel opens at full size; BoardMotion animates what that moves
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
@@ -59,6 +71,15 @@ const looksLikePrompt = (text: string) =>
   /^(run one\b|you are\b|strictly\b|act as\b|do not\b|<system)/i.test(text.trim()) ||
   /strictly read-only/i.test(text);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
+
+/** The newer of what the agent posted and what it last said in its thread. */
+function latestUpdate(t: T3Thread): string | null {
+  const said = t.latestMessage && !looksLikePrompt(t.latestMessage) ? t.latestMessage : null;
+  const posted = t.post?.message ?? null;
+  if (said && posted && t.latestMessageAt && t.post!.updatedAt > t.latestMessageAt) return plainText(posted);
+  const latest = said ?? posted;
+  return latest ? plainText(latest) : null;
+}
 
 /** Running goes without saying in a list of active agents. */
 function threadStatus(t: T3Thread): RowStatus | null {
@@ -165,8 +186,8 @@ export function NowSection({
     status,
     project,
     title,
+    latest,
     meta,
-    detail,
     updatedAt,
     pr,
     onOpen,
@@ -177,14 +198,17 @@ export function NowSection({
     status: RowStatus | null;
     project: string | null;
     title: string;
+    /** What it is doing this minute, on a closed row. Open, its messages say so. */
+    latest?: string | null;
     meta: Array<React.ReactNode | null | undefined | false>;
-    detail?: string | null;
     updatedAt: string;
     pr?: { number: number; url: string };
     onOpen?: () => void;
     children: React.ReactNode;
   }) {
     const isExpanded = expandedId === key;
+    const hasLead = Boolean(project);
+    const text = isExpanded ? title : latest || title;
     return (
       <Collapsible
         key={key}
@@ -199,23 +223,28 @@ export function NowSection({
         }}
         className={rowClass}
       >
-        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 px-3 py-2.5">
+        <div className={rowGrid(hasLead)}>
+          {project && <RowLead project={project} status={status} />}
           {/* The trigger's ::after covers the row; links sit above it. */}
           <CollapsibleTrigger
             data-toggle=""
-            className="min-w-0 text-left text-[15px] leading-[22px] font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            className={cn(
+              rowText(hasLead),
+              hasLead && !isExpanded ? "text-muted-foreground" : "text-foreground",
+              "min-w-0 text-left text-[15px] leading-[22px] outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+            )}
           >
             <span
               className={cn("block", isExpanded ? "wrap-anywhere" : "truncate")}
-              title={isExpanded ? undefined : title}
+              title={isExpanded ? undefined : text}
             >
-              {title}
+              {text}
             </span>
           </CollapsibleTrigger>
-          <RowAside status={status} project={isExpanded ? null : project} time={timeAgo(updatedAt)} />
+          <RowAside status={status} time={timeAgo(updatedAt)} className={rowTime(hasLead)} />
           {isExpanded ? (
-            <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
-              <Meta parts={[...meta, detail]} />
+            <div className={cn(hasLead ? "col-span-2 sm:col-start-2" : "col-span-2", rowMeta)}>
+              <Meta parts={meta} />
               {pr && (
                 <a
                   href={pr.url}
@@ -228,12 +257,12 @@ export function NowSection({
               )}
             </div>
           ) : (
-            <RowUnder status={status} project={project} />
+            !hasLead && <RowUnder status={status} />
           )}
         </div>
         {isExpanded && (
           <CollapsiblePanel>
-            <div className="flex flex-col gap-3 px-3 pt-2 pb-3">{children}</div>
+            <div className="px-3 pt-1.5 pb-4">{children}</div>
           </CollapsiblePanel>
         )}
       </Collapsible>
@@ -247,24 +276,26 @@ export function NowSection({
       key: a.key,
       motionId: agentMotionId(a),
       status: working ? null : { tone: "neutral", label: a.quiet ? "Quiet" : "Answered" },
-      project: repoFilter ? null : a.repo,
-      title: plainText(a.message),
+      project: repoFilter ? null : (a.repo ?? a.agent),
+      title: a.agent,
+      latest: plainText(a.message),
       meta: [
-        !repoFilter && a.repo && withIcon(<ProjectIcon name={a.repo} />, a.repo),
-        withIcon(<AgentIcon agent={a.agent} provider={a.provider} />, a.agent),
         a.rexBlock && "Rex",
         sideBranch(a.branch),
         !a.rexBlock && multiHost && a.host,
       ],
       updatedAt: a.updatedAt,
       children: (
-        <>
-          <RexTarget target={a} />
-          <Markdown text={a.message} className="text-[15px] leading-normal text-foreground text-pretty" />
-          <p className="text-[13px] text-muted-foreground">
-            {[a.repo, a.agent, a.branch, !a.rexBlock && a.host].filter(Boolean).join(", ")}
-          </p>
-        </>
+        <Thread>
+          <ThreadPost name={a.agent} provider={a.provider} time={timeAgo(a.updatedAt)}>
+            <Markdown text={a.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+            {a.rexBlock && (
+              <div className="mt-2">
+                <RexTarget target={a} />
+              </div>
+            )}
+          </ThreadPost>
+        </Thread>
       ),
     });
   }
@@ -275,6 +306,7 @@ export function NowSection({
     const status = threadStatus(t);
     // What it is doing: the thread's name if it names the work, else its latest update or what
     // it was asked. Then the thread's name says who.
+    const who = t.post?.agent ?? t.provider;
     const askText = t.latestAsk ? plainText(t.latestAsk) : null;
     const task = namedForTask(t.title)
       ? null
@@ -289,85 +321,79 @@ export function NowSection({
       status,
       project: repoFilter ? null : t.projectTitle,
       title: task ?? t.title,
+      latest: latestUpdate(t),
       meta: [
-        !repoFilter && withIcon(<ProjectIcon name={t.projectTitle} />, t.projectTitle),
-        withIcon(
-          <AgentIcon agent={t.post?.agent ?? t.provider} provider={t.provider} />,
-          task ? t.title : (t.post?.agent ?? t.provider)
-        ),
+        task && t.title,
         t.post?.repo &&
           t.post.repo.toLowerCase() !== t.projectTitle.toLowerCase() &&
           withIcon(<ProjectIcon name={t.post.repo} />, t.post.repo),
         sideBranch(t.post?.branch ?? null),
+        t.host,
         !!t.subagentCount && `${t.subagentCount} subagent${t.subagentCount === 1 ? "" : "s"}`,
       ],
-      detail: !t.post && t.latestMessage ? plainText(t.latestMessage) : null,
       updatedAt: t.updatedAt,
       pr: t.pullRequests[0],
       onOpen: () => void loadThreadMessages(t),
       children: (
         <>
-          {t.post && (
-            <div>
-              <div className="text-[13px] text-muted-foreground">
-                {`${t.post.agent} posted ${ago(t.post.updatedAt)}`}
-              </div>
-              <Markdown text={t.post.message} className="text-[15px] leading-normal text-foreground text-pretty" />
-            </div>
-          )}
-          {detail?.loading && detail.messages.length === 0 && (
-            <p className="text-[15px] text-muted-foreground">
-              {t.latestMessage || "Loading messages…"}
-            </p>
-          )}
-          {detail?.error && (
-            <p className="text-xs text-destructive" role="alert">
-              {detail.error}
-            </p>
-          )}
-          {detail && !detail.loading && !detail.error && detail.messages.length === 0 && (
-            <p className="text-[15px] text-muted-foreground">No recent messages.</p>
-          )}
-          {detail && detail.messages.length > 0 && (
-            <div className="flex max-h-80 flex-col gap-3 overflow-y-auto overscroll-contain">
-              {detail.messages.map((m, idx) => (
-                <div key={idx}>
-                  <div className="text-[13px] text-muted-foreground">
-                    {m.role === "user" ? "You" : m.role === "assistant" ? t.provider : m.role}
-                  </div>
-                  <Markdown text={m.text} className="text-[15px] leading-normal text-foreground" />
-                </div>
-              ))}
-            </div>
-          )}
-          <ReplyForm
-            label={`Message T3 thread ${t.title}`}
-            placeholder="Send a message…"
-            className="bg-card"
-            value={drafts[key] || ""}
-            onChange={(v) => setDraft(key, v)}
-            onSend={() => void sendToThread(t)}
-            busy={sending[key]}
-            error={sendError[key]}
-            notice={sendNotice[key]}
-          />
-          <div className="flex min-h-7 items-center justify-between gap-2">
-            <span className="min-w-0 text-[13px] wrap-anywhere text-muted-foreground">
-              {[t.projectTitle, t.branch, t.host]
-                .filter(Boolean)
-                .join(", ")}
-            </span>
-            {t.t3Url && (
-              <Button
-                variant="ghost"
-                size="xs"
-                render={<a {...t3LinkProps(t.t3Url)} />}
+          <Thread max={4}>
+            {t.post && (
+              <ThreadPost
+                key="post"
+                name={t.post.agent}
+                provider={t.provider}
+                time={timeAgo(t.post.updatedAt)}
+                note="on Bodo"
               >
-                Open T3
-                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-              </Button>
+                <Markdown text={t.post.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+              </ThreadPost>
             )}
-          </div>
+            {(!detail || (detail.loading && detail.messages.length === 0)) && (
+              <ThreadPost key="loading" name={who} provider={t.provider}>
+                <p className="text-[15px] leading-[22px] text-muted-foreground">
+                  {t.latestMessage ? plainText(t.latestMessage) : "Loading messages…"}
+                </p>
+              </ThreadPost>
+            )}
+            {detail?.messages.map((m, idx) => {
+              const you = m.role === "user";
+              return (
+                <ThreadPost
+                  key={idx}
+                  you={you}
+                  name={you ? "You" : m.role === "assistant" ? who : m.role}
+                  provider={t.provider}
+                >
+                  <Markdown text={m.text} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                </ThreadPost>
+              );
+            })}
+            <ThreadPost key="reply" you>
+              <ReplyForm
+                label={`Message T3 thread ${t.title}`}
+                placeholder="Send a message…"
+                quiet
+                className="-mt-[7px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5"
+                value={drafts[key] || ""}
+                onChange={(v) => setDraft(key, v)}
+                onSend={() => void sendToThread(t)}
+                busy={sending[key]}
+                error={sendError[key] || detail?.error}
+                notice={sendNotice[key]}
+              />
+              {t.t3Url && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-1 -ml-2.5 text-muted-foreground"
+                  render={<a {...t3LinkProps(t.t3Url)} />}
+                >
+                  Open T3
+                  <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+                </Button>
+              )}
+            </ThreadPost>
+          </Thread>
         </>
       ),
     });

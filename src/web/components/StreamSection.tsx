@@ -1,25 +1,31 @@
 import React, { useState } from "react";
-import {
-  ArrowUpRight,
-  Check,
-  CornerDownRight,
-  MessageCircleQuestion,
-  MessageSquare,
-  Play,
-} from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import type { Post } from "../../shared/types";
-import { errorText, nudge, replyToPost } from "../api";
+import { errorText, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats } from "../fold";
 import { useDrafts } from "../hooks";
-import { ago, dayLabel, linkLabel, timeAgo } from "../utils";
+import { dayLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
-import { AgentIcon, Meta, ProjectIcon, withIcon } from "./Icons";
-import { ClampedMarkdown, Markdown } from "./Markdown";
+import { Meta } from "./Icons";
+import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
-import { RowAside, RowDivider, RowUnder, listClass, rowClass, type RowStatus } from "./Row";
+import {
+  RowAside,
+  RowDivider,
+  RowLead,
+  RowUnder,
+  listClass,
+  rowClass,
+  rowGrid,
+  rowMeta,
+  rowText,
+  rowTime,
+  type RowStatus,
+} from "./Row";
+import { Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
 // The bare panel opens at full size; BoardMotion animates what that moves
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
@@ -41,13 +47,6 @@ interface StreamSectionProps {
 const RECENT = 5;
 const PAGE = 20;
 
-/** Long enough for a working agent to check in. After a day, sending it on would only confuse. */
-function notPickedUp(p: Post): boolean {
-  if (p.pickup !== "waiting" || p.nudgedAt || !p.resolvedAt) return false;
-  const minutes = (Date.now() - Date.parse(p.resolvedAt)) / 60_000;
-  return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
-}
-
 /** What a post is, in a word. Only a word with color shows before the row is opened. */
 function postState(p: Post): RowStatus {
   const plain = (label: string): RowStatus => ({ label, tone: "neutral" });
@@ -60,7 +59,6 @@ function postState(p: Post): RowStatus {
     if (p.resolvedBy?.startsWith("replaced by ")) return plain("Replaced");
   }
   if (p.resolvedAt) {
-    if (notPickedUp(p)) return { label: "Not delivered", tone: "warn" };
     return plain(p.replies.length > 0 ? "Answered" : "Dismissed");
   }
   return p.state === "blocked"
@@ -84,19 +82,13 @@ export function StreamSection({
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
   const [busyId, setBusyId] = useState<string | null>(null);
-  /** Nudged rows stay put, rather than leaving as you tap. */
-  const [nudged, setNudged] = useState<string[]>([]);
-  const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<"all" | "done" | "answered" | "progress" | "notes">("all");
-
-  // Your answer went nowhere yet, so it stays in sight however old the question is
-  const stuck = posts.filter((p) => notPickedUp(p) || (p.pickup === "waiting" && nudged.includes(p.id)));
 
   // A row you opened or are writing in doesn't disappear under you
   const held = (p: Post) => p.id === openId || Boolean(drafts[p.id]?.trim());
   const folded = foldIntoDone(
-    posts.filter((p) => !stuck.includes(p) && !(p.state === "working" && activePostIds.has(p.id))),
+    posts.filter((p) => !(p.state === "working" && activePostIds.has(p.id))),
     held
   );
   const { partsBy } = folded;
@@ -136,7 +128,7 @@ export function StreamSection({
   const full = showAll || Boolean(searchQuery?.trim());
   const rows =
     !full
-      ? grouped.rows
+      ? doneRows
       : activeFilter === "done"
       ? doneRows
       : activeFilter === "answered"
@@ -177,29 +169,20 @@ export function StreamSection({
     }
   }
 
-  async function sendNudge(postId: string) {
-    setNudgingId(postId);
-    setErrors((e) => ({ ...e, [`nudge:${postId}`]: "" }));
-    try {
-      await nudge(postId);
-      setNudged((ids) => [...ids, postId]);
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({ ...e, [`nudge:${postId}`]: errorText(err) }));
-    } finally {
-      setNudgingId(null);
-    }
-  }
-
   function renderPost(p: Post, highlightNew = false) {
     const state = postState(p);
     const { label } = state;
     const shownState = state.tone === "neutral" ? null : state;
-    const project = repoFilter ? null : p.repo;
+    const project = repoFilter ? null : (p.repo ?? p.agent);
+    const hasLead = Boolean(project);
     const open = openId === p.id;
     const isNew = highlightNew && isNewPost(p);
-    const parts = open ? partsBy.get(p.id) : undefined;
-    const earlier = earlierBy.get(p.id) ?? [];
+    // The task from its start: what led up to this post, then the post
+    const thread = open
+      ? [...(partsBy.get(p.id) ?? []), ...(earlierBy.get(p.id) ?? []), p].sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
+        )
+      : [];
     const toggle = (next: boolean) => animateLayout(() => setOpenId(next ? p.id : null));
     const when = new Date(p.createdAt).toLocaleString([], {
       month: "short",
@@ -208,8 +191,6 @@ export function StreamSection({
       minute: "2-digit",
     });
     const meta = [
-      project && withIcon(<ProjectIcon name={project} />, project),
-      withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, p.agent),
       p.to && `for ${p.to}`,
       p.topic,
       p.branch,
@@ -228,7 +209,7 @@ export function StreamSection({
         onOpenChange={toggle}
         className={rowClass}
       >
-        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 px-3 py-2.5">
+        <div className={rowGrid(hasLead)}>
           {/* Covers the row; links, and text once it is open, sit above it */}
           <CollapsibleTrigger
             data-toggle=""
@@ -236,134 +217,88 @@ export function StreamSection({
           >
             <span className="sr-only">{`${label}: ${p.agent}${p.repo ? `, ${p.repo}` : ""}`}</span>
           </CollapsibleTrigger>
-          <div
-            className={cn(
-              "min-w-0",
-              // Open, the text can be selected with a mouse; a tap anywhere but a link closes it
-              open
-                ? "relative pointer-coarse:pointer-events-none pointer-coarse:[&_a]:pointer-events-auto"
-                : "pointer-events-none relative [&_a]:pointer-events-auto"
-            )}
-          >
-            <ClampedMarkdown
-              text={p.message}
-              details={p.details}
-              open={open}
-              lines={1}
-              className={cn(
-                "text-[15px] leading-[22px] text-pretty",
-                p.state === "working" && !open ? "text-muted-foreground" : "text-foreground"
-              )}
-            />
-            {open && <Gallery images={p.images} className="mt-2" />}
-            {open && p.actionUrl && (
-              <Button
-                variant="outline"
-                size="xs"
-                className="pointer-events-auto mt-2"
-                render={<a href={p.actionUrl} target="_blank" rel="noreferrer" />}
-              >
-                {linkLabel(p.actionUrl)}
-                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-              </Button>
-            )}
-            {open && p.replies.map((r) => (
-              <div key={r.id} className="mt-0.5 flex gap-1.5 text-[15px] leading-[22px]">
-                <CornerDownRight
-                  aria-hidden="true"
-                  className="mt-1 size-3.5 shrink-0 text-muted-foreground"
-                />
-                <span className="max-w-[40%] shrink-0 truncate text-muted-foreground" title={r.author}>
-                  {r.author}
-                </span>
-                <ClampedMarkdown text={r.message} open={open} className="min-w-0 text-foreground" />
-              </div>
-            ))}
-            {open &&
-              earlier.map((e) => (
-                <div key={e.id} className="mt-1.5 flex gap-1.5 text-[15px] leading-[22px] text-muted-foreground">
-                  <Check aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
-                  <Markdown text={e.message} className="min-w-0 flex-1" />
-                  <span className="shrink-0 text-[13px] tabular-nums">{timeAgo(e.createdAt)}</span>
-                </div>
-              ))}
-            {/* The task's own history, newest first: not more work under way */}
-            {parts?.map((s) => {
-              const PartIcon = s.state === "working" ? Play : s.state === "note" ? MessageSquare : MessageCircleQuestion;
-              const verb = s.state === "working" ? "Started" : s.state === "note" ? "Note" : "Asked";
-              return (
-                <div key={s.id} className="mt-2 text-[15px] leading-[22px] text-muted-foreground">
-                  <div className="flex items-center gap-1.5 text-[13px] leading-5">
-                    <PartIcon aria-hidden="true" className="size-3 shrink-0" />
-                    <span>{`${verb} ${ago(s.createdAt)}`}</span>
-                  </div>
-                  <div className="pl-[18px]">
-                    <Markdown text={s.message} className="min-w-0" />
-                    <Gallery images={s.images} className="my-1.5" />
-                    {s.replies.map((r) => (
-                      <div key={r.id} className="mt-0.5 flex gap-1.5">
-                        <CornerDownRight aria-hidden="true" className="mt-1 size-3.5 shrink-0" />
-                        <span className="max-w-[40%] shrink-0 truncate" title={r.author}>
-                          {r.author}
-                        </span>
-                        <Markdown text={r.message} className="min-w-0 text-foreground" />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="pointer-events-none relative">
-            <RowAside
-              status={shownState}
-              project={open ? null : project}
-              time={timeAgo(p.createdAt)}
-              isNew={isNew}
-            />
-          </div>
+          {project && <RowLead project={project} status={shownState} />}
           {open ? (
-            <div className="pointer-events-none relative col-span-2 mt-1 flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
+            <div className={cn(rowText(hasLead), rowMeta, "pointer-events-none relative")}>
               <Meta parts={[label, ...meta]} />
             </div>
           ) : (
-            <div className="pointer-events-none relative">
-              <RowUnder status={shownState} project={project} />
-            </div>
-          )}
-          {p.canNudge && notPickedUp(p) && (
-            <Button
-              variant="outline"
-              size="xs"
-              className="relative col-start-1 mt-1.5 justify-self-start"
-              disabled={nudgingId === p.id}
-              onClick={() => void sendNudge(p.id)}
+            <p
+              className={cn(
+                rowText(hasLead),
+                "pointer-events-none relative min-w-0 truncate text-[15px] leading-[22px]",
+                hasLead || p.state === "working" ? "text-muted-foreground" : "text-foreground"
+              )}
             >
-              Nudge
-              <span className="sr-only"> {p.agent}</span>
-            </Button>
-          )}
-          {errors[`nudge:${p.id}`] && (
-            <p role="alert" className="relative col-span-2 text-[13px] text-destructive">
-              {errors[`nudge:${p.id}`]}
+              {plainText(p.message)}
             </p>
+          )}
+          <RowAside
+            status={shownState}
+            time={timeAgo(p.createdAt)}
+            isNew={isNew}
+            className={cn("pointer-events-none relative", rowTime(hasLead))}
+          />
+          {!open && !hasLead && shownState && (
+            <div className="pointer-events-none relative">
+              <RowUnder status={shownState} />
+            </div>
           )}
         </div>
         {open && (
           <CollapsiblePanel>
-            <div className="px-3 pt-1 pb-3">
-              {p.rexBlock && <div className="mb-2"><RexTarget target={p} /></div>}
-              <ReplyForm
-                label={`Reply to ${p.agent}`}
-                placeholder={`Reply to ${p.agent}…`}
-                className="bg-card"
-                value={drafts[p.id] || ""}
-                onChange={(v) => setDraft(p.id, v)}
-                onSend={() => void sendReply(p)}
-                busy={busyId === p.id}
-                error={errors[p.id]}
-              />
-            </div>
+            <Thread className="px-3 pt-1.5 pb-4">
+              {thread.flatMap((s) => [
+                <ThreadPost key={s.id} name={s.agent} provider={s.provider} time={timeAgo(s.createdAt)}>
+                  <ClampedMarkdown
+                    text={s.message}
+                    details={s.details}
+                    open={s === p ? true : undefined}
+                    lines={0}
+                    label={`from ${s.agent}`}
+                    className="text-[15px] leading-[22px] text-foreground text-pretty"
+                  />
+                  <Gallery images={s.images} className="mt-2" />
+                  {s.actionUrl && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      render={<a href={s.actionUrl} target="_blank" rel="noreferrer" />}
+                    >
+                      {linkLabel(s.actionUrl)}
+                      <ArrowUpRight data-icon="inline-end" className="size-3.5" />
+                    </Button>
+                  )}
+                  {s === p && p.rexBlock && (
+                    <div className="mt-2">
+                      <RexTarget target={p} />
+                    </div>
+                  )}
+                </ThreadPost>,
+                ...s.replies.map((r) => {
+                  const you = r.source === "human";
+                  return (
+                    <ThreadPost key={r.id} you={you} name={you ? "You" : r.author} time={timeAgo(r.createdAt)}>
+                      <Markdown text={r.message} className="text-[15px] leading-[22px] text-foreground text-pretty" />
+                    </ThreadPost>
+                  );
+                }),
+              ])}
+              <ThreadPost key="reply" you>
+                <ReplyForm
+                  label={`Reply to ${p.agent}`}
+                  placeholder={`Reply to ${p.agent}…`}
+                  quiet
+                  className="-mt-[7px] -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5"
+                  value={drafts[p.id] || ""}
+                  onChange={(v) => setDraft(p.id, v)}
+                  onSend={() => void sendReply(p)}
+                  busy={busyId === p.id}
+                  error={errors[p.id]}
+                />
+              </ThreadPost>
+            </Thread>
           </CollapsiblePanel>
         )}
       </Collapsible>
@@ -384,21 +319,7 @@ export function StreamSection({
         </p>
       ) : (
         <>
-          {stuck.length > 0 && (
-            <div className="mb-8">
-              <h2 data-motion="h:not-picked-up" className="mb-0.5 text-[13px] font-medium text-muted-foreground">
-                Answers not delivered
-              </h2>
-              <div className={listClass}>
-                {stuck.map((p, idx) => (
-                  <React.Fragment key={p.id}>
-                    {idx > 0 && <RowDivider />}
-                    {renderPost(p)}
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-          )}
+          {(full || rows.length > 0) && (
           <div className="mb-0.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2
@@ -406,7 +327,7 @@ export function StreamSection({
                 data-motion="h:done"
                 className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
               >
-                Activity
+                {full ? "Activity" : "Finished"}
               </h2>
               {newCount > 0 && onMarkSeen && (
                 <Button
@@ -445,7 +366,8 @@ export function StreamSection({
               </div>
             )}
           </div>
-          {rows.length === 0 && (
+          )}
+          {full && rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
               No activity yet.
             </p>
@@ -482,7 +404,7 @@ export function StreamSection({
               Show older
             </Button>
           )}
-          {(full ? showAll : rows.length > RECENT) && (
+          {(full ? showAll : grouped.rows.length > Math.min(rows.length, RECENT)) && (
             <Button
               variant="ghost"
               size="sm"

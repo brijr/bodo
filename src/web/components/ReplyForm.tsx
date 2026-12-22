@@ -12,6 +12,8 @@ interface ReplyFormProps {
   error?: string;
   notice?: string;
   className?: string;
+  /** Plain text until you write in it, for where one-tap answers come first. */
+  quiet?: boolean;
 }
 
 /** Auto-growing composer: starts at one line, expands as you type, Enter sends and Shift+Enter adds a newline. */
@@ -25,6 +27,7 @@ export function ReplyForm({
   error,
   notice,
   className,
+  quiet = false,
 }: ReplyFormProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canSend = value.trim().length > 0;
@@ -84,6 +87,9 @@ export function ReplyForm({
             "dark:border-white/12 dark:shadow-none dark:hover:border-white/20 dark:focus-within:border-white/30 dark:focus-within:shadow-none dark:focus-within:ring-white/[0.07]",
             error &&
               "border-destructive/45 focus-within:border-destructive/70 focus-within:ring-destructive/15 dark:border-destructive/50 dark:focus-within:border-destructive/75 dark:focus-within:ring-destructive/20",
+            quiet &&
+              !canSend &&
+              "border-transparent bg-transparent shadow-none hover:border-transparent dark:border-transparent dark:hover:border-transparent",
             busy && "opacity-75",
             className
           )}
@@ -114,6 +120,7 @@ export function ReplyForm({
             data-pending={busy || undefined}
             disabled={busy || !canSend}
             className={cn(
+              quiet && !canSend && "invisible",
               "relative inline-flex size-7 shrink-0 items-center justify-center rounded-full transition-[background-color,color,scale] duration-(--duration-state) ease-(--easing-state) outline-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:after:absolute pointer-coarse:after:-inset-2",
               busy
                 ? "cursor-default bg-foreground/75 text-background"
