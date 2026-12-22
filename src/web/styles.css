@@ -478,6 +478,18 @@
   animation: bodo-line-in 320ms var(--easing-enter) var(--post-delay, 0ms) backwards;
 }
 
+/* The activity page comes in from the side it goes back to */
+@keyframes bodo-view-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.bodo-view-in {
+  animation: bodo-view-in 280ms var(--easing-enter);
+}
+
 /* A copy left fading where a row was must not play the row's entrance again */
 [data-ghost] * {
   animation: none !important;
@@ -488,7 +500,8 @@
   .bodo-post {
     --post-from: 0px !important;
   }
-  .bodo-thread-line {
+  .bodo-thread-line,
+  .bodo-view-in {
     animation: none;
   }
 }

@@ -27,6 +27,9 @@ interface NowSectionProps {
   agents: AgentPresence[];
   multiHost: boolean;
   repoFilter: string | null;
+  /** The whole list. Closed, only what failed shows. */
+  open: boolean;
+  onHide?: () => void;
   onRefresh: () => void;
 }
 
@@ -84,6 +87,8 @@ export function NowSection({
   agents,
   multiHost,
   repoFilter,
+  open,
+  onHide,
   onRefresh,
 }: NowSectionProps) {
   const animateLayout = useAnimateLayout();
@@ -114,8 +119,9 @@ export function NowSection({
   // Failures never hide behind "Show more"
   let shownActive = 0;
   const capped = current.filter((r) => isFailedRow(r) || shownActive++ < MAX_ACTIVE);
-  const rows = showAll ? current : capped;
-  const hiddenCount = current.length - rows.length;
+  const closed = current.filter((r) => isFailedRow(r) || r.key === expandedId);
+  const rows = !open ? closed : showAll ? current : capped;
+  const hiddenCount = open ? current.length - rows.length : 0;
 
   async function loadThreadMessages(t: T3Thread) {
     const key = threadKey(t);
@@ -427,9 +433,16 @@ export function NowSection({
   return (
     <section className="mb-8" aria-labelledby="in-progress">
       {postPage}
-      <h2 id="in-progress" data-motion="h:in-progress" className="mb-0.5 scroll-mt-16 text-[13px] font-medium text-muted-foreground">
-        Active agents
-      </h2>
+      <div data-motion={open ? "h:in-progress" : "h:failed"} className="mb-0.5 flex items-center justify-between">
+        <h2 id="in-progress" className="scroll-mt-16 text-[13px] font-medium text-muted-foreground">
+          {open ? "Active agents" : "Failed"}
+        </h2>
+        {open && onHide && (
+          <Button variant="ghost" size="xs" className="-mr-2 text-muted-foreground" onClick={onHide}>
+            Hide
+          </Button>
+        )}
+      </div>
       <div className={listClass}>
         {rows.map((r, idx) => (
           <React.Fragment key={r.key}>
@@ -438,7 +451,7 @@ export function NowSection({
           </React.Fragment>
         ))}
       </div>
-      {(hiddenCount > 0 || showAll) && (
+      {open && (hiddenCount > 0 || showAll) && (
         <Button
           variant="ghost"
           size="sm"

@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import { ALWAYS_AUTHOR } from "../../shared/always";
@@ -24,14 +24,19 @@ interface StreamSectionProps {
   activePostIds: ReadonlySet<string>;
   repoFilter: string | null;
   searchQuery?: string;
-  hasOtherItems?: boolean;
-  seenBefore?: number | null;
+  /** Everything, on its own page. Otherwise only what finished since you last looked. */
+  full?: boolean;
+  /** Leaves that page. */
+  onBack?: () => void;
+  /** Opens that page. */
+  onShowAll?: () => void;
+  seenBefore: number;
   onMarkSeen?: () => void;
   onRefresh: () => void;
 }
 
-/** Shown before the full list is asked for. */
-const RECENT = 4;
+/** New ones shown before the rest wait on the activity page. */
+const RECENT = 5;
 const PAGE = 20;
 
 /** What a post is, in a word. Only a word with color shows before the row is opened. */
@@ -59,7 +64,9 @@ export function StreamSection({
   activePostIds,
   repoFilter,
   searchQuery,
-  hasOtherItems = false,
+  full: asked = false,
+  onBack,
+  onShowAll,
   seenBefore,
   onMarkSeen,
   onRefresh,
@@ -68,7 +75,6 @@ export function StreamSection({
   const phone = useIsPhone();
   const lastOpen = useRef<Post | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
   const [visible, setVisible] = useState(PAGE);
   const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -116,10 +122,12 @@ export function StreamSection({
   ];
   const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "all";
   // A search looks through everything
-  const full = showAll || Boolean(searchQuery?.trim());
+  const full = asked || Boolean(searchQuery?.trim());
+  const isNewPost = (p: Post) =>
+    Date.parse((isAutoAnswered(p) && p.resolvedAt) || p.createdAt) > seenBefore;
   const rows =
     !full
-      ? grouped.rows.filter((p) => isDoneRow(p) || isAutoAnswered(p))
+      ? grouped.rows.filter((p) => ((p.state === "done" || isAutoAnswered(p)) && isNewPost(p)) || p.id === openId)
       : activeFilter === "done"
       ? doneRows
       : activeFilter === "answered"
@@ -130,8 +138,6 @@ export function StreamSection({
             ? noteRows
             : grouped.rows;
 
-  const isNewPost = (p: Post) => seenBefore != null && Date.parse(p.createdAt) > seenBefore;
-  const newCount = rows.filter(isNewPost).length;
 
   const days: Array<{ label: string; posts: Post[] }> = [];
   for (const p of rows.slice(0, full ? visible : RECENT)) {
@@ -160,13 +166,14 @@ export function StreamSection({
     }
   }
 
-  function renderPost(p: Post, highlightNew = false, asPage = false) {
+  function renderPost(p: Post, asPage = false) {
     const state = postState(p);
     const { label } = state;
     const shownState = state.tone === "neutral" ? null : state;
     const name = (repoFilter ? null : p.repo) ?? p.agent;
     const open = openId === p.id;
-    const isNew = highlightNew && isNewPost(p);
+    // Without the full list everything is new, which goes without saying
+    const isNew = asked && isNewPost(p);
     // The task from its start: what led up to this post, then the post
     const thread = open || asPage
       ? [...(partsBy.get(p.id) ?? []), ...(earlierBy.get(p.id) ?? []), p].sort((a, b) =>
@@ -283,18 +290,52 @@ export function StreamSection({
   // What was opened, even if the board has since moved it out of the list
   const openPost = posts.find((p) => p.id === openId);
   if (openPost) lastOpen.current = openPost;
-  const page = phone && lastOpen.current ? renderPost(lastOpen.current, false, true) : null;
+  const page = phone && lastOpen.current ? renderPost(lastOpen.current, true) : null;
 
-  if (posts.length === 0 && !searchQuery?.trim() && hasOtherItems) return null;
+  const postPage = page && (
+    <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()} sent={sent}>
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{page.meta}</div>
+      <Thread still>{page.posts}</Thread>
+    </PostPage>
+  );
+
+  if (!full && rows.length === 0) return postPage;
+  const more = full ? 0 : rows.length - RECENT;
 
   return (
-    <section className="mb-8">
-      {page && (
-        <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()} sent={sent}>
-          <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{page.meta}</div>
-          <Thread still>{page.posts}</Thread>
-        </PostPage>
-      )}
+    <section className={cn("mb-8", asked && "bodo-view-in")}>
+      {postPage}
+      <div className="mb-0.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <Button variant="ghost" size="icon-sm" aria-label="Back to the board" className="-ml-2" onClick={onBack}>
+              <ChevronLeft aria-hidden="true" className="size-5" />
+            </Button>
+          )}
+          <h2
+            id="updates"
+            data-motion="h:done"
+            className={cn(
+              "scroll-mt-16",
+              asked ? "-ml-1 text-[17px] leading-8 font-semibold" : "text-[13px] font-medium text-muted-foreground"
+            )}
+          >
+            {full ? "Activity" : "Finished"}
+          </h2>
+        </div>
+        {!full && onMarkSeen && (
+          <Button variant="ghost" size="xs" className="-mr-2 text-muted-foreground" onClick={() => animateLayout(onMarkSeen)}>
+            Clear
+          </Button>
+        )}
+        {full && filterOptions.length > 1 && (
+          <FilterTabs
+            options={filterOptions}
+            value={activeFilter}
+            onChange={(id) => animateLayout(() => setFilter(id))}
+          />
+        )}
+      </div>
       {posts.length === 0 ? (
         <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
           {searchQuery?.trim()
@@ -305,36 +346,6 @@ export function StreamSection({
         </p>
       ) : (
         <>
-          {(full || rows.length > 0) && (
-          <div className="mb-0.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2
-                id="updates"
-                data-motion="h:done"
-                className="scroll-mt-16 text-[13px] font-medium text-muted-foreground"
-              >
-                {full ? "Activity" : "Finished"}
-              </h2>
-              {newCount > 0 && onMarkSeen && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="-ml-1 text-muted-foreground"
-                  onClick={onMarkSeen}
-                >
-                  Mark read
-                </Button>
-              )}
-            </div>
-            {full && filterOptions.length > 1 && (
-              <FilterTabs
-                options={filterOptions}
-                value={activeFilter}
-                onChange={(id) => animateLayout(() => setFilter(id))}
-              />
-            )}
-          </div>
-          )}
           {full && rows.length === 0 && (
             <p data-motion="no-done" className="text-[15px] text-muted-foreground">
               No activity yet.
@@ -355,7 +366,7 @@ export function StreamSection({
                 {day.posts.map((p, idx) => (
                   <React.Fragment key={p.id}>
                     {idx > 0 && <RowDivider />}
-                    {renderPost(p, true).row}
+                    {renderPost(p).row}
                   </React.Fragment>
                 ))}
               </div>
@@ -372,21 +383,15 @@ export function StreamSection({
               Show older
             </Button>
           )}
-          {(full ? showAll : grouped.rows.length > Math.min(rows.length, RECENT)) && (
+          {more > 0 && (
             <Button
               variant="ghost"
               size="sm"
               data-motion="all-updates"
               className="mt-1 -ml-2.5 flex text-muted-foreground"
-              onClick={() =>
-                animateLayout(() => {
-                  setShowAll(!showAll);
-                  setVisible(PAGE);
-                  setFilter("all");
-                })
-              }
+              onClick={onShowAll}
             >
-              {showAll ? "Show fewer" : "Show all activity"}
+              {`${more} more`}
             </Button>
           )}
         </>

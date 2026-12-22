@@ -548,26 +548,33 @@ export function useDrafts(storageKey: string) {
 }
 
 const LAST_SEEN_KEY = "bodo:lastSeenAt";
+const NEW_SINCE_KEY = "bodo:newSince";
 const AWAY_THRESHOLD_MS = 60_000;
 
 /**
- * Tracks when the user last viewed the board so Updates that landed while they
- * were away get a quiet "New" dot. First visit initializes to now (no noise).
+ * Tracks when the user last looked at the board, so it can show what finished since.
+ * A reload is not a new look. The first visit starts from now.
  */
 export function useLastSeen() {
-  const [seenBefore, setSeenBefore] = useState<number | null>(() => {
+  const [seenBefore, setSeenBefore] = useState<number>(() => {
+    const now = Date.now();
     try {
-      const raw = localStorage.getItem(LAST_SEEN_KEY);
-      if (raw) {
-        const ts = Number(raw);
-        if (Number.isFinite(ts) && ts > 0) return ts;
-      }
-      localStorage.setItem(LAST_SEEN_KEY, String(Date.now()));
+      const read = (key: string) => Number(localStorage.getItem(key)) || 0;
+      const last = read(LAST_SEEN_KEY);
+      if (last > 0) return now - last < AWAY_THRESHOLD_MS ? read(NEW_SINCE_KEY) || last : last;
+      localStorage.setItem(LAST_SEEN_KEY, String(now));
     } catch {
       // Ignore storage errors
     }
-    return null;
+    return now;
   });
+  useEffect(() => {
+    try {
+      localStorage.setItem(NEW_SINCE_KEY, String(seenBefore));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [seenBefore]);
 
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -610,4 +617,38 @@ export function useLastSeen() {
   }, [stampNow]);
 
   return { seenBefore, markSeen };
+}
+
+/**
+ * All activity as a page of its own, so the browser's back leaves it. The board is put back
+ * where it was scrolled to.
+ */
+export function useActivityPage() {
+  const [activityOpen, setOpen] = useState(() => Boolean(history.state?.activity));
+  const boardScroll = useRef(0);
+
+  useEffect(() => {
+    // A post opened from the page has an entry of its own, and going back from it lands here
+    const onPop = () => setOpen(Boolean(history.state?.activity));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const shown = useRef(activityOpen);
+  useLayoutEffect(() => {
+    if (shown.current === activityOpen) return;
+    shown.current = activityOpen;
+    window.scrollTo({ top: activityOpen ? 0 : boardScroll.current, behavior: "instant" });
+  }, [activityOpen]);
+
+  const openActivity = useCallback(() => {
+    boardScroll.current = window.scrollY;
+    history.pushState({ activity: true }, "");
+    setOpen(true);
+  }, []);
+  const closeActivity = useCallback(() => {
+    setOpen(false);
+    if (history.state?.activity) history.back();
+  }, []);
+  return { activityOpen, openActivity, closeActivity };
 }

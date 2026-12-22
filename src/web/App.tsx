@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, Loader2, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ChevronDown, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
@@ -41,6 +41,7 @@ import {
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
+  useActivityPage,
   useBoardHotkeys,
   useDrafts,
   useKeyboardInset,
@@ -56,6 +57,7 @@ declare const __BODO_BUILD__: string;
 
 const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
 const jumpClass =
   "relative cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5";
 
@@ -79,6 +81,8 @@ export function App() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [showRunning, setShowRunning] = useState(false);
+  const { activityOpen, openActivity, closeActivity } = useActivityPage();
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openSearch = useCallback(() => {
@@ -641,6 +645,8 @@ export function App() {
 
   // What counts as news, and the notification each would show. An entry's key
   // changes when the same row has something new to say (it failed, or restarted).
+  // What started is news only to someone watching the list
+  const runningShown = showRunning && !activityOpen;
   const { known, bannerFor, postFor } = useMemo(() => {
     const known = new Map<string, string>();
     const bannerFor = new Map<string, Banner>();
@@ -663,7 +669,7 @@ export function App() {
       const id = agentMotionId(a);
       known.set(id, id);
       postFor.set(id, a.postId);
-      if (!filtered?.agents.includes(a)) continue;
+      if (!runningShown || !filtered?.agents.includes(a)) continue;
       bannerFor.set(id, {
         id,
         tone: "live",
@@ -683,7 +689,7 @@ export function App() {
       const failed = !live && isFailedT3Status(t.runStatus);
       if (!live && !failed) continue;
       known.set(`${id}:${failed ? "failed" : "live"}`, id);
-      if (!filtered?.t3Threads.includes(t)) continue;
+      if ((!failed && !runningShown) || !filtered?.t3Threads.includes(t)) continue;
       bannerFor.set(id, {
         id,
         tone: failed ? "danger" : "live",
@@ -695,7 +701,7 @@ export function App() {
     for (const p of state?.todos ?? []) known.set(`todo:${p.id}`, `todo:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
     return { known, bannerFor, postFor };
-  }, [state, filtered, orderedNeedsYou]);
+  }, [state, filtered, orderedNeedsYou, runningShown]);
 
   const activePostIds = useMemo(() => new Set(postFor.values()), [postFor]);
 
@@ -726,6 +732,7 @@ export function App() {
   };
 
   const openBanner = (id: string) => {
+    if (activityOpen) flushSync(closeActivity);
     const find = () => rowFor(id);
     const go = () => {
       const row = find();
@@ -760,6 +767,35 @@ export function App() {
     filtered.agents.length === 0 &&
     filtered.t3Threads.length === 0 &&
     filtered.stream.length === 0;
+
+  const searchField = (searchOpen || hasSearch) && (
+    <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
+      <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <input
+        ref={searchInputRef}
+        type="search"
+        aria-label="Filter board"
+        placeholder="Filter tasks, agents, updates, PRs…"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            clearSearch();
+          }
+        }}
+        className="h-7 w-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px] [&::-webkit-search-cancel-button]:hidden"
+      />
+      <button
+        type="button"
+        aria-label="Close filter"
+        onClick={clearSearch}
+        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
 
   return (
     <div className="relative min-h-dvh isolate">
@@ -971,7 +1007,7 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
-        <BoardMotion known={known} scope={repoFilter} onMissed={showMissed}>
+        <BoardMotion known={known} scope={`${repoFilter} ${activityOpen}`} onMissed={showMissed}>
           {isBrandNewEmpty ? (
             <Empty variant="outline">
               <EmptyHeader>
@@ -987,37 +1023,25 @@ export function App() {
                 </Button>
               </EmptyContent>
             </Empty>
+          ) : activityOpen ? (
+            <>
+              {searchField}
+              <StreamSection
+                key="activity"
+                full
+                onBack={closeActivity}
+                posts={filtered.stream}
+                activePostIds={NO_IDS}
+                repoFilter={activeRepo}
+                searchQuery={searchQuery}
+                seenBefore={seenBefore}
+                onRefresh={() => void fetchState()}
+              />
+            </>
           ) : (
           <>
             <div className={cn("select-none", filtered.needsYou.length > 0 ? "mb-5" : "mb-8")}>
-              {(searchOpen || hasSearch) && (
-                <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
-                  <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                  <input
-                    ref={searchInputRef}
-                    type="search"
-                    aria-label="Filter board"
-                    placeholder="Filter tasks, agents, updates, PRs…"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        clearSearch();
-                      }
-                    }}
-                    className="h-7 w-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px] [&::-webkit-search-cancel-button]:hidden"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Close filter"
-                    onClick={clearSearch}
-                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+              {searchField}
               <div className="flex items-center gap-2">
                 {justCleared && (
                   <span
@@ -1055,8 +1079,23 @@ export function App() {
               <p className="mt-1 text-[15px] text-muted-foreground tabular-nums">
                 {filtered.needsYou.length > 0 && `${formatCount(filtered.needsYou.length)} waiting on you, `}
                 {filtered.working > 0 ? (
-                  <button type="button" onClick={() => jumpToSection("in-progress")} className={jumpClass}>
+                  <button
+                    type="button"
+                    aria-expanded={showRunning}
+                    onClick={() => {
+                      flushSync(() => setShowRunning(!showRunning));
+                      if (!showRunning) jumpToSection("in-progress");
+                    }}
+                    className={cn(jumpClass, "inline-flex items-center gap-0.5")}
+                  >
                     {formatCount(filtered.working)} running
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 transition-transform duration-(--duration-state) ease-(--easing-state)",
+                        showRunning && "rotate-180"
+                      )}
+                    />
                   </button>
                 ) : (
                   filtered.needsYou.length > 0 ? "nothing running" : "Nothing running"
@@ -1100,24 +1139,19 @@ export function App() {
               agents={filtered.agents}
               multiHost={multiHost}
               repoFilter={activeRepo}
+              open={showRunning || hasSearch}
+              onHide={hasSearch ? undefined : () => setShowRunning(false)}
               onRefresh={() => void fetchState()}
             />
             <StreamSection
+              key="finished"
               posts={filtered.stream.filter((p) => !undelivered.includes(p))}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
               searchQuery={searchQuery}
-              hasOtherItems={
-                filtered.needsYou.length +
-                  undelivered.length +
-                  filtered.todos.length +
-                  filtered.agents.length +
-                  filtered.working +
-                  filtered.failed >
-                0
-              }
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
+              onShowAll={openActivity}
               onRefresh={() => void fetchState()}
             />
             <AlwaysYes
@@ -1125,6 +1159,9 @@ export function App() {
               onRefresh={() => void fetchState()}
             />
             <div className="-ml-2.5 flex items-center gap-1">
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={openActivity}>
+                Activity
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"
