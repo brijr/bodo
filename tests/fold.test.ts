@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Post } from "../src/shared/types";
-import { foldIntoDone, groupRepeats } from "../src/web/fold";
+import { foldIntoDone, groupRepeats, isUndelivered, looksLikeLog } from "../src/web/fold";
 
 let n = 0;
 const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
@@ -97,4 +97,24 @@ test("Rex uses host and block even for matching topics and moved tabs", () => {
     expect(fold([done, post("working", { ...at, ...other })])).toHaveLength(2);
     expect(groupRepeats([done, post("done", { ...at, ...other })]).rows).toHaveLength(2);
   }
+});
+
+test("agents' status codes are told apart from sentences", () => {
+  expect(looksLikeLog("GO 400 (#2500, 16c69a46a0bf) … fixed cutoff")).toBe(true);
+  expect(looksLikeLog("GO 400 MERGED (CAREFUL_SOLO + Release AI workers)")).toBe(true);
+  expect(looksLikeLog("Checked out 16c69a46a0bf and reran the suite")).toBe(true);
+  expect(looksLikeLog("Running the integration suite, 41 of 63 passing")).toBe(false);
+  expect(looksLikeLog("CI passed. Merging #212 next.")).toBe(false);
+  expect(looksLikeLog("PR #45 is ready for review")).toBe(false);
+  expect(looksLikeLog("API docs are live")).toBe(false);
+});
+
+test("an answer counts as undelivered until it is picked up, resent or a day old", () => {
+  const now = Date.parse("2026-01-02T12:00:00Z");
+  const base = { pickup: "waiting", nudgedAt: null, resolvedAt: "2026-01-02T11:00:00Z" } as unknown as Post;
+  expect(isUndelivered(base, now)).toBe(true);
+  expect(isUndelivered({ ...base, resolvedAt: "2026-01-02T11:55:00Z" }, now)).toBe(false);
+  expect(isUndelivered({ ...base, resolvedAt: "2026-01-02T11:55:00Z", deliveryFailed: true } as Post, now)).toBe(true);
+  expect(isUndelivered({ ...base, nudgedAt: "2026-01-02T11:30:00Z" } as Post, now)).toBe(false);
+  expect(isUndelivered({ ...base, resolvedAt: "2026-01-01T11:00:00Z" }, now)).toBe(false);
 });

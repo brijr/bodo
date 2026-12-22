@@ -1032,12 +1032,14 @@ export function App() {
                     </svg>
                   </span>
                 )}
-{/* A question is the headline when there is one */}
+                {/* A question is the headline when there is one */}
                 {filtered.needsYou.length === 0 && (
                   <p className="text-[24px] leading-tight font-semibold tracking-[-0.025em] text-balance text-foreground tabular-nums sm:text-[26px]">
                     {justCleared
                       ? "All clear"
-                      : filtered.failed > 0
+                      : undelivered.length > 0
+                        ? `${formatCount(undelivered.length)} ${undelivered.length === 1 ? "answer" : "answers"} not delivered`
+                        : filtered.failed > 0
                         ? `${formatCount(filtered.failed)} ${filtered.failed === 1 ? "run failed" : "runs failed"}`
                         : filtered.todos.length > 0
                           ? `${formatCount(filtered.todos.length)} ${filtered.todos.length === 1 ? "task for you" : "tasks for you"}`
@@ -1056,7 +1058,7 @@ export function App() {
                   filtered.needsYou.length > 0 ? "nothing running" : "Nothing running"
                 )}
                 {/* The headline says it when nothing else needs you */}
-                {filtered.failed > 0 && (filtered.needsYou.length > 0 || justCleared) && (
+                {filtered.failed > 0 && (filtered.needsYou.length > 0 || undelivered.length > 0 || justCleared) && (
                   <>
                     {", "}
                     <button

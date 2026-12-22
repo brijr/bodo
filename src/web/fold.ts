@@ -95,3 +95,11 @@ export function isUndelivered(p: Post, now = Date.now()): boolean {
   const minutes = (now - Date.parse(p.resolvedAt)) / 60_000;
   return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
 }
+
+/** Agents' notes to each other ("GO 400 MERGED (CAREFUL_SOLO…"): status codes and hashes, not a sentence. */
+export function looksLikeLog(text: string): boolean {
+  const start = text.trim().slice(0, 80);
+  const shouting = /^[A-Z][A-Z0-9_]*(\s+[A-Z0-9_]+)+(?=\W|$)/.test(start);
+  const hash = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{10,40}\b/.test(start);
+  return shouting || hash;
+}

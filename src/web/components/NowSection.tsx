@@ -5,6 +5,7 @@ import { RexTarget } from "./RexTarget";
 import type { AgentPresence, T3Thread } from "../../shared/types";
 import { errorText, t3Action } from "../api";
 import { useDrafts, useNewestFirst } from "../hooks";
+import { looksLikeLog } from "../fold";
 import {
   extractMessagesFromShow,
   isActiveT3Status,
@@ -72,13 +73,15 @@ const looksLikePrompt = (text: string) =>
   /strictly read-only/i.test(text);
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
 
-/** The newer of what the agent posted and what it last said in its thread. */
+/**
+ * What the agent told the human on Bodo, else what it last said in its thread, or the
+ * thread's name when that isn't written for a person.
+ */
 function latestUpdate(t: T3Thread): string | null {
-  const said = t.latestMessage && !looksLikePrompt(t.latestMessage) ? t.latestMessage : null;
-  const posted = t.post?.message ?? null;
-  if (said && posted && t.latestMessageAt && t.post!.updatedAt > t.latestMessageAt) return plainText(posted);
-  const latest = said ?? posted;
-  return latest ? plainText(latest) : null;
+  if (t.post) return plainText(t.post.message);
+  const said = t.latestMessage ? plainText(t.latestMessage) : "";
+  if (!said) return null;
+  return looksLikePrompt(said) || looksLikeLog(said) ? t.title : said;
 }
 
 /** Running goes without saying in a list of active agents. */
