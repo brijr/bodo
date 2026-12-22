@@ -619,36 +619,58 @@ export function useLastSeen() {
   return { seenBefore, markSeen };
 }
 
+/** What can take the board's place. */
+export type BoardPage = "activity" | "settings";
+
+const pageInHistory = (): BoardPage | null => history.state?.page ?? null;
+
 /**
- * All activity as a page of its own, so the browser's back leaves it. The board is put back
- * where it was scrolled to.
+ * Activity and settings as pages of their own, so the browser's back leaves them. The board is
+ * put back where it was scrolled to.
  */
-export function useActivityPage() {
-  const [activityOpen, setOpen] = useState(() => Boolean(history.state?.activity));
-  const boardScroll = useRef(0);
+export function useBoardPage() {
+  const [page, setPage] = useState(pageInHistory);
+  // Kept with the page, so it survives a reload
+  const boardScroll = useRef<number>(history.state?.from ?? 0);
+  const leaving = useRef(false);
 
   useEffect(() => {
     // A post opened from the page has an entry of its own, and going back from it lands here
-    const onPop = () => setOpen(Boolean(history.state?.activity));
+    const onPop = () => {
+      leaving.current = false;
+      const next = pageInHistory();
+      if (!next) history.scrollRestoration = "auto";
+      setPage(next);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const shown = useRef(activityOpen);
+  const shown = useRef(page);
   useLayoutEffect(() => {
-    if (shown.current === activityOpen) return;
-    shown.current = activityOpen;
-    window.scrollTo({ top: activityOpen ? 0 : boardScroll.current, behavior: "instant" });
-  }, [activityOpen]);
+    if (shown.current === page) return;
+    shown.current = page;
+    window.scrollTo({ top: page ? 0 : boardScroll.current, behavior: "instant" });
+  }, [page]);
 
-  const openActivity = useCallback(() => {
-    boardScroll.current = window.scrollY;
-    history.pushState({ activity: true }, "");
-    setOpen(true);
+  const openPage = useCallback((next: BoardPage) => {
+    // From one page to the other, back still leads to the board
+    if (pageInHistory()) {
+      history.replaceState({ ...history.state, page: next }, "");
+    } else {
+      boardScroll.current = window.scrollY;
+      // Or the browser scrolls the board after us on the way back
+      history.scrollRestoration = "manual";
+      history.pushState({ page: next, from: window.scrollY }, "");
+    }
+    setPage(next);
   }, []);
-  const closeActivity = useCallback(() => {
-    setOpen(false);
-    if (history.state?.activity) history.back();
+  const closePage = useCallback(() => {
+    setPage(null);
+    // Going back takes a moment, and doing it twice would leave Bodo
+    if (!pageInHistory() || leaving.current) return;
+    leaving.current = true;
+    history.back();
   }, []);
-  return { activityOpen, openActivity, closeActivity };
+  return { page, openPage, closePage };
 }

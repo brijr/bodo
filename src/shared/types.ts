@@ -361,6 +361,13 @@ export interface BoardState {
   hooks?: AgentHookSummary[];
   /** What the human always says yes to. Primary board only. */
   alwaysYes?: AlwaysRule[];
+  /** What the human decided for the whole board. Primary board only. */
+  settings?: BoardSettings;
+}
+
+export interface BoardSettings {
+  /** Whether what one agent leaves for another may wake it. */
+  agentsWake: boolean;
 }
 
 export interface CreatePostInput {

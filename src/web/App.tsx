@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Search, Settings, X } from "lucide-react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
@@ -9,17 +9,16 @@ import { answerItem } from "./api";
 import { formatCount, isActiveT3Status, isFailedT3Status, truncate } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
-import { ConnectDrawer } from "./components/ConnectDrawer";
 import { Logo } from "./components/Logo";
 import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
-import { AlwaysYes } from "./components/AlwaysYes";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
 import { BEHIND_PAGE } from "./components/PostPage";
+import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
@@ -44,8 +43,8 @@ import {
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
-  useActivityPage,
   useBoardHotkeys,
+  useBoardPage,
   useDrafts,
   useKeyboardInset,
   useLastSeen,
@@ -93,22 +92,30 @@ export function App() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
   const [composerHandoff, setComposerHandoff] = useState<Post | null>(null);
-  const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [showRunning, setShowRunning] = useState(false);
-  const { activityOpen, openActivity, closeActivity } = useActivityPage();
+  const { page, openPage, closePage } = useBoardPage();
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openSearch = useCallback(() => {
     setSearchOpen(true);
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
+  const startSearch = () => {
+    // Activity can be searched where it is; settings have nothing to find
+    if (page === "settings") {
+      flushSync(closePage);
+      toTop(false);
+    }
+    openSearch();
+  };
   const clearSearch = useCallback(() => {
     setSearchQuery("");
     setSearchOpen(false);
   }, []);
   const [alertsHint, setAlertsHint] = useState("");
+  useEffect(() => setAlertsHint(""), [page]);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
   const updatePromptedRef = useRef(false);
@@ -300,7 +307,7 @@ export function App() {
 
   const ptr = usePullToRefresh(
     handlePullRefresh,
-    !composerOpen && !connectOpen && !shortcutsOpen
+    !composerOpen && !shortcutsOpen
   );
 
   useEffect(() => {
@@ -351,10 +358,10 @@ export function App() {
   }, [pendingCompose, state, openComposer]);
 
   useBoardHotkeys({
-    enabled: Boolean(state) && !composerOpen && !connectOpen && !shortcutsOpen,
+    enabled: Boolean(state) && !composerOpen && !shortcutsOpen,
     onCompose: () => openComposer(),
     onNewTask: () => openComposer("task"),
-    onSearch: openSearch,
+    onSearch: startSearch,
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
   });
@@ -659,7 +666,7 @@ export function App() {
   // What counts as news, and the notification each would show. An entry's key
   // changes when the same row has something new to say (it failed, or restarted).
   // What started is news only to someone watching the list
-  const runningShown = showRunning && !activityOpen;
+  const runningShown = showRunning && !page;
   const { known, bannerFor, postFor } = useMemo(() => {
     const known = new Map<string, string>();
     const bannerFor = new Map<string, Banner>();
@@ -728,7 +735,7 @@ export function App() {
     setBannerIds((prev) => prev.filter((b) => b !== id));
   }, []);
   // Looked up as they show, so one answered elsewhere goes by itself
-  const covered = composerOpen || connectOpen || shortcutsOpen;
+  const covered = composerOpen || shortcutsOpen;
   const banners = covered ? [] : bannerIds.flatMap((id) => bannerFor.get(id) ?? []);
   const inView = (id: string) => {
     if (document.querySelector("[data-post-page]")) return false;
@@ -741,7 +748,7 @@ export function App() {
   };
   // Came in above where you had scrolled to
   const [newIds, setNewIds] = useState<string[]>([]);
-  useEffect(() => setNewIds([]), [activityOpen, repoFilter, searchQuery]);
+  useEffect(() => setNewIds([]), [page, repoFilter, searchQuery]);
   const newAbove = banners.length > 0 ? [] : newIds.filter((id) => !bannerIds.includes(id));
   const showNew = () => {
     const rows = newAbove.flatMap((id) => rowFor(id) ?? []);
@@ -795,7 +802,7 @@ export function App() {
       history.back();
       return;
     }
-    if (activityOpen) flushSync(closeActivity);
+    if (page) flushSync(closePage);
     const find = () => rowFor(id);
     const go = () => {
       const row = find();
@@ -816,7 +823,6 @@ export function App() {
   useEffect(() => {
     if (!pendingItem || !openNeedsYou.some((i) => i.id === pendingItem)) return;
     setPendingItem(null);
-    setConnectOpen(false);
     // Outside the effect, where it can switch the repo filter at once
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
   }, [pendingItem, openNeedsYou]);
@@ -842,7 +848,7 @@ export function App() {
     filtered.needsYou.length + filtered.todos.length + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
-  const tab: Tab = activityOpen ? "activity" : searchOpen || hasSearch ? "search" : "home";
+  const tab: Tab = page ?? (searchOpen || hasSearch ? "search" : "home");
   const toTop = (smooth: boolean) =>
     window.scrollTo({
       top: 0,
@@ -851,12 +857,12 @@ export function App() {
   const selectTab = (next: Tab) => {
     // Where you already are, it takes you back to the top
     if (next === tab && next !== "search") return toTop(true);
-    if (next === "activity") {
+    if (next === "activity" || next === "settings") {
       clearSearch();
-      openActivity();
+      openPage(next);
       return;
     }
-    if (activityOpen) flushSync(closeActivity);
+    if (page) flushSync(closePage);
     if (next === "home") {
       if (tab === "search") {
         clearSearch();
@@ -961,7 +967,7 @@ export function App() {
             )}
           </div>
           <div className="flex min-w-0 items-center gap-1">
-            {repos.length > 1 && (
+            {repos.length > 1 && page !== "settings" && (
               <div className="min-w-0">
                 <Select
                   items={repoItems}
@@ -1017,7 +1023,7 @@ export function App() {
                   "gap-1.5 text-muted-foreground max-sm:hidden",
                   (searchOpen || hasSearch) && "bg-muted text-foreground"
                 )}
-                onClick={() => (searchOpen && !hasSearch ? setSearchOpen(false) : openSearch())}
+                onClick={() => (searchOpen && !hasSearch ? setSearchOpen(false) : startSearch())}
               >
                 <Search className="size-3.5" aria-hidden="true" />
                 <span>Search</span>
@@ -1039,6 +1045,18 @@ export function App() {
                 <Kbd aria-hidden="true" className="pointer-coarse:hidden">
                   C
                 </Kbd>
+              </Button>
+            )}
+            {state && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Settings"
+                aria-current={page === "settings" ? "page" : undefined}
+                className={cn("-mr-2 text-muted-foreground max-sm:hidden", page === "settings" && "bg-muted text-foreground")}
+                onClick={() => (page === "settings" ? closePage() : selectTab("settings"))}
+              >
+                <Settings aria-hidden="true" />
               </Button>
             )}
           </div>
@@ -1113,8 +1131,21 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
-        <BoardMotion known={known} scope={`${repoFilter} ${activityOpen}`} onMissed={showMissed}>
-          {isBrandNewEmpty ? (
+        <BoardMotion known={known} scope={`${repoFilter} ${page}`} onMissed={showMissed}>
+          {page === "settings" && state ? (
+            <SettingsPage
+              state={state}
+              version={typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev"}
+              onBack={closePage}
+              onRefresh={fetchState}
+              onShortcuts={() => setShortcutsOpen(true)}
+              alertsEnabled={alertsEnabled}
+              alertsHint={alertsHint}
+              onToggleAlerts={() => void toggleAlerts()}
+              pushOn={pushOn}
+              onTestAlert={() => void sendTestAlert()}
+            />
+          ) : isBrandNewEmpty ? (
             <Empty variant="outline">
               <EmptyHeader>
                 <EmptyTitle>Bodo is ready</EmptyTitle>
@@ -1124,18 +1155,18 @@ export function App() {
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" onClick={() => setConnectOpen(true)}>
+                <Button size="sm" onClick={() => selectTab("settings")}>
                   Connect an agent
                 </Button>
               </EmptyContent>
             </Empty>
-          ) : activityOpen ? (
+          ) : page === "activity" ? (
             <>
               {searchField}
               <StreamSection
                 key="activity"
                 full
-                onBack={closeActivity}
+                onBack={closePage}
                 posts={filtered.stream}
                 activePostIds={NO_IDS}
                 repoFilter={activeRepo}
@@ -1252,16 +1283,12 @@ export function App() {
               searchQuery={searchQuery}
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
-              onShowAll={openActivity}
+              onShowAll={() => openPage("activity")}
               onRefresh={() => void fetchState()}
             />
             </div>
-            <AlwaysYes
-              rules={(state?.alwaysYes ?? []).filter((r) => !activeRepo || r.repo === activeRepo)}
-              onRefresh={() => void fetchState()}
-            />
-            <div className="-ml-2.5 flex items-center gap-1">
-              {/* In the header where there is room */}
+            {/* What the header and the tab bar don't have */}
+            <div className="-ml-2.5">
               <Button
                 variant="ghost"
                 size="sm"
@@ -1270,25 +1297,8 @@ export function App() {
               >
                 New
               </Button>
-              <Button variant="ghost" size="sm" className="text-muted-foreground max-sm:hidden" onClick={openActivity}>
+              <Button variant="ghost" size="sm" className="text-muted-foreground max-sm:hidden" onClick={() => openPage("activity")}>
                 Activity
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground"
-                onClick={() => setConnectOpen(true)}
-              >
-                Connect
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground pointer-coarse:hidden"
-                onClick={() => setShortcutsOpen(true)}
-              >
-                Shortcuts
-                <Kbd aria-hidden="true">?</Kbd>
               </Button>
             </div>
           </>
@@ -1318,19 +1328,6 @@ export function App() {
             defaultRepo={activeRepo}
             handoff={composerHandoff}
             onCreated={() => void fetchState()}
-          />
-          <ConnectDrawer
-            open={connectOpen}
-            onOpenChange={setConnectOpen}
-            boardUrl={state.boardUrl}
-            nodes={state.nodes}
-            hooks={state.hooks ?? []}
-            onRefresh={() => void fetchState()}
-            alertsEnabled={alertsEnabled}
-            alertsHint={alertsHint}
-            onToggleAlerts={() => void toggleAlerts()}
-            pushOn={pushOn}
-            onTestAlert={() => void sendTestAlert()}
           />
           <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         </>

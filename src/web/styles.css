@@ -507,7 +507,7 @@
   animation: bodo-line-in 320ms var(--easing-enter) var(--post-delay, 0ms) backwards;
 }
 
-/* The activity page comes in from the side it goes back to */
+/* A page comes in from the side it goes back to. On a phone it is a tab, and those just switch. */
 @keyframes bodo-view-in {
   from {
     opacity: 0;
@@ -515,8 +515,10 @@
   }
 }
 
-.bodo-view-in {
-  animation: bodo-view-in 280ms var(--easing-enter);
+@media (min-width: 640px) {
+  .bodo-view-in {
+    animation: bodo-view-in 280ms var(--easing-enter);
+  }
 }
 
 /* A copy left fading where a row was must not play the row's entrance again */

@@ -1,13 +1,14 @@
-import { Activity, House, Search, type LucideIcon } from "lucide-react";
+import { Activity, House, Search, Settings, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "../haptics";
 
-export type Tab = "home" | "search" | "activity";
+export type Tab = "home" | "activity" | "search" | "settings";
 
 const TABS: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Home", icon: House },
-  { id: "search", label: "Search", icon: Search },
   { id: "activity", label: "Activity", icon: Activity },
+  { id: "search", label: "Search", icon: Search },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 interface TabBarProps {
@@ -24,7 +25,7 @@ export function TabBar({ current, waiting, onSelect }: TabBarProps) {
       aria-label="Bodo"
       className="bodo-tabs fixed inset-x-0 bottom-0 z-30 border-t border-border/70 bg-background/90 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-xl backdrop-saturate-180 select-none sm:hidden"
     >
-      <div className="grid h-(--bodo-tab-bar) grid-cols-3">
+      <div className="grid h-(--bodo-tab-bar) grid-cols-4">
         {TABS.map(({ id, label, icon: Icon }) => {
           const active = id === current;
           const marked = id === "home" && !active && waiting > 0;

@@ -343,6 +343,16 @@ export async function handleApiRequest(
     return json({ alwaysYes: hub.db.listAlwaysYes() });
   }
 
+  if (pathname === "/api/settings" && req.method === "POST") {
+    if (scope || !writtenInBrowser(req)) {
+      return json({ error: "Only the human can change this, from the board itself." }, 403);
+    }
+    const body = await readJson<Record<string, unknown>>(req);
+    if (typeof body?.agentsWake !== "boolean") return badRequest("Body: `agentsWake` must be true or false.");
+    hub.setAgentsWake(body.agentsWake);
+    return json({ agentsWake: hub.agentsWake() });
+  }
+
   // Outbound agent webhooks (Standard Webhooks signing, e.g. Grok Bot routines)
   if (pathname === "/api/hooks" || pathname.startsWith("/api/hooks/")) {
     if (scope) {

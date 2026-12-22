@@ -78,6 +78,15 @@ const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 /** Tries to wake an agent whose machine doesn't answer, one each time it checks in, for a day. */
 const WAKE_TRIES = 3;
 const WAKE_WITHIN_MS = 24 * 60 * 60 * 1000;
+/** The setting that says whether agents may wake each other. */
+const AGENTS_WAKE = "agents-wake";
+
+interface WakeJob {
+  host: string;
+  byHuman: boolean;
+  tries: number;
+  send: () => Promise<boolean>;
+}
 
 /** Where a post came in, which decides who it speaks for and what it can reach. */
 export interface PostContext {
@@ -96,7 +105,7 @@ export class BoardHub {
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
   /** Handoffs whose agent couldn't be reached, tried again when its machine checks in. */
-  private unwoken = new Map<string, { host: string; tries: number; send: () => Promise<boolean> }>();
+  private unwoken = new Map<string, WakeJob>();
   /** Scoped boards by name, to tell what an agent on one of them can see. */
   private scopes = new Map<string, ScopeContext>();
   /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
@@ -507,7 +516,7 @@ export class BoardHub {
       },
       stream,
       nodes,
-      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes() }),
+      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: { agentsWake: this.agentsWake() } }),
     };
   }
 
@@ -784,10 +793,24 @@ export class BoardHub {
     return { post, wake };
   }
 
+  /** Whether what one agent leaves for another may wake it. What the human writes always does. */
+  agentsWake(): boolean {
+    return this.db.getSetting(AGENTS_WAKE) !== "off";
+  }
+
+  setAgentsWake(on: boolean): void {
+    this.db.setSetting(AGENTS_WAKE, on ? "on" : "off");
+    this.broadcastStateAndAlerts();
+  }
+
   /** Tells the agent a post is for about it. Returns what to tell the one who left it. */
   private wakeRecipient(post: Post, ctx: PostContext, repeats: boolean): string | null {
     if (!post.to || post.to.toLowerCase() === post.agent.toLowerCase()) return null;
     const byHuman = ctx.byHuman === true && !ctx.scope;
+    const forIt = post.state === "note" || post.state === "done";
+    if (!byHuman && !this.agentsWake()) {
+      return forIt ? wakeNote(post, { kind: "none", why: "the human turned off agents waking each other" }) : null;
+    }
     const text = handoffText(post, { byHuman, boardUrl: this.boardUrl });
     this.emitAgentEvent({
       event: "handoff",
@@ -810,7 +833,7 @@ export class BoardHub {
       });
       return wakeNote(post, { kind: "webhook" });
     }
-    if (post.state !== "note" && post.state !== "done") return null;
+    if (!forIt) return null;
 
     const found = this.findRecipient(post, ctx, repeats);
     if (found.route.kind === "t3") {
@@ -820,13 +843,14 @@ export class BoardHub {
         const res = await this.runT3Action({ action: "send", host, threadId, message }, ctx.scope).catch(() => null);
         return res?.ok === true;
       };
-      void this.wake(post.id, { host, tries: 0, send });
+      void this.wake(post.id, { host, byHuman, tries: 0, send });
     }
     return wakeNote(post, found.route);
   }
 
-  private async wake(postId: string, job: { host: string; tries: number; send: () => Promise<boolean> }): Promise<void> {
+  private async wake(postId: string, job: WakeJob): Promise<void> {
     this.unwoken.delete(postId);
+    if (!job.byHuman && !this.agentsWake()) return;
     const post = this.db.getPost(postId);
     // Closed, taken or replaced since: nothing left to wake anyone for
     if (!post || post.resolvedAt || post.handoff?.status === "taken") return;

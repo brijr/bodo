@@ -35,23 +35,29 @@
       (function () {
         var mq = window.matchMedia("(prefers-color-scheme: dark)");
         var root = document.documentElement;
-        var apply = function (snap) {
-          if (snap) {
-            root.classList.add("theme-switching");
-            root.classList.toggle("dark", mq.matches);
-            void root.offsetHeight;
-            requestAnimationFrame(function () {
-              root.classList.remove("theme-switching");
-            });
-          } else {
-            root.classList.toggle("dark", mq.matches);
-          }
-        };
-        apply(false);
-        if (mq.addEventListener)
-          mq.addEventListener("change", function () {
-            apply(true);
+        var paint = function () {
+          var pick = null;
+          try {
+            pick = localStorage.getItem("bodo:theme");
+          } catch (e) {}
+          var dark = pick === "dark" || (pick !== "light" && mq.matches);
+          root.classList.toggle("dark", dark);
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+            meta.content = dark ? "#101010" : "#FFFFFF";
           });
+        };
+        var repaint = function () {
+          root.classList.add("theme-switching");
+          paint();
+          void root.offsetHeight;
+          requestAnimationFrame(function () {
+            root.classList.remove("theme-switching");
+          });
+        };
+        paint();
+        if (mq.addEventListener) mq.addEventListener("change", repaint);
+        // Picked in Settings
+        window.addEventListener("bodo:theme", repaint);
       })();
     </script>
     <link rel="stylesheet" href="/styles.css" />

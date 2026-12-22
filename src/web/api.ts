@@ -34,6 +34,10 @@ export async function setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean):
   await post("/api/always-yes", { repo, kind, on }, "Could not change that");
 }
 
+export async function setAgentsWake(on: boolean): Promise<void> {
+  await post("/api/settings", { agentsWake: on }, "Could not change that");
+}
+
 export async function dismissItem(id: string): Promise<void> {
   await post(`/api/items/${encodeURIComponent(id)}/dismiss`, {}, "Could not dismiss");
 }

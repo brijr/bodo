@@ -287,6 +287,39 @@ test("a finished update for an agent wakes it once, with nothing to take or clos
   expect(b.sent).toHaveLength(0);
 }));
 
+test("the human can stop agents waking each other, and only the human can", withBoard(async (b) => {
+  b.sync("studio", b.thread("t-builder"));
+  b.agent("builder", "t-builder");
+  const set = (agentsWake: unknown, headers = {}, at = b.base) => b.http("POST", `${at}/api/settings`, { agentsWake }, headers);
+  const fromBoard = { origin: b.base };
+  expect((await set(false)).status).toBe(403);
+  expect((await set(false, { origin: b.work }, b.work)).status).toBe(403);
+  expect((await set("no", fromBoard)).status).toBe(400);
+  expect((await b.http("GET", "/api/state")).json.settings).toEqual({ agentsWake: true });
+
+  // One that is still trying when it is turned off stops too
+  b.t3.ok = false;
+  await b.give();
+  expect(b.sent).toHaveLength(1);
+  b.t3.ok = true;
+  expect((await set(false, fromBoard)).json).toEqual({ agentsWake: false });
+  b.sync("studio", b.thread("t-builder"));
+  await Bun.sleep(5);
+  const { text, id } = await b.give({ message: "Another" });
+  expect(text).toContain("@builder is not woken: the human turned off agents waking each other. It waits in their next bodo_read");
+  expect(b.sent).toHaveLength(1);
+  // It is still there to take, and what the human writes still wakes
+  expect((await b.mcp("bodo_read", { for: "builder" })).text).toContain(id);
+  await b.http("POST", "/api/posts", { agent: "you", source: "human", state: "note", to: "builder", message: "From me" }, fromBoard);
+  await Bun.sleep(5);
+  expect(b.sent).toHaveLength(2);
+  expect((await b.http("GET", `${b.work}/api/state`)).json.settings).toBeUndefined();
+
+  await set(true, fromBoard);
+  await b.give({ message: "Back on" });
+  expect(b.sent).toHaveLength(3);
+}));
+
 test("only what the human writes on the board speaks for them", withBoard(async (b) => {
   b.sync("studio", b.thread("t-builder"));
   b.agent("builder", "t-builder");

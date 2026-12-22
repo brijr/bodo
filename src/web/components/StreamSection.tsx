@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { ArrowUpRight, ChevronLeft } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import { ALWAYS_AUTHOR } from "../../shared/always";
@@ -10,6 +10,7 @@ import { useDrafts, useIsPhone } from "../hooks";
 import { dayLabel, handoffLabel, linkLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
+import { PageTitle } from "./PageTitle";
 import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
@@ -309,20 +310,9 @@ export function StreamSection({
       {postPage}
       {asked && (
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {onBack && (
-            <Button variant="ghost" size="icon-sm" aria-label="Back to the board" className="-ml-2 max-sm:hidden" onClick={onBack}>
-              <ChevronLeft aria-hidden="true" className="size-5" />
-            </Button>
-          )}
-          <h2
-            id="updates"
-            data-motion="h:done"
-            className="scroll-mt-16 text-[24px] leading-8 font-bold tracking-[-0.02em] sm:-ml-1"
-          >
-            Activity
-          </h2>
-        </div>
+        <PageTitle id="updates" data-motion="h:done" onBack={onBack}>
+          Activity
+        </PageTitle>
         {filterOptions.length > 1 && (
           <FilterTabs
             options={filterOptions}
