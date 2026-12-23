@@ -341,12 +341,12 @@ export function StreamSection({
             <div key={day.label} className={cn(asked && i > 0 && "mt-4")}>
               {/* Today goes without saying */}
               {asked && day.label && !(i === 0 && day.label === "Today") && (
-                <h3
+                <h2
                   data-motion={`d:${day.label}`}
                   className="mb-0.5 text-[13px] font-semibold text-muted-foreground"
                 >
                   {day.label}
-                </h3>
+                </h2>
               )}
               <div className={asked ? listClass : undefined}>
                 {day.posts.map((p, idx) => (

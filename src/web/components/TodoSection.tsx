@@ -45,14 +45,6 @@ export function TodoSection({
       {todos.map((p, idx) => {
         const isExpanded = expandedId === p.id;
         const fromAgent = p.agent.toLowerCase() !== "you";
-        const hasBody =
-          Boolean(p.details) ||
-          p.images.length > 0 ||
-          Boolean(p.actionUrl) ||
-          Boolean(p.rexBlock) ||
-          Boolean(p.t3Url) ||
-          p.message.length > 90 ||
-          p.message.includes("\n");
         const meta: Array<React.ReactNode | null | undefined | false> = [
           fromAgent &&
             withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, `from ${p.agent}`),
@@ -101,15 +93,28 @@ export function TodoSection({
               />
               <CollapsibleTrigger
                 data-toggle=""
-                className={cn(postText, "block w-full min-w-0 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 sm:after:rounded-lg")}
+                className={cn(
+                  postText,
+                  "text-left outline-none",
+                  isExpanded
+                    ? "absolute inset-0 focus-visible:ring-3 focus-visible:ring-ring/50 sm:rounded-lg"
+                    : "block w-full min-w-0 after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 sm:after:rounded-lg"
+                )}
               >
                 <span
-                  className={cn("block", isExpanded ? "wrap-anywhere" : "line-clamp-2 wrap-anywhere")}
+                  className={isExpanded ? "sr-only" : "line-clamp-2 wrap-anywhere"}
                   title={isExpanded ? undefined : plainText(p.message)}
                 >
                   {plainText(p.message)}
                 </span>
               </CollapsibleTrigger>
+              {/* Open, the same words in full, over the button so their links work */}
+              {isExpanded && (
+                <Markdown
+                  text={p.message}
+                  className={cn(postText, "pointer-events-none relative [&_a]:pointer-events-auto [&_pre]:pointer-events-auto")}
+                />
+              )}
 
               {isExpanded && meta.some(Boolean) && (
                 <div className="pointer-events-none relative flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
@@ -125,14 +130,7 @@ export function TodoSection({
             {isExpanded && (
               <CollapsiblePanel>
                 <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-15">
-                  {hasBody &&
-                    // The title already says it, unless it holds links or formatting
-                    (p.message.trim() !== plainText(p.message) || p.details) && (
-                      <div className={cn(postText, "flex flex-col gap-2")}>
-                        {p.message.trim() !== plainText(p.message) && <Markdown text={p.message} />}
-                        {p.details && <Markdown text={p.details} />}
-                      </div>
-                    )}
+                  {p.details && <Markdown text={p.details} className={postText} />}
 
                   {p.images.length > 0 && (
                     <Gallery images={p.images} bleed="-mr-3 pr-3 scroll-px-3" />

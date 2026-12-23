@@ -98,7 +98,7 @@ function keptOrder(before: string[], after: string[]): Set<string> {
  * getSnapshotBeforeUpdate sees the page as it was just before React changes it.
  */
 export class BoardMotion extends React.Component<BoardMotionProps> {
-  private root = React.createRef<HTMLElement>();
+  private root = React.createRef<HTMLDivElement>();
   private unseen = new Set<string>();
 
   private measureAll(): Map<string, Box> {
@@ -245,7 +245,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   override render() {
     return (
       <LayoutContext.Provider value={this.animateLayout}>
-        <main ref={this.root}>{this.props.children}</main>
+        <div ref={this.root}>{this.props.children}</div>
       </LayoutContext.Provider>
     );
   }

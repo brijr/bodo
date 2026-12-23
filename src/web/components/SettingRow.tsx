@@ -13,9 +13,9 @@ export function SettingGroup({ title, children }: { title: string; children: Rea
   const id = useId();
   return (
     <section aria-labelledby={id} className="mt-7">
-      <h3 id={id} className="text-[13px] font-medium text-muted-foreground">
+      <h2 id={id} className="text-[13px] font-medium text-muted-foreground">
         {title}
-      </h3>
+      </h2>
       <div>{children}</div>
     </section>
   );

@@ -29,7 +29,7 @@ interface NowSectionProps {
   agents: AgentPresence[];
   multiHost: boolean;
   repoFilter: string | null;
-  /** The whole list. Closed, only what failed shows. */
+  /** Lists who is working. Closed, only what failed shows. */
   open: boolean;
   onRefresh: () => void;
 }
@@ -117,12 +117,11 @@ export function NowSection({
     (r) => (isFailedRow(r) ? `failed:${r.key}` : r.key),
     scope
   );
-  // Failures never hide behind "Show more"
-  let shownActive = 0;
-  const capped = current.filter((r) => isFailedRow(r) || shownActive++ < MAX_ACTIVE);
-  const closed = current.filter((r) => isFailedRow(r) || r.key === expandedId);
-  const rows = !open ? closed : showAll ? current : capped;
-  const hiddenCount = open ? current.length - rows.length : 0;
+  // Failed runs have stopped, so they get their own list above the active ones, always in full
+  const failed = current.filter(isFailedRow);
+  const active = current.filter((r) => !isFailedRow(r));
+  const rows = !open ? active.filter((r) => r.key === expandedId) : showAll ? active : active.slice(0, MAX_ACTIVE);
+  const hiddenCount = open ? active.length - rows.length : 0;
 
   async function loadThreadMessages(t: T3Thread) {
     const key = threadKey(t);
@@ -428,29 +427,40 @@ export function NowSection({
     </PostPage>
   );
 
-  // The headline already says when nobody is working
-  if (rows.length === 0) return postPage;
+  const list = (items: Row[]) =>
+    items.map((r, idx) => (
+      <React.Fragment key={r.key}>
+        {idx > 0 && <RowDivider />}
+        {render(r).row}
+      </React.Fragment>
+    ));
+  const sectionClass = cn("feed-part scroll-mt-16", listClass);
 
+  // The line at the top already says when nobody is working
   return (
-    <section id="in-progress" className={cn("feed-part scroll-mt-16", listClass)} aria-label={open ? "Active agents" : "Failed"}>
+    <>
       {postPage}
-        {rows.map((r, idx) => (
-          <React.Fragment key={r.key}>
-            {idx > 0 && <RowDivider />}
-            {render(r).row}
-          </React.Fragment>
-        ))}
-      {open && (hiddenCount > 0 || showAll) && (
-        <Button
-          variant="ghost"
-          size="sm"
-          data-motion="more-agents"
-          className="mb-1 ml-[49px] text-muted-foreground"
-          onClick={() => animateLayout(() => setShowAll((v) => !v))}
-        >
-          {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
-        </Button>
+      {failed.length > 0 && (
+        <section id="failed" className={sectionClass} aria-label="Failed">
+          {list(failed)}
+        </section>
       )}
-    </section>
+      {rows.length > 0 && (
+        <section id="in-progress" className={sectionClass} aria-label="Active agents">
+          {list(rows)}
+          {open && (hiddenCount > 0 || showAll) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-motion="more-agents"
+              className="mb-1 ml-[49px] text-muted-foreground"
+              onClick={() => animateLayout(() => setShowAll((v) => !v))}
+            >
+              {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
+            </Button>
+          )}
+        </section>
+      )}
+    </>
   );
 }
