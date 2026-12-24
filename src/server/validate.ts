@@ -78,7 +78,7 @@ export const askArgs: Spec = {
   choices: {
     type: "string[]",
     required: true,
-    description: "2–5 short one-tap answers (e.g. ['Ship it', 'Hold']).",
+    description: "2–5 short one-tap answers that say what happens (e.g. ['Merge and deploy it', 'Leave it open'], not bare 'Hold').",
   },
   recommended: {
     type: "string",

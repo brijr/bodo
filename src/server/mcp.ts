@@ -385,13 +385,13 @@ function getTools() {
     {
       name: "bodo_ask",
       description:
-        "Ask the human one short phone-friendly question with 2–5 one-tap choices (alerts phone). Always use this before stopping to wait on the human. Keep `question` to 1 short sentence and put optional context in `context`.",
+        "Ask the human one short phone-friendly question with 2–5 one-tap choices (alerts phone). Use it for every decision you need from them, before your turn ends: approvals, merges, picks, access, and any \"want me to…\". One card per decision. The reader has not seen your thread, so `context` says in plain words what the thing is, why it matters and what each choice leads to, including anything that would be lost.",
       inputSchema: toInputSchema(askArgs),
     },
     {
       name: "bodo_post",
       description:
-        "Post a plain-English 1–2 line update for a human on their phone (lead with what shipped/changed; put SHAs, test counts, and plumbing in `details`; attach `action_url`/`images` for web or visual ships). States: 'working' active+overlaps (skip it in T3, where your thread already shows), 'done' clears row, 'todo' silent human task, 'note' info/handoff (for questions, prefer `bodo_ask`).",
+        "Post a plain-English 1–2 line update for a human on their phone (lead with what shipped/changed; put SHAs, test counts, and plumbing in `details`; attach `action_url`/`images` for web or visual ships). States: 'working' active+overlaps (skip it in T3, where your thread already shows), 'done' clears row, 'todo' silent human task, 'note' info/handoff (for questions, prefer `bodo_ask`). A post that mentions something waiting on the human does not ask them: send each such decision with `bodo_ask`.",
       inputSchema: toInputSchema(postArgs),
     },
     {
