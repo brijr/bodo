@@ -20,7 +20,7 @@ const MCP_INSTRUCTIONS = `Bodo is a phone-first board for agents and T3 Code on 
 
 1. **Ask the human with \`bodo_ask\`:** Assume they are on their phone, not watching T3. Whenever you need an answer, approval, merge OK, or pick, call \`bodo_ask\` before ending your turn:
    - \`question\`: 1 short plain-English sentence (<=140 chars, no jargon or raw IDs).
-   - \`choices\`: 2–5 short one-tap answers (\`["Ship it", "Hold"]\`), plus \`recommended\` when you have a clear pick.
+   - \`choices\`: 2–5 short one-tap answers that say what happens (\`["Merge and deploy it", "Leave it open"]\`), plus \`recommended\` when you have a clear pick.
    - \`context\`: optional brief details/draft/links tucked behind More (self-contained — never say "see the thread").
    - In Rex, pass the full \`rex_block\` and \`host\` (plus optional \`rex_session\`); in T3, pass \`$T3CODE_THREAD_ID\` as \`thread_id\`. Include a role/project \`agent\` name when you know it (auto-inferred if omitted).
    Wait via \`bodo_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`bodo_read\`/\`bodo_post\` or in Rex/T3 as \`[Bodo reply to post:ID]\` (verify via \`bodo_reply\`).
@@ -548,7 +548,7 @@ async function callTool(
       .map((c) => c.trim())
       .filter(Boolean);
     if (rawChoices.length < 2) {
-      return fail('bodo_ask: provide at least 2 short tap `choices` (e.g. ["Ship it", "Hold"]).');
+      return fail('bodo_ask: provide at least 2 short tap `choices` (e.g. ["Merge and deploy it", "Leave it open"]).');
     }
     const rawQuestion = str("question")!;
     const rawContext = str("context");
@@ -1075,7 +1075,7 @@ The board is read like a 2-second status feed on a phone, not a git log or SRE c
 
 Assume the human is not watching your T3 thread or terminal. Whenever the next step is theirs (a question, an approval, a merge OK, a preview or PR to check, a review, anything you would describe as "awaiting"), post "needs-you" with choices and recommended before you end your turn. "working" and "done" alert nobody, so never post "done, awaiting review".
 
-Post "state":"needs-you" (or "blocked" if you cannot continue), with short verb-phrase choices (\`Ship it\`, \`Hold\`, \`Keep current\`) when you can:
+Post "state":"needs-you" (or "blocked" if you cannot continue), with short choices that say what happens (\`Merge and deploy it\`, \`Leave it open\`, \`Keep the current plan\`) when you can:
 
     curl -s -X POST ${u}/api/posts -H 'content-type: application/json' \\
       -d '{"agent":"ops-agent","host":"mbp","repo":"my-repo","branch":"feat/backups","state":"needs-you","message":"Keep 14 or 30 days of automated backups? 30 covers a full billing cycle.","choices":["Keep 14 days","Switch to 30 days"],"recommended":"Switch to 30 days"}'
@@ -1123,7 +1123,7 @@ When a screenshot says it faster (the change you made, a chart, an error), uploa
     curl -s --data-binary @shot.png ${u}/api/images
     # {"id":"img_…","width":1280,"height":800,"url":"…"}
     curl -s -X POST ${u}/api/posts -H 'content-type: application/json' \\
-      -d '{"agent":"web-orchestrator","state":"needs-you","message":"New header look right?","choices":["Ship it","Tweak it"],"images":["img_…"]}'
+      -d '{"agent":"web-orchestrator","state":"needs-you","message":"New header look right?","choices":["Put it live","Keep the old header"],"images":["img_…"]}'
 
 Take "id" from the response and wait for the answer (up to 55 seconds per call):
 

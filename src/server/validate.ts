@@ -49,7 +49,7 @@ const postFields: Spec = {
   branch: { type: "string" },
   topic: { type: "string", description: "Task label; scopes `done`." },
   to: { type: "string", description: "Agent to leave this for. A note becomes a handoff: it wakes them, and shows as open, taken or done." },
-  choices: { type: "string[]", description: "Up to 8 short verb-phrase tap answers (e.g. 'Ship it', 'Hold')." },
+  choices: { type: "string[]", description: "Up to 8 short tap answers that say what happens (e.g. 'Merge and deploy it', 'Leave it open')." },
   images: { type: "string[]", description: "Up to 8 screenshot IDs from POST /api/images (attach on visual/UI ships)." },
   touches: { type: "string[]", description: "PRs ('#447') / paths ('src/**') on working." },
   supersedes: { type: "string", description: "Open post ID this replaces." },
