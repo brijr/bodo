@@ -81,3 +81,21 @@ test("a card keeps its place while it is on the list, and one that comes back go
   // One that was held back for a while still goes in by its own time
   expect(ids(oldestFirst([a, c, item("late", "2026-01-01T10:30:00.000Z")], first.at).sorted)).toEqual(["a", "late", "c"]);
 });
+
+test("however many are open, the ones that have waited longest are there", () => {
+  const { hub, stop } = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+  try {
+    const add = (state: "needs-you" | "todo", n: number) => {
+      for (let i = 0; i < n; i++) hub.db.createPost({ agent: "shop-agent", repo: "shop", state, message: `${state} ${i}` }, "studio");
+    };
+    add("needs-you", 60);
+    add("todo", 110);
+    const { needsYou, todos } = hub.getState();
+    expect(needsYou).toHaveLength(60);
+    expect(needsYou[0]!.message).toBe("needs-you 0");
+    expect(todos).toHaveLength(110);
+    expect(todos.at(-1)!.message).toBe("todo 0");
+  } finally {
+    stop();
+  }
+});

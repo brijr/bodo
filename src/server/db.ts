@@ -123,6 +123,8 @@ const owesAnswer = (t = "posts") =>
 /** The human wrote something on this post that its agent has neither read nor been sent. */
 const HAS_UNHAD = `EXISTS (SELECT 1 FROM replies r
    WHERE r.post_id = posts.id AND r.source IN ('human', 'cli') AND r.had_at IS NULL)`;
+/** What SQLite takes a negative limit to mean. */
+const NO_LIMIT = -1;
 /** A handoff nobody finishes closes by itself after this long. */
 const HANDOFF_DAYS = 14;
 
@@ -1189,38 +1191,15 @@ export class BoardDb {
     );
   }
 
-  /** Open questions. */
+  /** Open questions, every one: a limit would drop those that have waited longest. */
   listUnresolvedAttentionPosts(policy?: ScopePolicy): Post[] {
-    const scoped = policy ? scopePostSql(policy) : null;
-    const rows = this.db
-      .query(
-        `SELECT * FROM posts
-         WHERE state IN ('needs-you', 'blocked') AND resolved_at IS NULL
-           ${scoped ? `AND ${scoped.clause}` : ""}
-         ORDER BY created_at DESC, rowid DESC LIMIT 50`
-      )
-      .all(...(scoped ? scoped.params : [])) as Record<string, unknown>[];
-    const ids = rows.map((r) => String(r.id));
-    const repliesByPost = this.listRepliesForPosts(ids);
-    const posts = rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
-    return policy ? posts.filter((p) => policy.allowsPost(p)) : posts;
+    const where = `state IN ('needs-you', 'blocked') AND resolved_at IS NULL`;
+    return this.queryPosts(where, [], `created_at DESC, rowid DESC`, NO_LIMIT, policy);
   }
 
-  /** Open tasks for the human (state = 'todo'). */
+  /** Open tasks for the human (state = 'todo'), every one. */
   listOpenTodos(policy?: ScopePolicy): Post[] {
-    const scoped = policy ? scopePostSql(policy) : null;
-    const rows = this.db
-      .query(
-        `SELECT * FROM posts
-         WHERE state = 'todo' AND resolved_at IS NULL
-           ${scoped ? `AND ${scoped.clause}` : ""}
-         ORDER BY created_at DESC, rowid DESC LIMIT 100`
-      )
-      .all(...(scoped ? scoped.params : [])) as Record<string, unknown>[];
-    const ids = rows.map((r) => String(r.id));
-    const repliesByPost = this.listRepliesForPosts(ids);
-    const posts = rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
-    return policy ? posts.filter((p) => policy.allowsPost(p)) : posts;
+    return this.queryPosts(`state = 'todo' AND resolved_at IS NULL`, [], `created_at DESC, rowid DESC`, NO_LIMIT, policy);
   }
 
   /** Moves an open question/blocker onto the human's task list without buzzing. */
