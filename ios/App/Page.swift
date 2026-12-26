@@ -122,6 +122,10 @@ final class WebView: WKWebView {
     init(bridge: Bridge) {
         let config = WKWebViewConfiguration()
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "bodo")
+        // Bounces at both ends, which the page leaves out for browsers
+        let style = "html, body { overscroll-behavior-y: auto !important }"
+        let bounce = "document.head.append(Object.assign(document.createElement('style'), { textContent: '\(style)' }))"
+        config.userContentController.addUserScript(WKUserScript(source: bounce, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         super.init(frame: .zero, configuration: config)
         allowsLinkPreview = false

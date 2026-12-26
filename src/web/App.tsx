@@ -1054,7 +1054,8 @@ export function App() {
             "bodo-header-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-background/90 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
             scrolled ? "opacity-100" : "opacity-0"
           )}
-          style={{ top: "env(safe-area-inset-top, 0px)" }}
+          // Behind the clock iOS paints a page from the Home Screen itself, but not one in an app
+          style={{ top: inApp() ? 0 : "env(safe-area-inset-top, 0px)" }}
         />
         <div
           className="relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
