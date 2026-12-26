@@ -1,8 +1,11 @@
 // Keeps the last whole release of the app, so it opens at once and without the network, and Web Push.
-// Never touches /mcp, the live stream or anything of /api/* but pictures.
+// Never touches /mcp, the live stream or anything of /api/* but pictures and icons.
 const CACHE = "bodo-shell-v3";
-const PICTURES = "bodo-pictures-v1";
-const PICTURES_KEPT = 60;
+/** What never changes under its address, and how many of each to keep. Apart, so pictures don't push out icons. */
+const KEPT = {
+  "/api/images/": { name: "bodo-pictures-v1", most: 60 },
+  "/api/icons/": { name: "bodo-icons-v1", most: 100 },
+};
 // Files are kept by their hash. This one says which make up the release, and is only written once all are here
 const CURRENT = "/_saved/current";
 const saved = (hash) => `/_saved/${hash}`;
@@ -24,7 +27,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PICTURES).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !Object.values(KEPT).some(({ name }) => name === k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -145,24 +148,24 @@ async function openApp(event, url) {
   }
 }
 
-async function keepPicture(url, res) {
-  const cache = await caches.open(PICTURES);
+async function keep({ name, most }, url, res) {
+  const cache = await caches.open(name);
   await cache.put(url, res);
   // In the order they came
-  const kept = await cache.keys();
-  await Promise.all(kept.slice(0, -PICTURES_KEPT).map((old) => cache.delete(old.url)));
+  const all = await cache.keys();
+  await Promise.all(all.slice(0, -most).map((old) => cache.delete(old.url)));
 }
 
-/** Pictures never change. iOS drops its own copy when the app is quit, which left holes in the saved board. */
-async function picture(event) {
+/** iOS drops its own copy when the app is quit, which left holes in the saved board. */
+async function fromKept(event, store) {
   const { url } = event.request;
   const kept = await caches
-    .open(PICTURES)
+    .open(store.name)
     .then((cache) => cache.match(url))
     .catch(() => null);
   if (kept) return kept;
   const res = await fetch(event.request);
-  if (res.status === 200) event.waitUntil(keepPicture(url, res.clone()).catch(() => {}));
+  if (res.status === 200) event.waitUntil(keep(store, url, res.clone()).catch(() => {}));
   return res;
 }
 
@@ -174,7 +177,8 @@ self.addEventListener("fetch", (event) => {
     if (req.mode === "navigate") event.respondWith(openApp(event, url));
     return;
   }
-  if (url.pathname.startsWith("/api/images/")) return void event.respondWith(picture(event));
+  const store = Object.keys(KEPT).find((path) => url.pathname.startsWith(path));
+  if (store) return void event.respondWith(fromKept(event, KEPT[store]));
   const version = url.searchParams.get("v");
   if (VERSIONED.has(url.pathname) ? !version : !/^\/[\w-]+\.(?:png|svg|ico|json)$/.test(url.pathname)) return;
   if (url.pathname === "/version.json") return;

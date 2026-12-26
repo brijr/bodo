@@ -153,7 +153,7 @@ async function phone(caches = cacheStorage()) {
       );
     }
     if (url.pathname.startsWith("/api/images/gone")) return new Response("", { status: 404 });
-    if (url.pathname.startsWith("/api/images/")) return new Response(url.pathname);
+    if (/^\/api\/(images|icons)\//.test(url.pathname)) return new Response(url.pathname);
     return line.tamper(url.pathname, web.respond(new Request(url), url) ?? new Response("", { status: 404 }));
   };
   // Waits are cut short, so a silent server costs the test nothing
@@ -305,10 +305,11 @@ describe("the app on a phone", () => {
     expect((await p.open()).text).toBe("edited");
   });
 
-  test("pictures seen before are there without the server, and only the latest are kept", async () => {
+  test("pictures and icons seen before are there without the server, and only the latest pictures are kept", async () => {
     await build("one");
     const p = await phone();
     await p.install();
+    await p.load("/api/icons/server.svg");
     for (let i = 0; i < 70; i++) expect((await p.load(`/api/images/img_${i}`))!.status).toBe(200);
     expect((await p.load("/api/images/gone"))!.status).toBe(404);
     expect(p.caches.all.get("bodo-pictures-v1")!.size).toBe(60);
@@ -317,6 +318,7 @@ describe("the app on a phone", () => {
     p.line.state = "off";
     p.line.asked.length = 0;
     expect(await (await p.load("/api/images/img_69"))!.text()).toBe("/api/images/img_69");
+    expect((await p.load("/api/icons/server.svg"))!.status).toBe(200);
     expect(p.line.asked).toEqual([]);
     for (const url of ["/api/images/img_0", "/api/images/gone"]) await expect(p.load(url)).rejects.toThrow();
   });
