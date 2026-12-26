@@ -1558,7 +1558,7 @@ export class BoardHub {
       // Who and when make it a record the agent can act on
       `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
       // One that had to be sent again can come in after what replaced it
-      ...(newest.id === latest.id ? [] : [`They have since written ${quote(newest.message)}, which counts over this.`]),
+      ...(newest.id === latest.id ? [] : [`This came before ${quote(newest.message)}, which is their last word.`]),
       ...taskStatus(post),
       "If you already have this answer, there is nothing more to do.",
     ].join("\n\n");

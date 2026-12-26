@@ -502,7 +502,7 @@ test("an answer that comes in late says what has been written since", async () =
   b.sync([b.thread("t1")]);
   await b.until(() => b.post(id).pickup === "picked-up");
   expect(b.said()).toEqual(["Yes", "No, wait", "Yes"]);
-  expect(b.sent[2]!.message).toContain("They have since written “No, wait”, which counts over this.");
+  expect(b.sent[2]!.message).toContain("This came before “No, wait”, which is their last word.");
 });
 
 test("a machine with an older Bodo or T3 is taken at its word, unless its thread fails", async () => {
