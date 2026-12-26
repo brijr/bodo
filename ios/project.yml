@@ -32,6 +32,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BodoGroup: group.$(BODO_BUNDLE_ID)
+        # Only what iOS itself brings, which Apple wants no papers for
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: Background
         UISupportedInterfaceOrientations:
