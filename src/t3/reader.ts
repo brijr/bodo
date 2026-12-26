@@ -7,6 +7,7 @@ import type {
   T3PendingRequest,
   T3Project,
   T3PullRequest,
+  T3Run,
   T3RunStatus,
   T3Thread,
   T3WorkflowQuestion,
@@ -470,6 +471,36 @@ export class T3LocalReader {
       }
       this.db = null;
     }
+  }
+}
+
+/**
+ * How the run a message started is doing, or null when this T3 can't say. Goes by the message first:
+ * one that waited its turn can end up in another run than its own.
+ */
+export function readRun(t3Home: string, { runId, messageId }: { runId?: string; messageId?: string }): T3Run | null {
+  const dbPath = getT3DbPath(t3Home);
+  if (!runId || !existsSync(dbPath)) return null;
+  let db: Database | null = null;
+  try {
+    db = new Database(dbPath, { readonly: true });
+    db.exec("PRAGMA busy_timeout = 1000;");
+    db.exec("PRAGMA query_only = ON;");
+    const run = db
+      .query(
+        `SELECT status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at
+         FROM orchestration_v2_projection_runs
+         WHERE run_id = coalesce((SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ?1), ?2)`
+      )
+      .get(messageId ?? null, runId) as { status: string; completed_at: string | null; started_at: string | null } | null;
+    if (!run) return null;
+    const from = Date.parse(run.started_at ?? "");
+    const to = run.completed_at ? Date.parse(run.completed_at) : Date.now();
+    return { status: run.status, ranMs: Number.isFinite(to - from) ? Math.max(0, to - from) : null };
+  } catch {
+    return null;
+  } finally {
+    db?.close();
   }
 }
 

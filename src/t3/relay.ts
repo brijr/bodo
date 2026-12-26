@@ -103,8 +103,8 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
         try {
           const body = (await req.json()) as T3ActionRequest;
           const res = await executeLocalT3Action(body, opts.t3Home);
-          // Immediately sync updated state back to hub
-          void pushSnapshot(true);
+          // Immediately sync updated state back to hub. Asking about a run changes nothing
+          if (body.action !== "run") void pushSnapshot(true);
           return Response.json(res, { status: res.ok ? 200 : 502 });
         } catch (err) {
           return Response.json(

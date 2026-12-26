@@ -70,8 +70,12 @@ export interface Post extends RexContext {
   canNudge?: boolean;
   /** Sending it there was tried, and failed. Added by the hub. */
   deliveryFailed?: boolean;
-  /** Sending the answer to the agent is currently in flight. */
+  /** Sending the answer to the agent is currently in flight, or T3 has it and its agent hasn't yet. */
   delivering?: boolean;
+  /** When the hub sends an answer its T3 thread refused again. Added by the hub. */
+  retryAt?: string;
+  /** The hub has stopped trying to send it. Added by the hub. */
+  gaveUp?: boolean;
   /** What runs its T3 thread (claudeAgent, codex, ...), when the hub has seen it. Added by the hub. */
   provider?: string;
   /** The agent's T3 thread URL, when T3 still lists it. Added by the hub. */
@@ -106,6 +110,8 @@ export interface Handoff {
   at: string;
   /** When the agent it is for was woken with it. */
   wokenAt: string | null;
+  /** T3 has it, and the agent hasn't started on it yet. */
+  waking?: boolean;
 }
 
 /** A question the human answered: their word on it, for agents to look back on. */
@@ -400,6 +406,8 @@ export interface BoardState {
 export interface BoardSettings {
   /** Whether what one agent leaves for another may wake it. */
   agentsWake: boolean;
+  /** What the human writes to a busy agent waits for its turn to end, or goes in at once. Left out where Bodo can't choose. */
+  whenBusy?: "wait" | "now";
 }
 
 export interface CreatePostInput {
@@ -452,7 +460,8 @@ export interface CreateReplyInput {
 
 export interface T3ActionRequest {
   host?: string;
-  action: "start" | "send" | "signal" | "show";
+  /** `run` asks how the run a message started is doing. */
+  action: "start" | "send" | "signal" | "show" | "run";
   project?: string;
   threadId?: string;
   message?: string;
@@ -460,6 +469,18 @@ export interface T3ActionRequest {
   worktree?: string;
   branch?: string;
   runId?: string;
+  messageId?: string;
   waitName?: string;
   value?: unknown;
+  /** Put a message into the turn that is running, where T3 can. Otherwise it is the next turn, as always. */
+  mode?: "steer";
+}
+
+/** How a run is doing, by the clock of the machine it is on. */
+export interface T3Run {
+  status: string;
+  /** How long it has run, or ran. Null when it never started. */
+  ranMs: number | null;
+  /** The agent has read the message that was put into it, when T3 says so. */
+  read?: boolean;
 }

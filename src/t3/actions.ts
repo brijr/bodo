@@ -1,11 +1,17 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { T3ActionRequest } from "../shared/types";
-import { defaultT3Home } from "./reader";
+import { defaultT3Home, readRun } from "./reader";
 
 const STALE_BINARY_RE = /no such file or directory|cannot execute|not found|enoent/i;
 const MIGRATION_MISMATCH_RE = /MigrationError|does not support database migration/i;
 const CLI_LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]\s+(?:ERROR|WARN|FATAL)(?:\s+\(#\d+\))?:\s*/;
+
+/** A send that takes longer than this is stuck, and would hold up what comes after it. */
+const SEND_TIMEOUT_MS = 60_000;
+
+/** Whether `steer` below can do anything yet. The choice stays off the board until it can. */
+export const CAN_STEER = false;
 
 const resolvedBinCache = new Map<string, string>();
 
@@ -102,12 +108,14 @@ export function resolveFallbackT3Binaries(t3Home = defaultT3Home()): string[] {
 
 async function spawnT3(
   bin: string,
-  args: string[]
+  args: string[],
+  timeout?: number
 ): Promise<{ ok: boolean; exit: number | null; output?: unknown; error?: string }> {
   try {
     const proc = Bun.spawn([bin, ...args], {
       stdout: "pipe",
       stderr: "pipe",
+      timeout,
     });
     const [stdout, stderr] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -140,7 +148,8 @@ async function spawnT3(
 async function runT3Cli(
   args: string[],
   t3Home: string,
-  primaryBin = "t3"
+  primaryBin = "t3",
+  timeout?: number
 ): Promise<{ ok: boolean; output?: unknown; error?: string }> {
   const cacheKey = `${path.resolve(t3Home)}\0${primaryBin}`;
   const cached = resolvedBinCache.get(cacheKey);
@@ -162,7 +171,7 @@ async function runT3Cli(
   let firstError: string | undefined;
 
   for (const bin of candidates) {
-    const res = await spawnT3(bin, args);
+    const res = await spawnT3(bin, args, timeout);
     if (res.ok) {
       if (bin !== primaryBin) {
         resolvedBinCache.set(cacheKey, bin);
@@ -183,6 +192,15 @@ async function runT3Cli(
   }
 
   return { ok: false, error: formatT3CliError(firstError ?? "t3 CLI failed") };
+}
+
+/**
+ * Puts a message into the turn a thread is running, or returns null when that can't be done and
+ * nothing was sent. The `t3` command only queues, and T3's own way in takes a sign-in Bodo doesn't
+ * have. Whatever goes here must not stop the turn: T3's "steer" restarts one that can't read along.
+ */
+async function steer(_req: T3ActionRequest, _t3Home: string): Promise<{ ok: boolean; output?: unknown; error?: string } | null> {
+  return null;
 }
 
 export async function executeLocalT3Action(
@@ -217,6 +235,8 @@ export async function executeLocalT3Action(
       if (!req.threadId?.trim() || !req.message?.trim()) {
         return { ok: false, error: "`threadId` and `message` are required for T3 send." };
       }
+      const steered = req.mode === "steer" ? await steer(req, t3Home) : null;
+      if (steered) return steered;
       return runT3Cli(
         [
           "thread",
@@ -227,9 +247,13 @@ export async function executeLocalT3Action(
           req.message.trim(),
         ],
         t3Home,
-        t3Bin
+        t3Bin,
+        SEND_TIMEOUT_MS
       );
     }
+
+    case "run":
+      return { ok: true, output: readRun(t3Home, req) };
 
     case "show": {
       if (!req.threadId?.trim()) {
