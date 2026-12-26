@@ -72,8 +72,6 @@ const HANDOVER_MS = 2000;
 export interface Acting {
   /** What Bodo knows it by. A reply is stored as `rep_<key>`. */
   key: string;
-  /** What you typed, if you did. */
-  text?: string;
   at: number;
 }
 
@@ -82,24 +80,26 @@ interface PendingAction {
   label: string;
   about: string;
   run: (key: string) => Promise<void>;
-  typed?: Outgoing;
+  /** Kept until it is sent, if it is an answer. */
+  answer?: Outgoing;
   timer: ReturnType<typeof setTimeout>;
   toastId: string;
 }
 
-interface TypedAnswer {
+interface Answer {
   /** The item to hide until it is sent. */
   id: string;
   label: string;
   about: string;
   to: AnswerTarget;
   text: string;
-  draftKey: string;
+  /** The draft it was typed in, if it was. */
+  draftKey?: string;
   onSent?: () => void;
 }
 
 export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
-export type SendTyped = (answer: TypedAnswer) => void;
+export type Send = (answer: Answer) => void;
 
 const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
 
@@ -115,7 +115,7 @@ async function copyWords(words: string) {
  * window. The delivery timer is separate from the toast's, which pauses when
  * the window loses focus: an answer must still go out if you switch apps.
  *
- * What you typed is kept on this device until Bodo has it. If the page closes
+ * An answer is kept on this device until Bodo has it. If the page closes
  * first, the next one sends it, under the same key so it can't arrive twice.
  */
 export function useUndoableActions(onSettled: () => void) {
@@ -138,31 +138,31 @@ export function useUndoableActions(onSettled: () => void) {
     });
   }, []);
 
-  /** What you typed goes back where you typed it. */
+  /** It is no longer on its way, and what you typed goes back where you typed it. */
   const restore = useCallback(
-    (typed: Outgoing | undefined) => {
-      if (!typed || !outbox.remove(typed.key)) return;
+    (answer: Outgoing | undefined) => {
+      if (!answer || !outbox.remove(answer.key) || !answer.draftKey) return;
       const drafts = draftStore(ANSWER_DRAFTS);
-      drafts.set(typed.draftKey, putBack(typed.text, drafts.read()[typed.draftKey]));
+      drafts.set(answer.draftKey, putBack(answer.text, drafts.read()[answer.draftKey]));
     },
     [outbox]
   );
 
   const deliver = useCallback(
-    async (id: string, { key, about, run, typed }: Pick<PendingAction, "key" | "about" | "run" | "typed">) => {
+    async (id: string, { key, about, run, answer }: Pick<PendingAction, "key" | "about" | "run" | "answer">) => {
       try {
         await run(key);
-        if (typed) outbox.remove(key);
+        if (answer) outbox.remove(key);
         settledRef.current();
         setTimeout(() => stop(id, key), SETTLE_MS);
       } catch (err) {
-        restore(typed);
+        restore(answer);
         stop(id, key);
         // Turned down, most likely because the board has moved on
         const refused = !(err instanceof Unreachable);
         if (refused) settledRef.current();
         // The card it goes back to may be gone, so the message holds on to what you wrote
-        const words = refused && typed?.text;
+        const words = refused && answer?.draftKey && answer.text;
         toast.error("Not sent", {
           description: createElement(
             "span",
@@ -200,7 +200,7 @@ export function useUndoableActions(onSettled: () => void) {
       pending.current.delete(target);
       clearTimeout(action.timer);
       toast.dismiss(action.toastId);
-      restore(action.typed);
+      restore(action.answer);
       stop(target, action.key);
     },
     [restore, stop]
@@ -217,7 +217,7 @@ export function useUndoableActions(onSettled: () => void) {
       });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
       pending.current.set(id, { ...action, timer, toastId });
-      start(id, { key: action.key, text: action.typed?.text, at: Date.now() });
+      start(id, { key: action.key, at: Date.now() });
     },
     [commit, start, undo]
   );
@@ -230,33 +230,33 @@ export function useUndoableActions(onSettled: () => void) {
     [begin]
   );
 
-  const send: SendTyped = useCallback(
+  const send: Send = useCallback(
     ({ id, label, about, to, text, draftKey, onSent }) => {
       if (pending.current.has(id)) return;
       const key = newSendKey();
-      const typed: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
-      outbox.add(typed);
-      draftStore(ANSWER_DRAFTS).set(draftKey, "");
+      const answer: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
+      outbox.add(answer);
+      if (draftKey) draftStore(ANSWER_DRAFTS).set(draftKey, "");
       const run = async () => {
         await sendAnswer(to, text, key);
         onSent?.();
       };
-      begin(id, { key, label, about, run, typed });
+      begin(id, { key, label, about, run, answer });
     },
     [begin, outbox]
   );
 
   // Left from a page that closed before it heard back
   useEffect(() => {
-    const timers = outbox.all().map((typed) => {
-      const { id, key, text, about, to, at } = typed;
+    const timers = outbox.all().map((answer) => {
+      const { id, key, text, about, to, at } = answer;
       // After an hour it is only looked up, and nobody is waiting for it to go
       const late = isStale(at, Date.now());
-      if (!late) start(id, { key, text, at });
+      if (!late) start(id, { key, at });
       const resume = () => {
         // Sent or undone in another tab meanwhile
         if (!outbox.all().some((o) => o.key === key)) return stop(id, key);
-        void deliver(id, { key, about, typed, run: () => sendAnswer(to, text, key) });
+        void deliver(id, { key, about, answer, run: () => sendAnswer(to, text, key) });
       };
       return setTimeout(resume, late ? 0 : Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()));
     });

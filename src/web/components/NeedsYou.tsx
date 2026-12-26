@@ -9,7 +9,7 @@ import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, resolvePost, sendAnswer, setAlwaysYes, t3Action } from "../api";
 import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
-import { useDrafts, useShiftGuard, type Acting, type Defer, type SendTyped } from "../hooks";
+import { useDrafts, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
 import {
   aboutWhat,
   ago,
@@ -51,7 +51,7 @@ interface NeedsYouProps {
   allTasks: boolean;
   multiHost: boolean;
   defer: Defer;
-  send: SendTyped;
+  send: Send;
   /** What is on its way to Bodo, or can still be undone. */
   acting: ReadonlyMap<string, Acting>;
 }
@@ -98,17 +98,21 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
       ? postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, close, [...acting.values()].map((a) => a.key))
       : answerTarget(item);
 
+  /** Whether a tap was meant for the card it landed on, and not for one that had just moved away. */
+  function meant(e: React.MouseEvent): boolean {
+    // detail is 0 for keyboard clicks, which target a known item
+    if (e.detail > 0 && guard.justShifted()) return false;
+    guard.expect();
+    return true;
+  }
+
   /** One-tap actions: gone at once, sent after the undo window. */
   function act(e: React.MouseEvent, item: Card, label: string, run: (key: string) => Promise<void>) {
-    // detail is 0 for keyboard clicks, which target a known item
-    if (e.detail > 0 && guard.justShifted()) return;
-    guard.expect();
-    defer(item.id, label, run, about(item));
+    if (meant(e)) defer(item.id, label, run, about(item));
   }
 
   function answer(e: React.MouseEvent, item: Card, text: string) {
-    const to = target(item);
-    act(e, item, answeredLabel(text), (key) => sendAnswer(to, text, key));
+    if (meant(e)) send({ id: item.id, label: answeredLabel(text), about: about(item), to: target(item), text });
   }
 
   /** Its card stays where it is, waiting for the agent. */
@@ -120,8 +124,13 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
       );
       return;
     }
-    const to = target(item, false);
-    defer(`ask:${item.id}`, answeredLabel(STILL_NEEDED, "Asked"), (key) => sendAnswer(to, STILL_NEEDED, key), about(item));
+    send({
+      id: `ask:${item.id}`,
+      label: answeredLabel(STILL_NEEDED, "Asked"),
+      about: about(item),
+      to: target(item, false),
+      text: STILL_NEEDED,
+    });
   }
 
   /** Moves a question down to what can wait. */

@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { toast } from "@ui-sdk/react/toast";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
 import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
+import { ANSWER_DRAFTS, createOutbox } from "../src/web/drafts";
 import { useUndoableActions } from "../src/web/hooks";
 
 const HOUR = 3_600_000;
@@ -117,6 +118,45 @@ test("words Bodo turned down stay in the message until you copy or close it", as
   const offline = await send();
   expect(renderToString(offline.description as ReactElement)).not.toContain("backup");
   expect(offline.action).toBeUndefined();
+});
+
+test("a tapped answer is kept too, so a page that closes early leaves it for the next one", async () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  const errors = spyOn(toast, "error").mockImplementation(() => "");
+  // The time to undo is over when `sendNow` says so
+  let sendNow = () => {};
+  const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => void (sendNow = run)) as unknown as typeof setTimeout);
+  spies.push(errors, timeout, { mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
+  let actions!: ReturnType<typeof useUndoableActions>;
+  renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
+  const nextPage = () => createOutbox(storage).all();
+  const tap = () => actions.send({ id: "post:p1", label: "Answered “Yes”", about: "shop: Ship it?", to, text: "Yes" });
+
+  tap();
+  const [left] = nextPage();
+  expect(left).toMatchObject({ id: "post:p1", text: "Yes", to });
+  actions.undo();
+  expect(nextPage()).toEqual([]);
+
+  tap();
+  const { key } = nextPage()[0]!;
+  answers = [{}];
+  sendNow();
+  await Bun.sleep(5);
+  // The next page would send it under the same key, which Bodo keeps once
+  expect(asked.map((a) => a.body.key)).toEqual([key]);
+  expect(nextPage()).toEqual([]);
+
+  // Nothing was typed, so there are no words to give back
+  tap();
+  answers = [{ status: 409, error: "This question is already closed." }];
+  sendNow();
+  await Bun.sleep(5);
+  expect(errors.mock.lastCall![1]!.action).toBeUndefined();
+  expect(nextPage()).toEqual([]);
+  expect(kept.has(ANSWER_DRAFTS)).toBe(false);
 });
 
 test("an answer Bodo turned down is not tried again, and the reason is passed on", async () => {

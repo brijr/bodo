@@ -187,9 +187,6 @@ export async function sendAnswer(to: AnswerTarget, text: string, key?: string): 
   await (key ? untilHeard(key, send) : send());
 }
 
-export const answerItem = (item: NeedsYouItem, choice: string, key?: string): Promise<void> =>
-  sendAnswer(answerTarget(item), choice, key);
-
 /** Writes on a post in the feed, and gives it back with that on it. `earlier` has the keys of what you wrote on it before. */
 export const replyToPost = (
   on: Parameters<typeof postTarget>[0],

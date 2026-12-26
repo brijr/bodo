@@ -53,7 +53,7 @@ export function draftStore(storageKey: string): DraftStore {
 /** Drafts of answers, on a question card and on the task it becomes when it is saved for later. */
 export const ANSWER_DRAFTS = "bodo:drafts:needs-you";
 
-/** Something typed that is on its way, from the tap on Send until Bodo has it. */
+/** An answer that is on its way, from the tap on it or on Send until Bodo has it. */
 export interface Outgoing {
   /** What Bodo knows it by, so it is kept once however often it is sent. */
   key: string;
@@ -63,8 +63,8 @@ export interface Outgoing {
   /** Which question or task it is for, in case it can't be sent. */
   about: string;
   to: AnswerTarget;
-  /** The draft it goes back to. */
-  draftKey: string;
+  /** The draft it goes back to, if it was typed. */
+  draftKey?: string;
   at: number;
 }
 
@@ -89,7 +89,7 @@ export function createOutbox(storage: StorageLike | null = browserStorage()): Ou
     if (memory) return memory;
     try {
       const saved = JSON.parse(storage?.getItem(OUTBOX_KEY) ?? "[]") as Outgoing[];
-      return saved.filter((o) => o && [o.key, o.id, o.text, o.draftKey].every((s) => typeof s === "string") && o.to);
+      return saved.filter((o) => o && [o.key, o.id, o.text, o.draftKey ?? ""].every((s) => typeof s === "string") && o.to);
     } catch {
       return [];
     }

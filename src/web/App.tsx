@@ -10,7 +10,7 @@ import { useOlderPosts, withOlder } from "./feed";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
-import { answerItem } from "./api";
+import { answerTarget } from "./api";
 import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -785,7 +785,7 @@ export function App() {
     const item = openNeedsYou.find((i) => `n:${i.id}` === id);
     if (!item) return;
     const about = aboutWhat(item.repo, plainText(item.message));
-    defer(item.id, answeredLabel(choice), (key) => answerItem(item, choice, key), about);
+    send({ id: item.id, label: answeredLabel(choice), about, to: answerTarget(item), text: choice });
   };
 
   const jumpToSection = (id: string) => {
