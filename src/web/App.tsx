@@ -881,6 +881,22 @@ export function App() {
     filtered.needsYou.length + filtered.todos.length + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
+  const refreshFeed = () => {
+    void fetchState();
+    void found.refresh();
+    news.refreshOlder();
+  };
+  const searchStatus = {
+    status: found.status,
+    query: searchQuery.trim(),
+    repo: activeRepo,
+    onRetry: found.retry,
+    onAllProjects: () => {
+      flushSync(() => setRepoFilter(ALL_REPOS));
+      toTop(false);
+    },
+  };
+
   const tab: Tab = page ?? (searchOpen || hasSearch ? "search" : "home");
   const toTop = (smooth: boolean) =>
     window.scrollTo({
@@ -1208,7 +1224,21 @@ export function App() {
                 repoFilter={activeRepo}
                 searchQuery={searchQuery}
                 news={news}
-                onRefresh={() => void fetchState()}
+                onRefresh={refreshFeed}
+                older={found.more}
+              />
+              <SearchStatus
+                {...searchStatus}
+                empty={filtered.stream.length === 0}
+                // Questions, tasks and threads are not activity
+                onEverything={
+                  nothingFound
+                    ? undefined
+                    : () => {
+                        flushSync(closePage);
+                        toTop(false);
+                      }
+                }
               />
             </>
           ) : (
@@ -1317,24 +1347,10 @@ export function App() {
               repoFilter={activeRepo}
               searchQuery={searchQuery}
               news={news}
-              onRefresh={() => {
-                void fetchState();
-                void found.refresh();
-                news.refreshOlder();
-              }}
+              onRefresh={refreshFeed}
               older={found.more}
             />
-            <SearchStatus
-              status={found.status}
-              query={searchQuery.trim()}
-              repo={activeRepo}
-              empty={Boolean(nothingFound)}
-              onRetry={found.retry}
-              onAllProjects={() => {
-                flushSync(() => setRepoFilter(ALL_REPOS));
-                toTop(false);
-              }}
-            />
+            <SearchStatus {...searchStatus} empty={Boolean(nothingFound)} />
             </div>
             {/* What the header and the tab bar don't have */}
             <div className="-ml-2.5">

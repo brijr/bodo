@@ -327,7 +327,7 @@ export function StreamSection({
   const more = rows.length - shown.length;
 
   return (
-    <section ref={list} aria-label={asked ? "Activity" : "Finished"} className={asked ? "bodo-view-in mb-8" : "feed-part -mx-3"}>
+    <section ref={list} aria-label={asked ? "Activity" : "Finished"} className={asked ? cn("bodo-view-in", !searching && "mb-8") : "feed-part -mx-3"}>
       {postPage}
       {asked && (
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -344,13 +344,12 @@ export function StreamSection({
       </div>
       )}
       {posts.length === 0 ? (
-        <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
-          {searchQuery?.trim()
-            ? `No matches for “${searchQuery.trim()}”.`
-            : repoFilter
-              ? `No activity for ${repoFilter} yet.`
-              : "No activity yet."}
-        </p>
+        // The status under a search says that it found nothing
+        !searching && (
+          <p data-motion="no-updates" className="text-[15px] text-muted-foreground">
+            {repoFilter ? `No activity for ${repoFilter} yet.` : "No activity yet."}
+          </p>
+        )
       ) : (
         <>
           {full && rows.length === 0 && (
@@ -384,7 +383,7 @@ export function StreamSection({
               variant="ghost"
               size="sm"
               data-motion="more-updates"
-              className={cn("mt-1 flex text-muted-foreground", asked ? "-ml-2.5" : "ml-[49px]")}
+              className={cn("mt-1 flex text-muted-foreground", !asked ? "ml-[49px]" : searching ? "ml-[37px]" : "-ml-2.5")}
               disabled={older?.loading}
               onClick={() => {
                 if (rows.length < visible + PAGE) older?.load();

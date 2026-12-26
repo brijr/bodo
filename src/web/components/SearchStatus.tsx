@@ -11,10 +11,12 @@ interface SearchStatusProps {
   empty: boolean;
   onRetry: () => void;
   onAllProjects: () => void;
+  /** On a page that shows only part of what there is, and something else matches: leads to it. */
+  onEverything?: () => void;
 }
 
 /** What the search is doing, under whatever it has found. */
-export function SearchStatus({ status, query, repo, empty, onRetry, onAllProjects }: SearchStatusProps) {
+export function SearchStatus({ status, query, repo, empty, onRetry, onAllProjects, onEverything }: SearchStatusProps) {
   if (status === "idle") return null;
   const text =
     status === "searching"
@@ -25,9 +27,11 @@ export function SearchStatus({ status, query, repo, empty, onRetry, onAllProject
         ? "Could not search older posts."
         : !empty
           ? null
-          : repo
-            ? `No matches in ${repo}.`
-            : `No matches for “${query}”.`;
+          : onEverything
+            ? "No matches in activity."
+            : repo
+              ? `No matches in ${repo}.`
+              : `No matches for “${query}”.`;
   const button = { size: "sm", variant: empty ? "outline" : "ghost", className: empty ? "" : "-ml-2.5 text-muted-foreground" } as const;
   return (
     // Under results it lines up with their words, and with nothing found it is the page
@@ -38,6 +42,11 @@ export function SearchStatus({ status, query, repo, empty, onRetry, onAllProject
       {status === "failed" && (
         <Button {...button} onClick={onRetry}>
           Retry
+        </Button>
+      )}
+      {status === "done" && empty && onEverything && (
+        <Button {...button} onClick={onEverything}>
+          Search everything
         </Button>
       )}
       {status === "done" && repo && (
