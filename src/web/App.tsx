@@ -93,6 +93,8 @@ export function App() {
   }
   const [state, setState] = useState<BoardState | null>(initialCachedState);
   const [connected, setConnected] = useState(false);
+  /** Whether this board came from Bodo since the app opened, not from what was saved. */
+  const [heard, setHeard] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [activeRepo, setRepo] = useState<string | null>(null);
@@ -150,21 +152,22 @@ export function App() {
     new URLSearchParams(location.search).get("item")
   );
 
+  const takeState = useCallback((next: BoardState) => {
+    setState(next);
+    stateCacheRef.current?.update(next);
+    setHeard(true);
+    setLoadFailed(false);
+  }, []);
+
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
-      if (res.ok) {
-        const next = (await res.json()) as BoardState;
-        setState(next);
-        stateCacheRef.current?.update(next);
-        setLoadFailed(false);
-      } else {
-        setLoadFailed(true);
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      takeState((await res.json()) as BoardState);
     } catch {
       setLoadFailed(true);
     }
-  }, []);
+  }, [takeState]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 4);
@@ -245,11 +248,8 @@ export function App() {
 
       next.addEventListener("state", (ev) => {
         try {
-          const parsed = JSON.parse((ev as MessageEvent).data) as BoardState;
-          setState(parsed);
-          stateCacheRef.current?.update(parsed);
+          takeState(JSON.parse((ev as MessageEvent).data) as BoardState);
           setConnected(true);
-          setLoadFailed(false);
         } catch {
           // Ignore
         }
@@ -305,7 +305,7 @@ export function App() {
       window.removeEventListener("pagehide", onPageHide);
       es?.close();
     };
-  }, [fetchState]);
+  }, [fetchState, takeState]);
 
   const handlePullRefresh = useCallback(async () => {
     await fetchState();
@@ -461,14 +461,22 @@ export function App() {
   const needsYouCount = openNeedsYou.length;
   useEffect(() => {
     document.title = needsYouCount > 0 ? `(${needsYouCount}) Bodo` : "Bodo";
+    // A saved board can be older than the last alert, which brought a number of its own
+    if (!heard) return;
     const nav = navigator as Navigator & {
       setAppBadge?: (n: number) => Promise<void>;
       clearAppBadge?: () => Promise<void>;
     };
-    void (needsYouCount > 0 ? nav.setAppBadge?.(needsYouCount) : nav.clearAppBadge?.())?.catch(
-      () => {}
-    );
-  }, [needsYouCount]);
+    const setBadge = () =>
+      void (needsYouCount > 0 ? nav.setAppBadge?.(needsYouCount) : nav.clearAppBadge?.())?.catch(() => {});
+    setBadge();
+    // An alert that came while this was open may have counted a question you had just answered
+    const onHide = () => {
+      if (document.visibilityState === "hidden" && connected) setBadge();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [needsYouCount, heard, connected]);
 
   const repoNames = useMemo(() => {
     if (!state) return [];

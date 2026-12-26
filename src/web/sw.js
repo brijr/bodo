@@ -58,18 +58,29 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+/** The number on the app's icon, which only an alert can change while Bodo is closed. */
+async function setBadge(count) {
+  if (!Number.isInteger(count) || count < 0) return;
+  try {
+    await (count > 0 ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.());
+  } catch {}
+}
+
 self.addEventListener("push", (event) => {
   let message = {};
   try {
     message = event.data.json();
   } catch {}
   event.waitUntil(
-    self.registration.showNotification(message.title || "Bodo", {
-      body: message.body || "",
-      tag: message.item || "bodo",
-      icon: "/icon-192.png",
-      data: { item: message.item || null },
-    })
+    Promise.all([
+      self.registration.showNotification(message.title || "Bodo", {
+        body: message.body || "",
+        tag: message.item || "bodo",
+        icon: "/icon-192.png",
+        data: { item: message.item || null },
+      }),
+      setBadge(message.count),
+    ])
   );
 });
 
