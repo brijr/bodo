@@ -18,9 +18,9 @@ import { Logo } from "./components/Logo";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
 import { ProjectIconsContext } from "./components/Icons";
-import { NeedsYou } from "./components/NeedsYou";
+import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
-import { BoardMotion, pageBottom } from "./components/BoardMotion";
+import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
@@ -73,6 +73,10 @@ const canAnswerInBanner = (
 
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
+const isCard = (motionId: string) => motionId.startsWith("n:");
+/** The row, or the stack that has the card somewhere under the top one. */
+const placeOf = (motionId: string) =>
+  rowFor(motionId) ?? (isCard(motionId) ? document.querySelector<HTMLElement>("[data-stack]") : null);
 
 export function App() {
   const initialCachedState = useMemo(() => readCachedState(), []);
@@ -342,7 +346,11 @@ export function App() {
     return () => clearTimeout(id);
   }, [pendingItem]);
 
-  const { acting: hidden, defer, send, undo } = useUndoableActions(() => void fetchState());
+  const cardsRef = useRef<CardsHandle>(null);
+  const { acting: hidden, defer, send, undo } = useUndoableActions(
+    () => void fetchState(),
+    (id, byKey) => cardsRef.current?.undone(id.replace(/^later:/, ""), byKey)
+  );
 
   const openComposer = useCallback((mode?: ComposerMode) => {
     setComposerMode(mode);
@@ -736,48 +744,52 @@ export function App() {
   // Looked up as they show, so one answered elsewhere goes by itself
   const covered = composerOpen || shortcutsOpen;
   const banners = covered ? [] : bannerIds.flatMap((id) => bannerFor.get(id) ?? []);
-  const inView = (id: string) => {
-    if (document.querySelector("[data-post-page]")) return false;
-    // An agent's post can be in view while its row is not
-    return [rowFor(id), rowFor(`p:${postFor.get(id)}`)].some((row) => {
-      if (!row?.offsetParent) return false;
-      const { top } = row.getBoundingClientRect();
-      return top >= 0 && top + 48 <= pageBottom();
-    });
+  const visible = (row: HTMLElement | null) => {
+    if (!row?.offsetParent || document.querySelector("[data-post-page]")) return false;
+    const { top } = row.getBoundingClientRect();
+    return top >= 0 && top + 48 <= pageBottom();
   };
+  // An agent's post can be in view while its row is not
+  const inView = (id: string) => visible(rowFor(id)) || visible(rowFor(`p:${postFor.get(id)}`));
   // Came in above where you had scrolled to
   const [newIds, setNewIds] = useState<string[]>([]);
   useEffect(() => setNewIds([]), [page, activeRepo, kind, searchQuery]);
   const newAbove = banners.length > 0 ? [] : newIds.filter((id) => !bannerIds.includes(id));
   const showNew = () => {
-    const rows = newAbove.flatMap((id) => rowFor(id) ?? []);
+    const rows = newAbove.flatMap((id) => placeOf(id) ?? []);
     setNewIds([]);
     const top = rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
     const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     top?.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   };
+  const wasLive = useRef(false);
+  useEffect(() => {
+    wasLive.current = live;
+  }, [live]);
   const showMissed = (ids: string[]) => {
-    const above = ids.filter((id) => (rowFor(id)?.getBoundingClientRect().top ?? 0) < 0);
+    const above = ids.filter((id) => (placeOf(id)?.getBoundingClientRect().top ?? 0) < 0);
     if (above.length > 0) setNewIds((prev) => [...new Set([...above, ...prev])]);
-    const fresh = ids.filter((id) => bannerFor.has(id) && !inView(id));
+    // What came in while you were away is counted on the stack. A banner each would only cover it
+    const wasAway = !wasLive.current || ids.filter(isCard).length > 1;
+    const fresh = ids.filter((id) => bannerFor.has(id) && !inView(id) && !(wasAway && isCard(id) && visible(placeOf(id))));
     if (fresh.length === 0) return;
     // Questions go in front of news
     setBannerIds((prev) => {
       const all = [...fresh, ...prev.filter((id) => !fresh.includes(id))];
-      const asks = (id: string) => id.startsWith("n:");
-      return [...all.filter(asks), ...all.filter((id) => !asks(id))].slice(0, 20);
+      return [...all.filter(isCard), ...all.filter((id) => !isCard(id))].slice(0, 20);
     });
   };
   // Once you get to the row yourself, there is nothing left to announce
   const inViewRef = useRef(inView);
   inViewRef.current = inView;
+  const gotTo = (id: string) => inViewRef.current(id) || !placeOf(id) || visible(placeOf(id));
   const hasNews = banners.length > 0 || newIds.length > 0;
   useEffect(() => {
     if (!hasNews) return;
     const drop = (gone: (id: string) => boolean) => (prev: string[]) => (prev.some(gone) ? prev.filter((id) => !gone(id)) : prev);
     const timer = setInterval(() => {
       setBannerIds(drop((id) => inViewRef.current(id)));
-      setNewIds(drop((id) => inViewRef.current(id) || !rowFor(id)));
+      setNewIds(drop(gotTo));
     }, 400);
     return () => clearInterval(timer);
   }, [hasNews]);
@@ -805,16 +817,23 @@ export function App() {
     }
     if (page) flushSync(closePage);
     const find = () => rowFor(id);
+    const bringUp = () => isCard(id) && cardsRef.current?.open(id.slice(2));
     const go = () => {
       const row = find();
       if (!row) return;
       const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-      row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
-      row.focus({ preventScroll: true });
+      const stacked = row.hasAttribute("data-stack");
+      if (stacked) showStackStart(smooth ? "smooth" : "instant");
+      else row.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+      // On top of the stack it needs no ring to be found
+      const options = { preventScroll: true, ...(stacked && { focusVisible: false }) };
+      (stacked ? row.querySelector<HTMLElement>("[data-nav-item]") : row)?.focus(options);
     };
+    bringUp();
     if (find()) return go();
     // It is filtered out
     flushSync(showEverything);
+    bringUp();
     go();
   };
 
@@ -826,11 +845,11 @@ export function App() {
   openBannerRef.current = openBanner;
 
   useEffect(() => {
-    if (!pendingItem || !openNeedsYou.some((i) => i.id === pendingItem)) return;
+    if (!pendingItem || ![...openNeedsYou, ...openTasks].some((i) => i.id === pendingItem)) return;
     setPendingItem(null);
     // Outside the effect, where it can switch the repo filter at once
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
-  }, [pendingItem, openNeedsYou]);
+  }, [pendingItem, openNeedsYou, openTasks]);
 
   // By what you wrote, since you can write on a task again. "1" is from before that
   const isCleared = (p: Post) => ["1", lastSaid(p)?.id].includes(clearedAnswers[p.id] ?? "");
@@ -1212,9 +1231,12 @@ export function App() {
             </div>
             )}
             <NeedsYou
+              ref={cardsRef}
               items={filtered.needsYou}
               tasks={filtered.tasks}
-              allTasks={hasSearch}
+              searching={hasSearch}
+              scope={`${activeRepo ?? ""} ${kind ?? ""}`}
+              live={live}
               multiHost={multiHost}
               defer={defer}
               send={send}

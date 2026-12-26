@@ -16,6 +16,9 @@ export const avatarColumn = "flex flex-col items-center pt-1";
 /** Lets a row of pictures run from under the avatar to the end of the divider lines: the screen's edge on a phone, the text's on wider ones. */
 export const galleryBleed = "-ml-15 pl-15 scroll-pl-15 sm:-ml-12 sm:pl-12 sm:scroll-pl-12 max-sm:-mr-3 max-sm:pr-3";
 
+/** The same on a card of its own, whose edge cuts it off on both sides. */
+export const cardGalleryBleed = "-ml-15 pl-15 scroll-pl-15 -mr-3 pr-3";
+
 /** A word beside the name. Color is kept for what needs the human. */
 export interface RowStatus {
   label: string;

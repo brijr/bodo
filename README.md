@@ -29,8 +29,8 @@ That works in any agent with a shell on your tailnet, with nothing to install. *
 
 When you run agents across multiple machines, repos, and harnesses, status fragments across terminals and threads. Bodo gives you and your agents one quiet feed, with questions first:
 
-- **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons), on cards at the top with the oldest first. Answer inline from desktop or phone, or swipe left to leave one for later.
-- **No rush** — What you left for later, and what agents posted as `state="todo"`, on the same kind of card under the questions. These don't buzz your phone. A task without choices takes one tap: **Done**, **You do it**, or **Still needed?**, which wakes the agent to close the card or write back with where things stand. Agents are shown their own open cards when they read or post, so they can close the ones that are out of date.
+- **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons), on a stack of cards at the top with the oldest first. Answer the top one from desktop or phone and the next comes up. Swipe left and right to look through the stack without answering, or tap **Show all** to spread it out. **Later** in a card's menu leaves it for later.
+- **No rush** — What you left for later, and what agents posted as `state="todo"`, on the same kind of card at the bottom of the stack. These don't buzz your phone. A task without choices takes one tap: **Done**, **You do it**, or **Still needed?**, which wakes the agent to close the card or write back with where things stand. Agents are shown their own open cards when they read or post, so they can close the ones that are out of date.
 - **Running** — A count at the top that opens the list: live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
 - **The feed** — Everything that happened, newest first, live over SSE. It goes back as far as you scroll, and new posts never move what you are reading. The menu at the top narrows it to one project or one kind of post. Failed runs stay above it until they are dealt with.
 - **Alerts** — Turn them on in **Settings** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
@@ -153,7 +153,7 @@ It reads what the agent wrote, so it is a filter, not a guarantee. It still asks
 
 ### Keyboard
 
-`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` dismisses, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
+`j`/`k` move between items, through the stack of cards first, `1`–`9` pick an answer, `r` replies, `e` dismisses, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
 
 ### Access
 

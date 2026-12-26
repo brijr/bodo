@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AlignLeft, ArrowUpRight, Clock, Ellipsis, MessageCircle } from "lucide-react";
+import { AlignLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, Ellipsis, MessageCircle } from "lucide-react";
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
@@ -9,7 +9,9 @@ import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, resolvePost, sendAnswer, setAlwaysYes, t3Action } from "../api";
 import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
-import { useDrafts, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
+import { haptic } from "../haptics";
+import { useDrafts, useShiftGuard, useSingleTaps, type Acting, type Defer, type Send } from "../hooks";
+import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
 import {
   aboutWhat,
   ago,
@@ -19,19 +21,22 @@ import {
   extractMessagesFromShow,
   latestAssistantMessage,
   linkLabel,
+  readStored,
   t3LinkProps,
   timeAgo,
   unreachableNote,
+  writeStored,
   type ThreadMessage,
 } from "../utils";
 import { AnswerBox, TaskAnswers, usePicked } from "./AnswerBox";
 import { CopyTextButton, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
-import { useAnimateLayout } from "./BoardMotion";
+import { useAnimateLayout, useFollowStack } from "./BoardMotion";
+import { CardStack, type Move } from "./CardStack";
 import { ReplyForm } from "./ReplyForm";
 import { SwipeCard } from "./SwipeCard";
 import { ProjectAvatar } from "./Icons";
-import { PostHeader, avatarColumn, galleryBleed, postGrid, postText } from "./Post";
+import { PostHeader, avatarColumn, cardGalleryBleed, galleryBleed, postGrid, postText } from "./Post";
 import { RowDivider, ThreadLine, listClass } from "./Row";
 import { AgentAvatar, Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
@@ -47,17 +52,29 @@ interface NeedsYouProps {
   items: NeedsYouItem[];
   /** What can wait, under it. */
   tasks: Task[];
-  /** Show every task, as in a search. */
-  allTasks: boolean;
+  /** Lists everything that was found, and leaves the stack as it is. */
+  searching: boolean;
+  /** What is being looked at. Each project has a stack of its own. */
+  scope: string;
+  /** False while this is only what was saved from last time. */
+  live: boolean;
   multiHost: boolean;
   defer: Defer;
   send: Send;
   /** What is on its way to Bodo, or can still be undone. */
   acting: ReadonlyMap<string, Acting>;
+  ref?: React.Ref<CardsHandle>;
 }
 
-/** Tasks shown before the rest wait behind a button. */
-const FEW = 3;
+export interface CardsHandle {
+  /** Brings a card to the top of the stack, if it is one of these. */
+  open(id: string): void;
+  /** The same for one that is on its way back. */
+  undone(id: string, byKey: boolean): void;
+}
+
+/** Whether you had the cards spread out, on this device. */
+const SPREAD_KEY = "bodo:cards";
 
 interface ThreadPeek {
   loading: boolean;
@@ -74,10 +91,29 @@ async function copy(text: string, done: string) {
 
 const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
 
-/** Everything that waits on you, each on a card you answer it from. */
-export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, acting }: NeedsYouProps) {
-  const [unfolded, setUnfolded] = useState(false);
-  const shown: Card[] = [...items, ...(allTasks || unfolded ? tasks : tasks.slice(0, FEW))];
+/** Everything that waits on you, each on a card you answer it from: in a stack, or spread out in a list. */
+export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defer, send, acting, ref }: NeedsYouProps) {
+  const cards: Card[] = [...items, ...tasks];
+  const ids = cards.map((i) => i.id);
+  const [spread, setSpread] = useState(() => readStored(SPREAD_KEY) === "spread");
+  const listed = searching || (spread && cards.length > 1);
+
+  const [stacks, setStacks] = useState<Record<string, Stack>>({});
+  const stack = fit(stacks[scope] ?? NEW_STACK, ids);
+  const hold = () => {
+    if (!searching && stack !== stacks[scope]) setStacks((s) => ({ ...s, [scope]: stack }));
+  };
+  // What was saved from last time can't say what comes first now, unless you are already at it
+  if (live) hold();
+  const move = useRef<Move>("leave");
+  const wasLive = useRef(live);
+  if (live && !wasLive.current) move.current = "still";
+  wasLive.current = live;
+  const change = (next: (s: Stack) => Stack) => setStacks((s) => ({ ...s, [scope]: next(s[scope] ?? stack) }));
+  const root = useRef<HTMLElement>(null);
+  const followStack = useFollowStack();
+  const singleTaps = useSingleTaps();
+
   const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
   /** What a T3 item said when you wrote back. It stays on the board until T3 has caught up. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
@@ -87,10 +123,66 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
   const [picked, toggle] = usePicked();
   const animateLayout = useAnimateLayout();
   const guard = useShiftGuard(
-    shown.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
+    cards.filter((i) => listed || i.id === stack.top).map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
   );
 
-  if (shown.length === 0) return null;
+  useImperativeHandle(ref, () => ({
+    open(id) {
+      if (!ids.includes(id)) return;
+      guard.expect();
+      move.current = "show";
+      animateLayout(() => change((s) => show(s, id)));
+    },
+    undone(id, byKey) {
+      guard.expect();
+      followStack();
+      move.current = byKey ? "still" : "show";
+      // Unless you are somewhere down in the feed
+      const at = document.activeElement?.closest("[data-nav-item]");
+      if (!at || root.current?.contains(at)) landing.current = byKey ? "key" : "tap";
+      change((s) => show(s, id));
+    },
+  }));
+
+  /** After an answer of yours, the card that comes up is the one you are at. */
+  const landing = useRef<"tap" | "key" | null>(null);
+  useLayoutEffect(() => {
+    if (!landing.current) return;
+    const options = { preventScroll: true, focusVisible: landing.current === "key" };
+    landing.current = null;
+    root.current?.querySelector<HTMLElement>("[data-stack] > [data-nav-item]")?.focus(options);
+  });
+
+  if (cards.length === 0) return null;
+
+  /** Call as a card goes because of you, before it does. */
+  function leaving(by?: React.MouseEvent) {
+    guard.expect();
+    followStack();
+    const byKey = by?.detail === 0;
+    landing.current = byKey ? "key" : "tap";
+    // Nothing moves for a key
+    if (byKey) move.current = "still";
+    else singleTaps(by?.timeStamp);
+  }
+
+  /** Looks at the next card or the one before, and answers nothing. */
+  function look(by: 1 | -1, byKey = false) {
+    guard.expect();
+    move.current = byKey ? "still" : by;
+    const go = () => change((s) => turn(s, ids, by));
+    if (byKey) return flushSync(go);
+    haptic("light");
+    animateLayout(go);
+  }
+
+  function setListed(next: boolean) {
+    guard.expect();
+    writeStored(SPREAD_KEY, next ? "spread" : "");
+    animateLayout(() => setSpread(next));
+    // Where the way back is. The edge you may have tapped is gone
+    root.current?.querySelector<HTMLElement>("[data-spread]")?.focus({ preventScroll: true });
+  }
 
   // What you just wrote was in front of you too, though the board doesn't have it yet
   const target = (item: Card, close = true) =>
@@ -101,18 +193,20 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
   /** Whether a tap was meant for the card it landed on, and not for one that had just moved away. */
   function meant(e: React.MouseEvent): boolean {
     // detail is 0 for keyboard clicks, which target a known item
-    if (e.detail > 0 && guard.justShifted()) return false;
-    guard.expect();
-    return true;
+    return e.detail === 0 || !guard.justShifted();
   }
 
   /** One-tap actions: gone at once, sent after the undo window. */
   function act(e: React.MouseEvent, item: Card, label: string, run: (key: string) => Promise<void>) {
-    if (meant(e)) defer(item.id, label, run, about(item));
+    if (!meant(e)) return;
+    leaving(e);
+    defer(item.id, label, run, about(item));
   }
 
   function answer(e: React.MouseEvent, item: Card, text: string) {
-    if (meant(e)) send({ id: item.id, label: answeredLabel(text), about: about(item), to: target(item), text });
+    if (!meant(e)) return;
+    leaving(e);
+    send({ id: item.id, label: answeredLabel(text), about: about(item), to: target(item), text });
   }
 
   /** Its card stays where it is, waiting for the agent. */
@@ -135,14 +229,15 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
 
   /** Moves a question down to what can wait. */
   function later(item: Extract<Card, { kind: "post" }>) {
-    guard.expect();
+    leaving();
+    change((s) => (s.top === item.id ? putDown(s, ids) : s));
     defer(`later:${item.id}`, "Saved for later", () => deferToTodo(item.postId), about(item));
   }
 
   function sendDraft(item: Card) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
-    guard.expect();
+    leaving();
     send({
       id: item.id,
       label: answeredLabel(text),
@@ -220,7 +315,6 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
     const detailsOpen = open && Boolean(details || source);
     const multi = item.kind === "post" && item.multiSelect;
 
-    const canDefer = item.kind === "post" && !task;
     const always =
       item.kind === "post" && item.alwaysKind && item.repo && item.recommended
         ? { repo: item.repo, kind: item.alwaysKind, answer: item.recommended }
@@ -309,15 +403,8 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
             )}
           </div>
         );
-    const cardBody = (
-      <div
-        data-motion={`n:${item.id}`}
-        data-nav-item=""
-        tabIndex={-1}
-        className={cn(
-          "scroll-mb-20 bg-background px-3 pt-3 pb-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:rounded-lg"
-        )}
-      >
+    return (
+      <>
         <div className={postGrid}>
         <div className={avatarColumn}>
           {item.repo ? (
@@ -431,7 +518,7 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
         </div>
 
         {item.kind === "post" && item.images.length > 0 && (
-          <Gallery images={item.images} bleed={galleryBleed} />
+          <Gallery images={item.images} bleed={listed ? galleryBleed : cardGalleryBleed} />
         )}
 
         {item.kind === "post" && item.actionUrl && (
@@ -535,45 +622,91 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
             )}
           </Thread>
         )}
+      </>
+    );
+  }
+
+  function row(item: Card) {
+    const body = (
+      <div
+        data-motion={`n:${item.id}`}
+        data-nav-item=""
+        tabIndex={-1}
+        className="scroll-mb-20 bg-background p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:rounded-lg"
+      >
+        {card(item)}
       </div>
     );
-
-    if (item.kind !== "post") return cardBody;
+    if (item.kind !== "post") return body;
     return (
       <SwipeCard
         direction="left"
-        enabled={canDefer}
+        enabled={item.state !== "todo"}
         actionLabel="Later"
         actionIcon={<Clock className="size-4" />}
         actionClassName="bg-muted text-foreground"
         radiusClassName="sm:rounded-lg"
         onTrigger={() => later(item)}
       >
-        {cardBody}
+        {body}
       </SwipeCard>
     );
   }
 
+  const byId = new Map(cards.map((i) => [i.id, i]));
+  const pick = (from: readonly string[]) => from.map((id) => byId.get(id)!);
+  const next = under(stack, ids);
+  const turnButton = (by: 1 | -1, label: string, Icon: typeof ChevronLeft, there: boolean) => (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      data-turn={by}
+      // Still there at the end, or it would take the focus with it
+      aria-disabled={!there}
+      className={cn("text-muted-foreground max-sm:sr-only", by === 1 && "pointer-coarse:ml-3.5", !there && "cursor-default opacity-35 hover:bg-transparent")}
+      onClick={(e) => there && look(by, e.detail === 0)}
+    >
+      <Icon aria-hidden="true" className="size-4" />
+    </Button>
+  );
+
   return (
-    <section className={cn("feed-part", listClass)} aria-label="Waiting on you">
-      {shown.map((item, i) => (
-        <React.Fragment key={item.id}>
-          {i > 0 && <RowDivider />}
-          {card(item)}
-        </React.Fragment>
-      ))}
-      {!allTasks && tasks.length > FEW && (
-        <div data-motion="more-tasks">
-          <RowDivider />
-          <button
-            type="button"
-            aria-expanded={unfolded}
-            onClick={() => animateLayout(() => setUnfolded(!unfolded))}
-            className="flex h-12 w-full items-center pl-15 text-[15px] text-muted-foreground outline-none transition-colors duration-(--duration-state) hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
-          >
-            {unfolded ? "Show fewer" : `Show ${tasks.length - FEW} more`}
+    <section ref={root} className={cn(listed && "feed-part")} aria-label="Waiting on you" onPointerDownCapture={hold} onFocusCapture={hold}>
+      {cards.length > 1 && !searching && (
+        // Over the card, which starts within reach of a finger on these
+        <div data-motion="stack-bar" className="relative z-10 -mt-1 mb-1 flex h-8 items-center text-[13px] leading-5 text-muted-foreground tabular-nums select-none">
+          <p role="status" className="mr-1.5">
+            {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
+          </p>
+          {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
+          {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
+          <button type="button" data-spread="" onClick={() => setListed(!listed)} className={cn(quietAction, "ml-auto self-center")}>
+            {listed ? "Stack" : "Show all"}
           </button>
         </div>
+      )}
+      {listed ? (
+        <div className={listClass}>
+          {cards.map((item, i) => (
+            <React.Fragment key={item.id}>
+              {i > 0 && <RowDivider />}
+              {row(item)}
+            </React.Fragment>
+          ))}
+        </div>
+      ) : (
+        <CardStack
+          key={scope}
+          top={byId.get(stack.top!)!}
+          under={pick(next)}
+          passed={pick(stack.passed)}
+          move={move}
+          onTurn={look}
+          onSpread={() => setListed(true)}
+        >
+          {card}
+        </CardStack>
       )}
     </section>
   );

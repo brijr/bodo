@@ -118,12 +118,14 @@ async function copyWords(words: string) {
  * An answer is kept on this device until Bodo has it. If the page closes
  * first, the next one sends it, under the same key so it can't arrive twice.
  */
-export function useUndoableActions(onSettled: () => void) {
+export function useUndoableActions(onSettled: () => void, onUndone?: (id: string, byKey: boolean) => void) {
   const [acting, setActing] = useState<ReadonlyMap<string, Acting>>(() => new Map());
   const pending = useRef(new Map<string, PendingAction>());
   const [outbox] = useState(() => createOutbox());
   const settledRef = useRef(onSettled);
   settledRef.current = onSettled;
+  const undoneRef = useRef(onUndone);
+  undoneRef.current = onUndone;
 
   const start = useCallback((id: string, action: Acting) => {
     setActing((prev) => new Map(prev).set(id, action));
@@ -202,6 +204,8 @@ export function useUndoableActions(onSettled: () => void) {
       toast.dismiss(action.toastId);
       restore(action.answer);
       stop(target, action.key);
+      // Without one it is the key for whatever was last
+      undoneRef.current?.(target, id === undefined);
     },
     [restore, stop]
   );
@@ -314,6 +318,29 @@ export function useShiftGuard(signature: string[], windowMs = 400) {
   );
 }
 
+/** The second tap of a double tap comes within this. Nobody has read the next card by then. */
+const DOUBLE_TAP_MS = 350;
+
+/**
+ * Drops the second tap of a double tap, which lands on whatever has come up where the first one
+ * sent something off. Call the result with the time of a tap that does.
+ */
+export function useSingleTaps() {
+  const last = useRef(-Infinity);
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.detail === 0 || e.timeStamp - last.current > DOUBLE_TAP_MS) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("click", onClick, true);
+    return () => window.removeEventListener("click", onClick, true);
+  }, []);
+  return useCallback((at = performance.now()) => {
+    last.current = at;
+  }, []);
+}
+
 interface HotkeyOptions {
   enabled: boolean;
   onCompose: () => void;
@@ -333,6 +360,8 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
   const opts = useRef({ enabled, onCompose, onSearch, onUndo, onHelp });
   opts.current = { enabled, onCompose, onSearch, onUndo, onHelp };
   const lastAnswerAt = useRef(-Infinity);
+  /** The last key that went into a text box, to notice when the box goes while you type. */
+  const typed = useRef<{ box: HTMLElement; at: number } | null>(null);
 
   useEffect(() => {
     const visibleItems = () =>
@@ -342,7 +371,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
     const focusItem = (el: HTMLElement | undefined) => {
       if (!el) return;
       el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "nearest" });
+      el.scrollIntoView({ block: el.getBoundingClientRect().top < 0 ? "start" : "nearest" });
     };
 
     /** Runs an action that may remove the item, then lands on the one after it. */
@@ -361,14 +390,15 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
 
     const onKeyDown = (e: KeyboardEvent) => {
       const { enabled, onCompose, onSearch, onUndo, onHelp } = opts.current;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
+      if (typing) typed.current = e.key === "Enter" || e.key === "Escape" ? null : { box: target!, at: performance.now() };
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      const target = e.target as HTMLElement | null;
       // A dialog, such as a picture opened full screen, has its own keys
       if (target?.closest('[role="dialog"], [role="menu"]')) return;
-      const typing =
-        target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
       if (typing) {
         if (e.key === "Escape") {
           const item = currentItem();
@@ -378,12 +408,27 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
         return;
       }
 
+      // Its question was answered somewhere else, and what you type on is not for the board
+      if (typed.current && !typed.current.box.isConnected && performance.now() - typed.current.at < 1500) {
+        typed.current.at = performance.now();
+        return;
+      }
+
       const item = currentItem();
 
       if (e.key === "j" || e.key === "k") {
         e.preventDefault();
         const items = visibleItems();
         const i = item ? items.indexOf(item) : -1;
+        // Through the stack first
+        const turn = item?.parentElement?.hasAttribute("data-stack")
+          ? item.closest("section")?.querySelector<HTMLElement>(`[data-turn="${e.key === "j" ? 1 : -1}"][aria-disabled="false"]`)
+          : null;
+        if (turn) {
+          turn.click();
+          focusItem(visibleItems()[i]);
+          return;
+        }
         focusItem(
           e.key === "j" ? items[Math.min(i + 1, items.length - 1)] : items[Math.max(i - 1, 0)]
         );
