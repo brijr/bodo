@@ -46,13 +46,14 @@ struct SetupView: View {
                     .foregroundStyle(Color(.background))
                     .controlSize(.regular)
                     .padding(.top, 16)
-                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || checking)
                 }
                 .frame(maxWidth: 480, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, current == nil ? 48 : 8)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The board's own, which comes next
+            .background(current == nil ? Color(.background) : .clear)
             .toolbar {
                 if current != nil {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -70,6 +71,7 @@ struct SetupView: View {
 
     private func connect() {
         guard !checking else { return }
+        guard !address.trimmingCharacters(in: .whitespaces).isEmpty else { return typing = true }
         checking = true
         problem = nil
         Task {
