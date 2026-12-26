@@ -9,7 +9,6 @@ configFiles:
 settings:
   SWIFT_VERSION: "6.0"
   SWIFT_APPROACHABLE_CONCURRENCY: YES
-  TARGETED_DEVICE_FAMILY: "1"
   MARKETING_VERSION: "1.0"
   CURRENT_PROJECT_VERSION: "1"
   SWIFT_EMIT_LOC_STRINGS: NO
@@ -23,6 +22,7 @@ targets:
       - target: Notifications
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID)
+      TARGETED_DEVICE_FAMILY: "1"
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     info:
@@ -37,7 +37,7 @@ targets:
         UISupportedInterfaceOrientations:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Wakes the app for a question, and when one closes somewhere else
-        UIBackgroundModes: [remote-notification]
+        UIBackgroundModes: [$(BODO_WAKE)]
         CFBundleURLTypes:
           - CFBundleURLName: $(BODO_BUNDLE_ID)
             CFBundleURLSchemes: [bodo]
@@ -61,6 +61,7 @@ targets:
     sources: [Notifications, Shared]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).notifications
+      TARGETED_DEVICE_FAMILY: "1"
     info:
       path: Generated/Notifications.plist
       properties:

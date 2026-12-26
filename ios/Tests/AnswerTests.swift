@@ -186,6 +186,27 @@ struct ButtonTests {
         #expect(answers.text(action: UNNotificationDefaultActionIdentifier) == nil)
     }
 
+    @Test func `the plain notification gets its own words, number and buttons`() {
+        let plain = UNMutableNotificationContent()
+        plain.title = "Bodo"
+        plain.body = "Has a question for you."
+        var asked = message
+        asked.title = "shop: claude"
+        asked.count = 3
+        asked.answers = answers(["Yes", "No"])
+        let content = asked.content(from: plain, number: 2)
+        #expect([content.title, content.body] == ["shop: claude", "Ship it?\nYes / No"])
+        #expect(content.badge == 2)
+        #expect(content.categoryIdentifier == asked.answers?.category.identifier)
+
+        // One without a question changes no number, and has no buttons
+        var test = message
+        test.body = nil
+        let kept = test.content(from: plain, number: 2)
+        #expect([kept.title, kept.body, kept.categoryIdentifier] == ["Bodo", "Has a question for you.", ""])
+        #expect(kept.badge == nil)
+    }
+
     @Test func `what goes into T3 needs you`() {
         let actions = answers([], unlock: true).actions
         #expect(actions.map(\.title) == ["Reply…"])

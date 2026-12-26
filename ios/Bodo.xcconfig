@@ -10,3 +10,7 @@ DEVELOPMENT_TEAM = $(BODO_TEAM)
 CODE_SIGN_STYLE = Automatic
 // The Simulator needs no certificate, only the list of what the app may use
 CODE_SIGN_IDENTITY[sdk=iphonesimulator*] = -
+
+// What wakes the app when something came through Apple. `simctl push` calls it a fetch
+BODO_WAKE = remote-notification
+BODO_WAKE[sdk=iphonesimulator*] = fetch

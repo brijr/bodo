@@ -42,6 +42,7 @@ struct SetupView: View {
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.roundedRectangle(radius: 12))
                     .foregroundStyle(Color(.background))
                     .controlSize(.regular)
                     .padding(.top, 16)
