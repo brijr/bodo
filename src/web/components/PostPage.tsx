@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerOutlet, DrawerTitle } from "@ui-sdk/react/drawer";
+import { keepsHistory } from "../back";
 
 interface PostPageProps {
   open: boolean;
@@ -17,6 +19,21 @@ interface PostPageProps {
 
 /** The part of the app a page slides over. */
 export const BEHIND_PAGE = "behind-page";
+
+const CLOSE = "bodo:close-post";
+
+/** Closes the post that is open, if there is one, and then does the rest. */
+export function closePost(then: () => void): boolean {
+  if (!document.querySelector("[data-post-page][data-open]")) return false;
+  if (history.state?.post) {
+    window.addEventListener("popstate", () => setTimeout(then), { once: true });
+    history.back();
+  } else {
+    flushSync(() => window.dispatchEvent(new Event(CLOSE)));
+    setTimeout(then);
+  }
+  return true;
+}
 
 const BACK = matchMedia("(prefers-reduced-motion: reduce)").matches ? undefined : { translate: ["0px", "-28vw"] };
 
@@ -48,6 +65,11 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
 
   useEffect(() => {
     if (!open) return;
+    if (!keepsHistory()) {
+      const onClose = () => close.current();
+      window.addEventListener(CLOSE, onClose);
+      return () => window.removeEventListener(CLOSE, onClose);
+    }
     // The board holds its own scroll position while this covers it
     history.scrollRestoration = "manual";
     history.pushState({ post: true }, "");

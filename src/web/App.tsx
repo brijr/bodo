@@ -7,6 +7,7 @@ import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
 import { tasksFrom, type Card } from "./cards";
 import { useOlderPosts, withOlder } from "./feed";
+import { type BoardCopy, copyBoard, keepsHistory, useSwipeBack } from "./back";
 import { alertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
@@ -25,7 +26,7 @@ import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotio
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
-import { BEHIND_PAGE } from "./components/PostPage";
+import { BEHIND_PAGE, closePost } from "./components/PostPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
@@ -117,7 +118,13 @@ export function App() {
     setSearchOpen(true);
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
+  // What a swipe back uncovers
+  const boardCopy = useRef<BoardCopy | null>(null);
+  const keepBoard = () => {
+    if (!page && !searchOpen && !searchQuery && !keepsHistory()) boardCopy.current = copyBoard();
+  };
   const startSearch = () => {
+    keepBoard();
     if (page) {
       flushSync(closePage);
       toTop(false);
@@ -858,12 +865,7 @@ export function App() {
   };
 
   const openBanner = (id: string) => {
-    if (document.querySelector("[data-post-page][data-open]")) {
-      // Close the post first; going back is how it closes
-      window.addEventListener("popstate", () => setTimeout(() => openBannerRef.current(id)), { once: true });
-      history.back();
-      return;
-    }
+    if (closePost(() => openBannerRef.current(id))) return;
     if (page) flushSync(closePage);
     const find = () => rowFor(id);
     const bringUp = () => isCard(id) && cardsRef.current?.open(id.slice(2));
@@ -937,6 +939,7 @@ export function App() {
   const selectTab = (next: Tab) => {
     // Where you already are, it takes you back to the top
     if (next === tab && next !== "search") return toTop(true);
+    if (next !== "home") keepBoard();
     if (next === "settings") {
       clearSearch();
       openPage(next);
@@ -955,6 +958,11 @@ export function App() {
     toTop(false);
     searchInputRef.current?.focus();
   };
+
+  useSwipeBack(tab !== "home" && !keepsHistory(), boardCopy, () => {
+    clearSearch();
+    closePage();
+  });
 
   const searchField = (searchOpen || hasSearch) && (
     <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">

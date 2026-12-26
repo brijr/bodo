@@ -10,6 +10,7 @@ import {
 } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
+import { keepsHistory } from "./back";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
@@ -824,15 +825,20 @@ export function useBoardPage() {
 
   const openPage = useCallback((next: BoardPage) => {
     boardScroll.current = window.scrollY;
-    // Or the browser scrolls the board after us on the way back
-    history.scrollRestoration = "manual";
-    history.pushState({ page: next, from: window.scrollY }, "");
+    // Without an entry of its own it still survives a reload
+    if (!keepsHistory()) history.replaceState({ page: next, from: window.scrollY, inPlace: true }, "");
+    else {
+      // Or the browser scrolls the board after us on the way back
+      history.scrollRestoration = "manual";
+      history.pushState({ page: next, from: window.scrollY }, "");
+    }
     setPage(next);
   }, []);
   const closePage = useCallback(() => {
     setPage(null);
     // Going back takes a moment, and doing it twice would leave Bodo
     if (!pageInHistory() || leaving.current) return;
+    if (history.state.inPlace) return history.replaceState(null, "");
     leaving.current = true;
     history.back();
   }, []);
