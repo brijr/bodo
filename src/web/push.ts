@@ -1,4 +1,5 @@
 /** Alerts that arrive while Bodo is closed. */
+import { askApp, inApp } from "./native";
 import { parseErrorResponse } from "./utils";
 
 async function send(method: string, path: string, body: unknown): Promise<void> {
@@ -11,7 +12,7 @@ async function send(method: string, path: string, body: unknown): Promise<void> 
 }
 
 export function pushSupported(): boolean {
-  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return inApp() || ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
 }
 
 /** Safari on iPhone and iPad only has notifications in an app on the Home Screen. */
@@ -19,7 +20,7 @@ export function needsInstall(): boolean {
   const ios =
     /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return ios && !matchMedia("(display-mode: standalone)").matches;
+  return ios && !inApp() && !matchMedia("(display-mode: standalone)").matches;
 }
 
 function bytes(base64url: string): Uint8Array<ArrayBuffer> {
@@ -55,8 +56,14 @@ export function setShowsQuestion(on: boolean): void {
   } catch {}
 }
 
+/** Whether the iPhone app has alerts on. It turns them on by itself the first time. */
+export async function appAlertsOn(): Promise<boolean> {
+  return (await askApp<{ on: boolean }>("alerts", { showQuestion: showsQuestion() })).on;
+}
+
 /** Subscribes this device, or confirms that it still is. */
 export async function enablePush(): Promise<void> {
+  if (inApp()) return askApp("alerts", { on: true, showQuestion: showsQuestion() });
   await navigator.serviceWorker.register("/sw.js");
   const { pushManager } = await navigator.serviceWorker.ready;
   const res = await fetch("/api/push", { cache: "no-store" });
@@ -75,6 +82,7 @@ export async function enablePush(): Promise<void> {
 }
 
 export async function disablePush(): Promise<void> {
+  if (inApp()) return askApp("alerts", { on: false });
   const sub = await subscription();
   if (!sub) return;
   await sub.unsubscribe();
@@ -82,6 +90,7 @@ export async function disablePush(): Promise<void> {
 }
 
 export async function testPush(): Promise<void> {
+  if (inApp()) return askApp("alerts-test");
   const sub = await subscription();
   if (!sub) throw new Error("This device isn't subscribed. Turn alerts off and on again.");
   await send("POST", "/api/push/test", { endpoint: sub.endpoint });

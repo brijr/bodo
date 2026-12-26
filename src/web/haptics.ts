@@ -4,8 +4,10 @@
  *   Engine tap. Since iOS 26.5 a script's click no longer counts, only a finger on the label
  *   itself, so the buttons that matter most have one lying over them (see `Tap`).
  * - On Android / browsers with Vibration API, falls back to a short 10ms pulse.
+ * - In the iPhone app, the app does it.
  * - No-op on fine-pointer desktop devices.
  */
+import { inApp, tellApp } from "./native";
 
 const SWITCH_ID = "bodo-haptic-switch";
 let switchLabel: HTMLLabelElement | null = null;
@@ -50,7 +52,7 @@ function ensureIosSwitch(): HTMLLabelElement | null {
 export const isSwitchClick = (e: Event): boolean => (e.target as Partial<HTMLElement> | null)?.id === SWITCH_ID;
 
 /** Whether there is a switch for a finger to land on. */
-export const hasSwitch = (): boolean => isCoarsePointer() && "switch" in HTMLInputElement.prototype;
+export const hasSwitch = (): boolean => !inApp() && isCoarsePointer() && "switch" in HTMLInputElement.prototype;
 
 /** The buttons' own labels, with where each belongs. */
 const over = new WeakMap<EventTarget, HTMLElement>();
@@ -92,6 +94,7 @@ function keepLabel(event: Event): boolean {
 }
 
 export function haptic(kind: "light" | "medium" = "light"): void {
+  if (inApp()) return tellApp("tap", { kind });
   if (!isCoarsePointer()) return;
   try {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {

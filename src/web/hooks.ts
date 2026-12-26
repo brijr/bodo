@@ -254,6 +254,21 @@ export function useUndoableActions(
     [deliver]
   );
 
+  /** Takes over what was answered from a notification and hasn't gone out yet. */
+  const adopt = useCallback(
+    (answers: Outgoing[]) => {
+      const known = new Set(outbox.all().map((o) => o.key));
+      for (const answer of answers) {
+        if (known.has(answer.key)) continue;
+        outbox.add(answer);
+        start(answer.id, { key: answer.key, at: answer.at });
+      }
+      setWaiting(queue.waiting());
+      void queue.flush();
+    },
+    [outbox, queue, start]
+  );
+
   /** Takes back an answer that waits for a connection. */
   const undoWaiting = useCallback(
     (key: string, byKey = false) => {
@@ -390,7 +405,7 @@ export function useUndoableActions(
     };
   }, [commit]);
 
-  return { acting, defer, send, undo, waiting, undoWaiting };
+  return { acting, defer, send, undo, waiting, undoWaiting, adopt };
 }
 
 /**

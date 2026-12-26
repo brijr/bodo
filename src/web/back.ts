@@ -1,16 +1,18 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createVelocityTracker, projectDistance, solveSpring } from "@ui-sdk/react/gesture";
+import { inApp } from "./native";
 
 /**
  * Whether pages go in the browser's history. A Home Screen app on an iPhone has no back button, and
  * iOS answers a swipe from the screen's edge with a picture of the page before, sliding over ours.
- * With no history it leaves the swipe to us. `standalone` only exists on iOS, so everything else keeps it.
+ * With no history it leaves the swipe to us, and the iPhone app works the same way. `standalone` only
+ * exists on iOS, so everything else keeps it.
  */
 export const keepsHistory = (
   nav: { standalone?: boolean } = navigator as { standalone?: boolean },
   { width, height }: { width: number; height: number } = screen
-): boolean => nav.standalone !== true || Math.min(width, height) >= 640;
+): boolean => !inApp() && (nav.standalone !== true || Math.min(width, height) >= 640);
 
 /** How far a post pushes the board aside, so every page goes back the same way. */
 const PARALLAX = 0.28;

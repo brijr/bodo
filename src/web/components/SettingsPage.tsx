@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
 import { changeSettings, errorText } from "../api";
 import { haptic } from "../haptics";
+import { inApp, tellApp } from "../native";
 import { readTheme, setTheme, type Theme } from "../theme";
 import { ago } from "../utils";
 import { AlwaysYes } from "./AlwaysYes";
@@ -99,6 +100,19 @@ function Machine({ node }: { node: T3NodeSummary }) {
   );
 }
 
+/** Whether this is an iPhone that could have the app, on a Bodo that can reach it. */
+function useOffersApp(): boolean {
+  const [offers, setOffers] = useState(false);
+  useEffect(() => {
+    if (inApp() || !/iPhone/.test(navigator.userAgent)) return;
+    fetch("/api/push", { cache: "no-store" })
+      .then((res) => res.json())
+      .then(({ app }: { app?: boolean }) => setOffers(app === true))
+      .catch(() => {});
+  }, []);
+  return offers;
+}
+
 export function SettingsPage({
   state,
   version,
@@ -134,6 +148,7 @@ export function SettingsPage({
       setPicked({});
     }
   }
+  const offersApp = useOffersApp();
   const { agentsWake, whenBusy }: Partial<BoardSettings> = { ...state.settings, ...picked };
 
   return (
@@ -179,6 +194,32 @@ export function SettingsPage({
           />
         )}
         <SettingRow title="Appearance" control={<ThemePicker />} />
+        {inApp() && (
+          <SettingRow
+            title="Address"
+            hint={window.location.host}
+            control={
+              <Button variant="outline" size="sm" onClick={() => tellApp("change-board")}>
+                Change
+              </Button>
+            }
+          />
+        )}
+        {offersApp && (
+          <SettingRow
+            title="Bodo for iPhone"
+            hint="If you have built the app, this opens it on this board."
+            control={
+              <Button
+                variant="outline"
+                size="sm"
+                render={<a href={`bodo://connect?url=${encodeURIComponent(window.location.origin)}`} />}
+              >
+                Open
+              </Button>
+            }
+          />
+        )}
         <SettingRow
           title="Keyboard shortcuts"
           className="pointer-coarse:hidden"

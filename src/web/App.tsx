@@ -13,6 +13,9 @@ import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { answerTarget, errorText } from "./api";
+import type { Outgoing } from "./drafts";
+import { APP_EVENT, askApp, inApp, tellApp } from "./native";
+import { readTheme } from "./theme";
 import { aboutWhat, ago, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -44,6 +47,7 @@ import {
 } from "./components/ui/empty";
 import { ToastRegion } from "./components/ui/toast";
 import {
+  appAlertsOn,
   disablePush,
   enablePush,
   needsInstall,
@@ -337,7 +341,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!pushSupported()) return;
+    if (!pushSupported() || inApp()) return;
     // Covers alerts turned on before they worked while closed, and expired subscriptions
     if (alertsEnabled && Notification.permission === "granted") {
       enablePush().then(
@@ -366,7 +370,7 @@ export function App() {
 
   const cardsRef = useRef<CardsHandle>(null);
   const singleTaps = useSingleTaps();
-  const { acting: hidden, defer, send, undo, waiting, undoWaiting } = useUndoableActions(
+  const { acting: hidden, defer, send, undo, waiting, undoWaiting, adopt } = useUndoableActions(
     () => void fetchState(),
     (id, byKey) => {
       // The toast goes at once, with a card's answers maybe right under it
@@ -375,6 +379,33 @@ export function App() {
     },
     connected
   );
+
+  // In the iPhone app, which has the notifications and knows what was tapped or answered there
+  useEffect(() => {
+    if (!inApp()) return;
+    tellApp("theme", { theme: readTheme() });
+    void appAlertsOn().then(
+      (on) => {
+        setAlertsEnabled(on);
+        setPushOn(on);
+      },
+      () => {}
+    );
+    const take = async () => {
+      const { item, answers } = await askApp<{ item?: string; answers: Outgoing[] }>("take");
+      if (answers.length > 0) {
+        adopt(answers);
+        tellApp("took", { keys: answers.map((a) => a.key) });
+      }
+      if (!item) return;
+      setPendingItem(item);
+      void fetchState();
+    };
+    const onApp = () => void take().catch(() => {});
+    onApp();
+    window.addEventListener(APP_EVENT, onApp);
+    return () => window.removeEventListener(APP_EVENT, onApp);
+  }, [adopt, fetchState]);
 
   const openComposer = useCallback((mode?: ComposerMode) => {
     setComposerMode(mode);
@@ -405,6 +436,16 @@ export function App() {
       } catch {}
       setPushOn(false);
       if (pushSupported()) disablePush().catch(() => {});
+      return;
+    }
+    if (inApp()) {
+      try {
+        await enablePush();
+        setAlertsEnabled(true);
+        setPushOn(true);
+      } catch (err) {
+        setAlertsHint(errorText(err));
+      }
       return;
     }
     if (needsInstall()) {
@@ -483,8 +524,10 @@ export function App() {
       setAppBadge?: (n: number) => Promise<void>;
       clearAppBadge?: () => Promise<void>;
     };
-    const setBadge = () =>
+    const setBadge = () => {
+      if (inApp()) return tellApp("badge", { count: needsYouCount });
       void (needsYouCount > 0 ? nav.setAppBadge?.(needsYouCount) : nav.clearAppBadge?.())?.catch(() => {});
+    };
     setBadge();
     // An alert that came while this was open may have counted a question you had just answered
     const onHide = () => {

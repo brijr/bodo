@@ -1,3 +1,5 @@
+import { tellApp } from "./native";
+
 export type Theme = "system" | "light" | "dark";
 
 const KEY = "bodo:theme";
@@ -20,4 +22,5 @@ export function setTheme(theme: Theme): void {
     // Private mode or storage disabled
   }
   window.dispatchEvent(new Event(KEY));
+  tellApp("theme", { theme });
 }
