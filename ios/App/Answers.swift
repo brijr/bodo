@@ -10,8 +10,8 @@ final class Answers: NSObject {
 
     /// Bodo often answers within a second, so a hiccup isn't worth a word.
     private static let tellAfter: Duration = .seconds(4)
-    /// iOS stops the app about half a minute after a tap on a notification.
-    private static let awake: Duration = .seconds(25)
+    /// iOS stops the app about half a minute after a tap on a notification, and one try can take 12 seconds.
+    private static let lastTry: Duration = .seconds(10)
     private static let folder = URL.applicationSupportDirectory.appending(path: "answers")
 
     /// Sends when there is a connection, also while the app isn't running.
@@ -47,22 +47,23 @@ final class Answers: NSObject {
         let task = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(task) }
 
-        let start = ContinuousClock.now
-        var told = false
-        for pause in [0, 1, 2, 3, 5, 5, 5] {
-            try? await Task.sleep(for: .seconds(pause))
-            // The page has taken it over, or it is done
-            guard await queue.waiting.contains(where: { $0.key == answer.key }) else { return }
-            if await finish(answer, await queue.deliver(answer.key)) { return }
-            let spent = ContinuousClock.now - start
-            if !told, spent > Self.tellAfter {
-                told = true
-                await sayWaits(answer)
-            }
-            if spent > Self.awake { break }
+        let notice = Task {
+            try await Task.sleep(for: Self.tellAfter)
+            await sayWaits(answer)
         }
-        if !told { await sayWaits(answer) }
+        let start = ContinuousClock.now
+        for pause in [0, 1, 2, 3, 4] where ContinuousClock.now - start < Self.lastTry {
+            try? await Task.sleep(for: .seconds(pause))
+            // It is done, or the page has taken it over
+            guard await waits(answer) else { return notice.cancel() }
+            if await finish(answer, await queue.deliver(answer.key)) { return notice.cancel() }
+        }
+        _ = await notice.result
         await sendLater(answer)
+    }
+
+    private func waits(_ answer: Answer) async -> Bool {
+        await queue.waiting.contains { $0.key == answer.key }
     }
 
     /// Tries all that wait.
@@ -109,6 +110,7 @@ final class Answers: NSObject {
     }
 
     private func sayWaits(_ answer: Answer) async {
+        guard await waits(answer) else { return }
         await say("Not sent yet", "“\(answer.text)” goes out by itself once Bodo can be reached. Open Bodo to send it sooner.", answer)
     }
 
