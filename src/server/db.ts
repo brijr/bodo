@@ -120,6 +120,9 @@ const IS_HANDOFF = `(state = 'note' AND to_target IS NOT NULL)`;
 const owesAnswer = (t = "posts") =>
   `(${t}.state IN ('needs-you', 'blocked') AND ${t}.resolved_at IS NOT NULL
     OR ${t}.state = 'todo' AND lower(${t}.agent) <> 'you')`;
+/** The human wrote something on this post that its agent has neither read nor been sent. */
+const HAS_UNHAD = `EXISTS (SELECT 1 FROM replies r
+   WHERE r.post_id = posts.id AND r.source IN ('human', 'cli') AND r.had_at IS NULL)`;
 /** A handoff nobody finishes closes by itself after this long. */
 const HANDOFF_DAYS = 14;
 
@@ -316,6 +319,17 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN taken_by TEXT;`,
       `ALTER TABLE posts ADD COLUMN woken_at TEXT;`,
       `ALTER TABLE posts ADD COLUMN deferred_at TEXT;`,
+      // This was only kept for a post as a whole. The last answer to a question is still owed if the
+      // post says so. What was written on tasks never went anywhere, and is too late to send now
+      `ALTER TABLE replies ADD COLUMN had_at TEXT;
+       UPDATE replies SET had_at = '';
+       UPDATE posts SET picked_up_at = ''
+       WHERE state = 'todo' AND picked_up_at IS NULL
+         AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id);
+       UPDATE replies SET had_at = NULL WHERE rowid IN (
+         SELECT max(r.rowid) FROM replies r JOIN posts p ON p.id = r.post_id
+         WHERE ${owesAnswer("p")} AND p.picked_up_at IS NULL AND r.source IN ('human', 'cli')
+         GROUP BY p.id);`,
       // Nobody recorded what became of these either, so old ones don't all come back as open
       `ALTER TABLE posts ADD COLUMN taken_at TEXT;
        UPDATE posts SET taken_at = ''
@@ -768,16 +782,43 @@ export class BoardDb {
     return opts.policy ? posts.filter((p) => opts.policy!.allowsPost(p)) : posts;
   }
 
-  /** The asker has seen the human's answer. Returns whether that was news. */
-  markPickedUp(postIds: string[]): boolean {
+  /** What the human wrote on a post that its agent has not had yet, oldest first. */
+  listUnhad(postId: string): Reply[] {
+    const rows = this.db
+      .query(
+        `SELECT id FROM replies
+         WHERE post_id = ?1 AND source IN ('human', 'cli') AND had_at IS NULL`
+      )
+      .all(postId) as { id: string }[];
+    const unhad = new Set(rows.map((r) => r.id));
+    return (this.listRepliesForPosts([postId]).get(postId) ?? []).filter((r) => unhad.has(r.id));
+  }
+
+  /**
+   * The asker has seen what the human wrote on these, except for `unshown`: replies on their way to
+   * it that a read leaves out. Returns whether that was news.
+   */
+  markPickedUp(postIds: string[], unshown: string[] = []): boolean {
     if (postIds.length === 0) return false;
+    this.db
+      .query(
+        `UPDATE replies SET had_at = ?1
+         WHERE post_id IN (SELECT value FROM json_each(?2)) AND source IN ('human', 'cli') AND had_at IS NULL
+           AND id NOT IN (SELECT value FROM json_each(?3))`
+      )
+      .run(new Date().toISOString(), JSON.stringify(postIds), JSON.stringify(unshown));
+    return this.settlePickup(postIds);
+  }
+
+  /** A post is picked up once its agent has had everything the human wrote on it. Returns whether any now is. */
+  private settlePickup(postIds: string[]): boolean {
     const { changes } = this.db
       .query(
         `UPDATE posts SET picked_up_at = ?1
          WHERE id IN (SELECT value FROM json_each(?2)) AND picked_up_at IS NULL
-           AND delivery_claim IS NULL
            AND ${owesAnswer()}
-           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))`
+           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))
+           AND NOT ${HAS_UNHAD}`
       )
       .run(new Date().toISOString(), JSON.stringify(postIds));
     return changes > 0;
@@ -803,7 +844,7 @@ export class BoardDb {
            )
            AND NOT EXISTS (
              SELECT 1 FROM replies r
-             WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
+             WHERE r.post_id = posts.id AND r.source IN ('human', 'cli') AND r.had_at IS NULL
                AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3)
            )`
       )
@@ -825,24 +866,24 @@ export class BoardDb {
   }
 
   /**
-   * The destination accepted this reply, unless the human has since said something else. It counts
-   * as picked up and the agent's next read or post won't show it again.
+   * The destination accepted these replies, so the agent's next read or post won't show them again.
+   * The post counts as picked up unless the human has since said something else.
    */
-  markNudged(postId: string, replyId: string, claim?: string): void {
+  markNudged(postId: string, replyIds: string[], claim?: string): void {
+    const now = new Date().toISOString();
     this.db
       .query(
-        `UPDATE posts
-         SET nudged_at = ?1,
-             picked_up_at = coalesce(picked_up_at, ?1),
-             delivery_claim = CASE WHEN ?4 IS NULL OR delivery_claim = ?4 THEN NULL ELSE delivery_claim END
-         WHERE id = ?2
-           AND (?4 IS NULL OR delivery_claim = ?4)
-           AND NOT EXISTS (
-             SELECT 1 FROM replies r
-             WHERE r.post_id = posts.id AND r.source IN ('human', 'cli')
-               AND r.rowid > (SELECT rowid FROM replies WHERE id = ?3))`
+        `UPDATE replies SET had_at = ?1
+         WHERE post_id = ?2 AND id IN (SELECT value FROM json_each(?3))`
       )
-      .run(new Date().toISOString(), postId, replyId, claim ?? null);
+      .run(now, postId, JSON.stringify(replyIds));
+    if (claim) this.releaseDeliveryClaim(postId, claim);
+    this.db
+      .query(
+        `UPDATE posts SET nudged_at = ?1, picked_up_at = coalesce(picked_up_at, ?1)
+         WHERE id = ?2 AND NOT ${HAS_UNHAD}`
+      )
+      .run(now, postId);
   }
 
   /**
@@ -879,7 +920,9 @@ export class BoardDb {
              WHERE id = ?1 AND nudged_at = ?2 AND picked_up_at = ?2`
           )
           .run(row.id, row.nudged_at);
-        if (changes > 0) reopened.push(row.id);
+        if (changes === 0) continue;
+        this.db.query(`UPDATE replies SET had_at = NULL WHERE post_id = ?1 AND had_at = ?2`).run(row.id, row.nudged_at);
+        reopened.push(row.id);
       }
     }
     return reopened;
@@ -1183,6 +1226,8 @@ export class BoardDb {
       )
       .run(postId, new Date().toISOString());
     if (res.changes === 0) return null;
+    // It may have read what was written on it while it was still an open question
+    this.settlePickup([postId]);
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
     return this.getPost(postId);
   }
@@ -1213,6 +1258,8 @@ export class BoardDb {
       .query(`UPDATE posts SET resolved_at = ?1, resolved_by = ?3 WHERE id = ?2`)
       .run(now, postId, by);
     if (res.changes === 0) return null;
+    // It may have read what was written on it while it was still an open question
+    this.settlePickup([postId]);
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
     return this.getPost(postId);
   }

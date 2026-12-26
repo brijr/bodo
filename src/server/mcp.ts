@@ -138,7 +138,11 @@ function formatAnswers(posts: Post[], hub?: BoardHub): string[] {
     const others = p.replies.filter(
       (r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight?.has(r.id)
     );
-    for (const r of others.slice(-3)) out.push(`    ↳ ${replyLine(r)}`);
+    // The last few, and further back if there is more it hasn't had
+    const unhad = new Set(hub?.db.listUnhad(p.id).map((r) => r.id));
+    const first = others.findIndex((r) => unhad.has(r.id));
+    const from = first < 0 ? others.length - 3 : Math.min(first, others.length - 3);
+    for (const r of others.slice(Math.max(0, from))) out.push(`    ↳ ${replyLine(r)}`);
     if (others.length === 0) {
       out.push(
         inFlight && inFlight.size > 0

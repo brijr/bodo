@@ -692,7 +692,8 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     const midRead = await b.mcp("bodo_reply", { post_id: multiId });
     expect(midRead).toContain("actually eu-west");
     expect(midRead).not.toContain("us-east");
-    expect(b.post(multiId).pickup).toBe("picked-up");
+    // Not all of it is there until the first one has landed
+    expect(b.post(multiId).pickup).toBe("waiting");
 
     // Finish the first send: the second answer was already picked up, so it is not sent again
     const sentBefore = b.sent.length;

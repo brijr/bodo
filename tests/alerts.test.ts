@@ -797,7 +797,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
         false
       )!;
       const replyId = replied.post.replies[0]!.id;
-      db.markNudged(post.id, replyId);
+      db.markNudged(post.id, [replyId]);
 
       // Immediately after markNudged, pickup is picked-up and nudgedAt is set
       expect(db.getPost(post.id)?.pickup).toBe("picked-up");
@@ -823,7 +823,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       expect(db.listAnsweredPosts("rxa-orchestrator").map((p) => p.id)).toContain(post.id);
 
       // If retried and nudged again, a stale sync carrying the old failedAt must NOT re-clear the new nudge
-      db.markNudged(post.id, replyId);
+      db.markNudged(post.id, [replyId]);
       hub.syncT3Node({
         host: "studio",
         t3Url: null,

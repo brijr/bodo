@@ -177,3 +177,103 @@ test("the same tap sent to T3 twice happens once, and one that failed can be tri
   expect((await act(`${KEY}2`)).ok).toBe(true);
   expect(b.sent).toHaveLength(3);
 });
+
+const wrote = (req: T3ActionRequest) => [...req.message!.matchAll(/^(?:Reply|Answer): (.*)$/gm)].map((m) => m[1]);
+
+test("everything you wrote that its agent hasn't had goes along, in order", async () => {
+  const b = start();
+  b.t3.ok = false;
+  const id = b.make();
+  await b.reply(id, "Leave production alone");
+  await Bun.sleep(GRACE * 3);
+  b.t3.ok = true;
+  await b.reply(id, "Use the blue one");
+  await Bun.sleep(GRACE * 3);
+  expect(b.sent.map(wrote)).toEqual([["Leave production alone"], ["Leave production alone", "Use the blue one"]]);
+  expect(b.post(id).pickup).toBe("picked-up");
+  // Only what is new after that
+  await b.reply(id, "And ship it on Friday");
+  await Bun.sleep(GRACE * 3);
+  expect(wrote(b.sent.at(-1)!)).toEqual(["And ship it on Friday"]);
+});
+
+test("Send again sends all of it, on a task and on a question with several answers", async () => {
+  const b = start();
+  for (const extra of [{}, { state: "needs-you" as const, message: "Which one?" }]) {
+    b.t3.ok = false;
+    const id = b.make(extra);
+    const resolve = "state" in extra;
+    await b.reply(id, "The blue one", { resolve });
+    await Bun.sleep(GRACE * 3);
+    await b.reply(id, "In a small", { resolve });
+    await Bun.sleep(GRACE * 3);
+    b.t3.ok = true;
+    expect((await b.send(`/api/posts/${id}/nudge`)).status).toBe(200);
+    expect(wrote(b.sent.at(-1)!)).toEqual(["The blue one", "In a small"]);
+    expect(b.post(id).pickup).toBe("picked-up");
+    expect((await b.send(`/api/posts/${id}/nudge`)).status).toBe(409);
+  }
+});
+
+test("what was written while nothing could reach the agent goes with the next reply", async () => {
+  const b = start();
+  const id = b.make({ threadId: "t9", host: "laptop" });
+  await b.reply(id, "Leave production alone");
+  await Bun.sleep(GRACE * 2);
+  expect(b.sent).toHaveLength(0);
+  b.hub.syncT3Node({ host: "laptop", t3Url: null, relayUrl: "http://laptop:1", projects: [], workflowQuestions: [], threads: [] });
+  await b.reply(id, "Use the blue one");
+  await Bun.sleep(GRACE * 3);
+  expect(b.sent.map(wrote)).toEqual([["Leave production alone", "Use the blue one"]]);
+});
+
+test("reading a post counts for what it showed, not for what was still being sent", async () => {
+  const b = start();
+  let finish = (_: { ok: boolean }) => {};
+  b.hub.runT3Action = (req) => {
+    b.sent.push(req);
+    return new Promise((done) => (finish = done));
+  };
+  const id = b.make();
+  await b.reply(id, "Leave production alone");
+  await Bun.sleep(GRACE * 2);
+  expect(b.sent).toHaveLength(1);
+  await b.reply(id, "Use the blue one");
+  // The agent checks in while the first is on its way, and is only shown the second
+  const read = await b.mcp("bodo_reply", { post_id: id });
+  expect(read).toContain("Use the blue one");
+  expect(read).not.toContain("Leave production alone");
+  finish({ ok: false });
+  await Bun.sleep(GRACE * 3);
+  expect(b.post(id).pickup).toBe("waiting");
+  expect(b.sent.map(wrote)).toEqual([["Leave production alone"], ["Leave production alone"]]);
+  finish({ ok: true });
+  await Bun.sleep(GRACE);
+  expect(b.post(id).pickup).toBe("picked-up");
+});
+
+test("an agent that checks in after many replies is shown each one it hasn't had", async () => {
+  const b = start();
+  const id = b.make({ agent: "standalone", threadId: null });
+  for (let i = 1; i <= 5; i++) await b.reply(id, `Point ${i}`);
+  const read = await b.mcp("bodo_read", { for: "standalone", repo: "shop" });
+  for (let i = 1; i <= 5; i++) expect(read.split("RECENT")[0]).toContain(`Point ${i}`);
+  await b.reply(id, "Point 6");
+  const again = (await b.mcp("bodo_read", { for: "standalone", repo: "shop" })).split("RECENT")[0]!;
+  expect(again).toContain("Point 6");
+  expect(again).not.toContain("Point 1");
+});
+
+test("what an agent read on an open question isn't sent again once it closes or is saved for later", async () => {
+  const b = start();
+  for (const next of ["resolve", "todo"]) {
+    const id = b.make({ state: "needs-you", message: "Which plan?" });
+    await b.reply(id, "Give me a day", { resolve: false });
+    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("Give me a day");
+    await b.send(`/api/posts/${id}/${next}`);
+    expect(b.post(id).pickup).toBe("picked-up");
+    await b.reply(id, "The small one", { resolve: true });
+    await Bun.sleep(GRACE * 3);
+    expect(wrote(b.sent.at(-1)!)).toEqual(["The small one"]);
+  }
+});

@@ -246,6 +246,41 @@ test("answers from before pickups were recorded stay unknown", () => {
   }
 });
 
+test("after an update, only the answer that was still on its way is owed, and nothing written on tasks", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
+  const file = path.join(dir, "bodo.sqlite");
+  try {
+    const before = new BoardDb(file);
+    const post = (state: "todo" | "needs-you") => before.createPost({ agent: "claude", state, message: "Ship it?" }, "mbp").id;
+    const say = (postId: string, message: string) => before.createReply({ postId, message, author: "you", source: "human" });
+    const [task, doneTask, waiting, had] = [post("todo"), post("todo"), post("needs-you"), post("needs-you")] as const;
+    for (const id of [task, doneTask, waiting, had]) say(id, "First");
+    before.resolvePost(doneTask, "you");
+    say(waiting, "Second");
+    before.markPickedUp([had]);
+    before.close();
+    const raw = new Database(file);
+    // As the last version left it: whether an agent had an answer was kept for the whole post
+    raw.exec(`ALTER TABLE replies DROP COLUMN had_at; UPDATE posts SET picked_up_at = NULL WHERE state = 'todo';`);
+    raw.close();
+
+    for (let i = 0; i < 2; i++) {
+      const db = new BoardDb(file);
+      const pickups = () => [task, doneTask, waiting, had].map((id) => db.getPost(id)!.pickup);
+      expect(pickups()).toEqual([null, null, "waiting", "picked-up"]);
+      expect(db.listUnhad(waiting).map((r) => r.message)).toEqual(["Second"]);
+      if (i === 1) {
+        db.createReply({ postId: task, message: "New", author: "you", source: "human" });
+        expect(pickups()[0]).toBe("waiting");
+        expect(db.listUnhad(task).map((r) => r.message)).toEqual(["New"]);
+      }
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("thread links open the thread when T3 says which environment it is", () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "t3-"));
   try {

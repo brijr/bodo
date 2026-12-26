@@ -120,8 +120,8 @@ export class BoardHub {
   private stopped = false;
   /** In-flight deliveries keyed by post ID, with their DB claim and reply IDs being sent. */
   private inFlightDeliveries = new Map<string, { claim: string; replyIds: Set<string> }>();
-  /** Answers about to be delivered, and when the first of them came in. */
-  private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
+  /** Posts with an answer about to be delivered. */
+  private deliveries = new Map<string, ReturnType<typeof setTimeout>>();
   private failedDeliveries = new Set<string>();
   /** What a browser sent to T3, by the key it gave each tap. */
   private actionsByKey = new Map<string, ReturnType<BoardHub["runT3Action"]>>();
@@ -1028,7 +1028,7 @@ export class BoardHub {
         reply: res.reply,
       });
     }
-    if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post, res.reply.createdAt);
+    if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post);
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
     return { post: res.post };
@@ -1160,7 +1160,8 @@ export class BoardHub {
 
   /** Records that the asker has seen these answers. */
   pickedUp(postIds: string[]): void {
-    if (this.db.markPickedUp(postIds)) this.broadcastStateAndAlerts();
+    const unshown = postIds.flatMap((id) => [...this.inFlightReplyIds(id)]);
+    if (this.db.markPickedUp(postIds, unshown)) this.broadcastStateAndAlerts();
   }
 
   /** The machine whose T3 can be told about this answer. */
@@ -1204,44 +1205,37 @@ export class BoardHub {
   }
 
   /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
-  private scheduleDelivery(post: Post, since: string): void {
+  private scheduleDelivery(post: Post): void {
     if (post.pickup !== "waiting") return;
     if (!this.replyDeliveryTarget(post, this.db.listT3Nodes())) {
       // Show Nudge as soon as the watcher reconnects. Never replay old terminal input automatically.
       if (post.rexBlock) this.failedDeliveries.add(post.id);
       return;
     }
-    const pending = this.deliveries.get(post.id);
-    clearTimeout(pending?.timer);
+    clearTimeout(this.deliveries.get(post.id));
     // Between two waits, an agent may take a while to ask again
     const polling = Date.now() - (this.lastWaited.get(post.id) ?? 0) < 60_000;
     const run = async () => {
-      const at = this.deliveries.get(post.id);
       if (this.inFlightDeliveries.has(post.id)) {
-        if (at) at.timer = setTimeout(run, this.deliveryGraceMs);
+        this.deliveries.set(post.id, setTimeout(run, this.deliveryGraceMs));
         return;
       }
       this.deliveries.delete(post.id);
-      const res = await this.nudge(post.id, at?.since).catch(() => null);
+      const res = await this.nudge(post.id).catch(() => null);
       if (this.stopped) return;
       if (res && res.status !== 502 && !(post.rexBlock && res.status === 409 && !this.rex.connected(post))) return;
       this.failedDeliveries.add(post.id);
       this.broadcastStateAndAlerts();
     };
-    this.deliveries.set(post.id, {
-      since: pending?.since ?? since,
-      timer: setTimeout(run, this.deliveryGraceMs * (polling ? 5 : 1)),
-    });
+    this.deliveries.set(post.id, setTimeout(run, this.deliveryGraceMs * (polling ? 5 : 1)));
   }
 
-  /** Sends the human's answer to the destination that asked. */
-  async nudge(
-    postId: string,
-    since?: string
-  ): Promise<{ ok: boolean; status: number; error?: string }> {
+  /** Sends everything the human wrote that the agent hasn't had to the destination that asked. */
+  async nudge(postId: string): Promise<{ ok: boolean; status: number; error?: string }> {
     const post = this.db.getPost(postId);
     if (!post) return { ok: false, status: 404, error: "Post not found" };
-    if (post.pickup !== "waiting") {
+    const unhad = this.db.listUnhad(postId);
+    if (post.pickup !== "waiting" || unhad.length === 0) {
       return { ok: false, status: 409, error: "Its agent already has this answer." };
     }
     if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
@@ -1252,17 +1246,13 @@ export class BoardHub {
       return { ok: false, status: 409, error };
     }
 
-    const answers = post.replies.filter(byHuman);
-    const latest = answers.at(-1)!;
-    const unsent = since ? answers.filter((r) => r.createdAt >= since) : [latest];
-    const toSend = unsent.length > 0 ? unsent : [latest];
-
+    const latest = unhad.at(-1)!;
     const claim = this.db.claimDelivery(postId, latest.id);
     if (!claim) return { ok: false, status: 409, error: "Already sending." };
 
     this.inFlightDeliveries.set(postId, {
       claim,
-      replyIds: new Set(toSend.map((r) => r.id)),
+      replyIds: new Set(unhad.map((r) => r.id)),
     });
     const words = replyWords(post);
     const formattedMessage = [
@@ -1272,7 +1262,7 @@ export class BoardHub {
           : `The human ${words.did} on Bodo.`
       }`,
       `${words.about}: ${post.message}`,
-      ...toSend.map((r) => `${words.reply}: ${r.message}`),
+      ...unhad.map((r) => `${words.reply}: ${r.message}`),
       // Who and when make it a record the agent can act on
       `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
       ...taskStatus(post),
@@ -1302,7 +1292,7 @@ export class BoardHub {
             text: formattedMessage,
             post: summarizePost(post),
             reply: summarizeReply(latest),
-            replies: toSend.map(summarizeReply),
+            replies: unhad.map(summarizeReply),
           },
         });
         if (target.hookAgent) {
@@ -1317,18 +1307,11 @@ export class BoardHub {
       if (this.stopped) return { ok: false, status: 503, error: "Board stopped." };
       delivered = true;
       this.failedDeliveries.delete(postId);
-      this.db.markNudged(postId, latest.id, claim);
+      this.db.markNudged(postId, unhad.map((r) => r.id), claim);
       this.broadcastStateAndAlerts();
       return { ok: true, status: 200 };
     } finally {
-      if (!delivered && !this.stopped) {
-        this.db.releaseDeliveryClaim(postId, claim);
-        const pending = this.deliveries.get(postId);
-        const firstSentAt = toSend[0]?.createdAt;
-        if (pending && firstSentAt && firstSentAt < pending.since) {
-          pending.since = firstSentAt;
-        }
-      }
+      if (!delivered && !this.stopped) this.db.releaseDeliveryClaim(postId, claim);
       if (this.inFlightDeliveries.get(postId)?.claim === claim) {
         this.inFlightDeliveries.delete(postId);
       }
@@ -1339,7 +1322,7 @@ export class BoardHub {
     this.stopped = true;
     this.rex.stop();
     clearInterval(this.ticker);
-    for (const { timer } of this.deliveries.values()) clearTimeout(timer);
+    for (const timer of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
     this.unwoken.clear();
   }
