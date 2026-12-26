@@ -72,8 +72,8 @@ export const OUTBOX_KEY = "bodo:outbox";
 /** Later than this, sending it by itself would surprise you. It goes back in its box instead. */
 const RESEND_MS = 60 * 60_000;
 
-/** Whether something left from before the page closed is too old to send without asking. */
-export const isStale = (o: Outgoing, now: number) => Math.abs(now - o.at) > RESEND_MS;
+/** Whether something sent `at` that time is too old to send again without asking. */
+export const isStale = (at: number, now: number) => Math.abs(now - at) > RESEND_MS;
 
 export interface Outbox {
   all(): Outgoing[];

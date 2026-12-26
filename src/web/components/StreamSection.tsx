@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import { ALWAYS_AUTHOR } from "../../shared/always";
 import type { Post } from "../../shared/types";
-import { errorText, replyToPost } from "../api";
+import { errorText, postTarget, sendAnswer } from "../api";
 import { foldIntoDone, groupRepeats, isAutoAnswered } from "../fold";
 import { useDrafts, useIsPhone, useLooking, type News } from "../hooks";
 import { isFinished } from "../seen";
@@ -164,19 +164,20 @@ export function StreamSection({
     else days.push({ label, posts: [p] });
   }
 
-  async function sendReply({ id: postId, state }: Post) {
+  async function sendReply(p: Post) {
+    const { id: postId, state } = p;
     const text = (drafts[postId] || "").trim();
     if (!text) return;
     setBusyId(postId);
     setErrors((e) => ({ ...e, [postId]: "" }));
     try {
       // Whatever you add to a question is an answer its agent should get
-      await replyToPost(postId, text, state === "needs-you" || state === "blocked");
+      await sendAnswer(postTarget(p, state === "needs-you" || state === "blocked"), text);
       setDraft(postId, "");
       setSent((n) => n + 1);
       onRefresh();
     } catch (err) {
-      setErrors((e) => ({ ...e, [postId]: errorText(err) }));
+      setErrors((e) => ({ ...e, [postId]: `Not sent. ${errorText(err)}` }));
     } finally {
       setBusyId(null);
     }

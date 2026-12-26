@@ -1,22 +1,31 @@
 import type { AlwaysKind } from "../shared/always";
-import type { AgentHookSummary, HookEvent, NeedsYouItem, T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, HookEvent, NeedsYouItem, Post, SeenCard, SeenPost, T3ActionRequest } from "../shared/types";
+import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
 /** Bodo never answered, so what was sent may or may not have arrived. */
-class Unreachable extends Error {}
+export class Unreachable extends Error {}
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
-async function post(path: string, body: unknown, fallback: string, relays = false): Promise<Response> {
-  let res: Response;
-  try {
-    res = await fetch(path, {
+const post = (path: string, body: unknown, fallback: string, relays = false): Promise<Response> =>
+  call(
+    path,
+    {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
       keepalive: true,
-    });
+    },
+    fallback,
+    relays
+  );
+
+async function call(path: string, init: RequestInit, fallback: string, relays = false): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(path, init);
   } catch {
     throw new Unreachable("Could not reach Bodo.");
   }
@@ -34,27 +43,43 @@ export function newSendKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Sends again when the connection drops, as it does when a phone locks. Only for what carries a key. */
-async function untilHeard<T>(key: string | undefined, send: () => Promise<T>): Promise<T> {
-  for (const pause of key ? [1000, 3000] : []) {
+/** One tap on Send or on an answer. */
+export interface Sending {
+  /** What Bodo knows it by, so it is kept once however often it is sent. */
+  key: string;
+  at: number;
+}
+
+/**
+ * Sends again when the connection drops, as it does when a phone locks. That goes on for an hour,
+ * also if the page slept through most of it. Later than that it only asks whether it arrived.
+ */
+async function untilHeard({ key, at }: Sending, send: () => Promise<unknown>): Promise<void> {
+  for (const pause of [1000, 3000, 0]) {
+    if (isStale(at, Date.now())) return untilKnown(key);
     try {
-      return await send();
+      await send();
+      return;
     } catch (err) {
-      if (!(err instanceof Unreachable)) throw err;
+      if (!(err instanceof Unreachable) || pause === 0) throw err;
       await wait(pause);
     }
   }
-  return send();
 }
 
-export async function replyToPost(postId: string, message: string, resolve = false, key?: string): Promise<void> {
-  await untilHeard(key, () =>
-    post(
-      `/api/posts/${encodeURIComponent(postId)}/replies`,
-      { message, author: "you", source: "human", resolve, key },
-      "Could not send reply"
-    )
-  );
+/** It may have arrived without word of that getting back, and only Bodo can say. */
+async function untilKnown(key: string): Promise<void> {
+  for (;;) {
+    try {
+      const res = await call(`/api/sent/${key}`, { cache: "no-store" }, "Could not check whether it was sent");
+      if (((await res.json()) as { sent: boolean }).sent) return;
+      break;
+    } catch (err) {
+      if (!(err instanceof Unreachable)) throw err;
+      await wait(10_000);
+    }
+  }
+  throw new Error("That was over an hour ago, so it didn’t go out by itself.");
 }
 
 export async function resolvePost(postId: string): Promise<void> {
@@ -83,44 +108,70 @@ export async function nudge(postId: string): Promise<void> {
   if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not deliver the answer"));
 }
 
-export async function t3Action(req: T3ActionRequest, fallback: string, key?: string): Promise<unknown> {
-  const res = await untilHeard(key, () => post("/api/t3/action", { ...req, key }, fallback, true));
+export async function t3Action(
+  req: T3ActionRequest & { key?: string; seen?: SeenCard },
+  fallback: string
+): Promise<unknown> {
+  const res = await post("/api/t3/action", req, fallback, true);
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
   if (!json.ok) throw new Error(json.error || fallback);
   return json.output;
 }
 
-/** Where an answer goes. Kept with one that is on its way, so it can go out after a reload. */
+/**
+ * Where an answer goes, and what you had in front of you when you gave it. Kept with one that is on
+ * its way, so it can go out after a reload.
+ */
 export type AnswerTarget =
-  | { kind: "post"; postId: string; resolve: boolean }
-  | { kind: "t3-question"; host: string; runId: string; waitName: string }
-  | { kind: "t3-request"; host: string; threadId: string };
+  | { kind: "post"; postId: string; resolve: boolean; seen?: SeenPost }
+  | { kind: "t3-question"; host: string; runId: string; waitName: string; seen?: SeenCard }
+  | { kind: "t3-request"; host: string; threadId: string; seen?: SeenCard };
+
+/** `onItsWay` has the keys of what you wrote on it that Bodo doesn't show yet. */
+export function postTarget(
+  { id, replies, resolvedAt }: Pick<Post, "id" | "replies" | "resolvedAt">,
+  resolve: boolean,
+  onItsWay: string[] = []
+): AnswerTarget {
+  const yours = replies.filter((r) => r.source === "human" || r.source === "cli").map((r) => r.id);
+  return {
+    kind: "post",
+    postId: id,
+    resolve,
+    seen: { replies: [...yours, ...onItsWay.map((key) => `rep_${key}`)], open: resolvedAt === null },
+  };
+}
 
 export function answerTarget(item: NeedsYouItem): AnswerTarget {
-  if (item.kind === "post") return { kind: "post", postId: item.postId, resolve: true };
+  if (item.kind === "post") return postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, true);
   if (item.kind === "t3-question") {
-    return { kind: "t3-question", host: item.host, runId: item.runId, waitName: item.waitName };
+    return { kind: "t3-question", host: item.host, runId: item.runId, waitName: item.waitName, seen: item.seen };
   }
-  return { kind: "t3-request", host: item.host, threadId: item.threadId };
+  return { kind: "t3-request", host: item.host, threadId: item.threadId, seen: item.seen };
 }
 
-/** Sends an answer to wherever the question came from. */
-export async function sendAnswer(to: AnswerTarget, text: string, key?: string): Promise<void> {
-  if (to.kind === "post") return replyToPost(to.postId, text, to.resolve, key);
-  if (to.kind === "t3-question") {
-    const { host, runId, waitName } = to;
-    await t3Action({ host, action: "signal", runId, waitName, value: { choice: text } }, "Failed to answer workflow", key);
-    return;
-  }
-  await t3Action(
-    { host: to.host, action: "send", threadId: to.threadId, message: text },
-    "Failed to send message to T3",
-    key
-  );
+/** Sends an answer to wherever the question came from. Bodo turns it down when it is no longer the question you saw. */
+export async function sendAnswer(to: AnswerTarget, text: string, sending?: Sending): Promise<void> {
+  const send = () => {
+    const { seen } = to;
+    const key = sending?.key;
+    if (to.kind === "post") {
+      return post(
+        `/api/posts/${encodeURIComponent(to.postId)}/replies`,
+        { message: text, author: "you", source: "human", resolve: to.resolve, key, seen },
+        "Could not send reply"
+      );
+    }
+    const answer = { host: to.host, key, seen: to.seen };
+    return to.kind === "t3-question"
+      ? t3Action(
+          { ...answer, action: "signal", runId: to.runId, waitName: to.waitName, value: { choice: text } },
+          "Failed to answer workflow"
+        )
+      : t3Action({ ...answer, action: "send", threadId: to.threadId, message: text }, "Failed to send message to T3");
+  };
+  await (sending ? untilHeard(sending, send) : send());
 }
-
-export const answerItem = (item: NeedsYouItem, choice: string, key?: string): Promise<void> =>
-  sendAnswer(answerTarget(item), choice, key);
 
 export async function saveAgentHook(input: {
   agent: string;

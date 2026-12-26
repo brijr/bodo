@@ -72,11 +72,11 @@ test("what is on its way is kept until it has arrived, and taken out once", () =
 });
 
 test("only what was sent recently goes out by itself", () => {
-  const at = sent("k").at;
-  expect(isStale(sent("k"), at + 10 * 60_000)).toBe(false);
-  expect(isStale(sent("k"), at + 2 * 60 * 60_000)).toBe(true);
+  const { at } = sent("k");
+  expect(isStale(at, at + 10 * 60_000)).toBe(false);
+  expect(isStale(at, at + 2 * 60 * 60_000)).toBe(true);
   // The clock was turned back
-  expect(isStale(sent("k"), at - 2 * 60 * 60_000)).toBe(true);
+  expect(isStale(at, at - 2 * 60 * 60_000)).toBe(true);
 });
 
 test("words that come back keep what you typed since", () => {

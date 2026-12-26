@@ -9,10 +9,14 @@ import type {
   NeedsYouItem,
   Post,
   Reply,
+  SeenCard,
+  SeenPost,
   T3ActionRequest,
   T3NodeSummary,
   T3NodeSyncPayload,
+  T3PendingRequest,
   T3Thread,
+  T3WorkflowQuestion,
   ThreadPost,
   WorkState,
 } from "../shared/types";
@@ -92,6 +96,12 @@ function taskStatus(post: Post): string[] {
   ];
 }
 
+/** The human's own words back to them, short enough for a message on a phone. */
+function quote(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return `“${flat.length > 60 ? `${flat.slice(0, 59).trimEnd()}…` : flat}”`;
+}
+
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 /** Tries to wake an agent whose machine doesn't answer, one each time it checks in, for a day. */
@@ -99,6 +109,13 @@ const WAKE_TRIES = 3;
 const WAKE_WITHIN_MS = 24 * 60 * 60 * 1000;
 /** The setting that says whether agents may wake each other. */
 const AGENTS_WAKE = "agents-wake";
+
+/** An answer for T3, and the request or message it is about. */
+interface T3Send {
+  key: string;
+  card: string | null;
+  message: string;
+}
 
 interface WakeJob {
   host: string;
@@ -123,8 +140,8 @@ export class BoardHub {
   /** Posts with an answer about to be delivered. */
   private deliveries = new Map<string, ReturnType<typeof setTimeout>>();
   private failedDeliveries = new Set<string>();
-  /** What a browser sent to T3, by the key it gave each tap. */
-  private actionsByKey = new Map<string, ReturnType<BoardHub["runT3Action"]>>();
+  /** What a browser is sending to T3, by the key it gave each tap. What got there is in the database. */
+  private sendingToT3 = new Map<string, T3Send & { result: ReturnType<BoardHub["runT3Action"]> }>();
   /** Handoffs whose agent couldn't be reached, tried again when its machine checks in. */
   private unwoken = new Map<string, WakeJob>();
   /** Scoped boards by name, to tell what an agent on one of them can see. */
@@ -234,6 +251,12 @@ export class BoardHub {
     );
     const resolvedOnBoard = this.db.listLatestResolvedAttentionByThread();
     const dismissedItems = this.db.listDismissedItemIds();
+    /** Only the primary board can answer in T3. */
+    const seen = (card: string): { seen?: SeenCard } => {
+      if (scope) return {};
+      const last = this.db.lastT3Send(card);
+      return { seen: { card, replies: last ? [last.key] : [] } };
+    };
     let sawGracedStop = false;
 
     const activeCutoffMs = nowMs - this.t3ActiveWindowMinutes * 60 * 1000;
@@ -288,7 +311,8 @@ export class BoardHub {
         if (online) {
           for (const req of t.pendingRequests) {
             needsYou.push({
-              id: `t3req:${t.host}:${req.id}`,
+              id: requestCardId(t, req),
+              ...seen(requestCardId(t, req)),
               kind: "t3-request",
               host: t.host,
               repo: t.projectTitle,
@@ -308,6 +332,7 @@ export class BoardHub {
             const { summary, details } = splitQuestion(raw);
             needsYou.push({
               id: `t3wait:${t.host}:${t.id}`,
+              ...seen(stopAlertId(t)),
               kind: "t3-request",
               host: t.host,
               repo: t.projectTitle,
@@ -343,6 +368,7 @@ export class BoardHub {
               // The agent ended its turn on a question in T3 and never asked on the board.
               needsYou.push({
                 id: stopId,
+                ...seen(stopId),
                 kind: "t3-request",
                 host: t.host,
                 repo: t.projectTitle,
@@ -366,7 +392,8 @@ export class BoardHub {
         for (const q of node.payload.workflowQuestions || []) {
           if (filter?.host && node.host !== filter.host) continue;
           needsYou.push({
-            id: `t3q:${node.host}:${q.runId}:${q.waitName}`,
+            id: questionCardId(node.host, q),
+            ...seen(questionCardId(node.host, q)),
             kind: "t3-question",
             host: node.host,
             repo: null,
@@ -998,6 +1025,21 @@ export class BoardHub {
     this.broadcastStateAndAlerts();
   }
 
+  /** Why an answer to a post comes too late, or null while the post is as the human saw it. */
+  lateForPost(postId: string, seen: SeenPost): string | null {
+    const post = this.db.getPost(postId);
+    if (!post) return null;
+    const isQuestion = post.state === "needs-you" || post.state === "blocked" || post.deferred;
+    const last = this.db.lastByHuman(postId);
+    if (last && !seen.replies.includes(last.id)) {
+      if (last.author === ALWAYS_AUTHOR) return `Bodo already answered ${quote(last.message)} for you.`;
+      return `You already ${isQuestion ? "answered" : "wrote"} ${quote(last.message)}.`;
+    }
+    if (!seen.open || !post.resolvedAt) return null;
+    if (isQuestion) return "This question is already closed.";
+    return post.state === "todo" ? "This task is already done." : null;
+  }
+
   /** `deliver` sends an answer on to the destination that asked. */
   createReply(input: CreateReplyInput, deliver = false, via?: string): { post: Post } | null {
     const existing = this.db.getPost(input.postId);
@@ -1384,18 +1426,53 @@ export class BoardHub {
 
   /**
    * The same action from the same tap only happens once. A phone that locks while an answer is on
-   * its way never hears back, and sends it again.
+   * its way never hears back, and sends it again. With `seen`, it only happens while T3 still waits
+   * on what the human answered, and they haven't answered it since.
    */
-  runT3ActionOnce(key: string, req: T3ActionRequest): ReturnType<BoardHub["runT3Action"]> {
-    const before = this.actionsByKey.get(key);
-    if (before) return before;
-    const result = this.runT3Action(req);
-    this.actionsByKey.set(key, result);
-    // One that failed can be tried again
-    const forget = () => void this.actionsByKey.delete(key);
-    result.then((res) => res.ok || forget(), forget);
-    if (this.actionsByKey.size > 500) this.actionsByKey.delete(this.actionsByKey.keys().next().value!);
+  runT3ActionOnce(key: string, req: T3ActionRequest, seen?: SeenCard): ReturnType<BoardHub["runT3Action"]> {
+    const before = this.sendingToT3.get(key);
+    if (before) return before.result;
+    if (this.db.hasT3Send(key)) return Promise.resolve({ ok: true });
+    const error = seen && this.lateForT3(seen);
+    if (error) return Promise.resolve({ ok: false, status: 409, error });
+    const choice = (req.value as { choice?: unknown } | undefined)?.choice;
+    const send: T3Send = { key, card: seen?.card ?? null, message: req.message ?? String(choice ?? "") };
+    const result = this.runT3Action(req)
+      .then((res) => {
+        // One that failed can be tried again
+        if (res.ok) this.db.recordT3Send(send);
+        return res;
+      })
+      .finally(() => {
+        this.sendingToT3.delete(key);
+        if (seen && !this.stopped) this.broadcastStateAndAlerts();
+      });
+    this.sendingToT3.set(key, { ...send, result });
     return result;
+  }
+
+  /** Why an answer for T3 comes too late, or null while it is still waiting for one. */
+  private lateForT3({ card, replies }: SeenCard): string | null {
+    const last = [...this.sendingToT3.values()].findLast((s) => s.card === card) ?? this.db.lastT3Send(card);
+    if (last && !replies.includes(last.key)) return `You already answered ${quote(last.message)}.`;
+    const waits =
+      !this.db.listDismissedItemIds().has(card) &&
+      this.db.listT3Nodes().some(
+        ({ host, payload }) =>
+          (payload.workflowQuestions ?? []).some((q) => questionCardId(host, q) === card) ||
+          payload.threads.some((t) =>
+            t.pendingRequests.length > 0
+              ? t.pendingRequests.some((r) => requestCardId(t, r) === card)
+              : (t.runStatus === "waiting" || t.runStatus === "completed") && stopAlertId(t) === card
+          )
+      );
+    return waits ? null : "This question is no longer waiting for an answer.";
+  }
+
+  /** Whether something a browser sent got here, for one that never heard back. */
+  async arrived(key: string): Promise<boolean> {
+    const sending = await this.sendingToT3.get(key)?.result.catch(() => null);
+    return sending?.ok || this.db.hasReply(`rep_${key}`) || this.db.hasT3Send(key);
   }
 
   async runT3Action(
@@ -1530,6 +1607,9 @@ export class BoardHub {
 function isSubagentThreadId(id: string): boolean {
   return /^thread:(?:delegated|subagent)/i.test(id);
 }
+
+const requestCardId = (t: T3Thread, req: T3PendingRequest) => `t3req:${t.host}:${req.id}`;
+const questionCardId = (host: string, q: T3WorkflowQuestion) => `t3q:${host}:${q.runId}:${q.waitName}`;
 
 /**
  * Stable identifier for a `t3stop` item that does not shift on millisecond `updatedAt` jitter:

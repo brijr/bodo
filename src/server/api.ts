@@ -11,6 +11,8 @@ import type {
   PostAnswer,
   PostSource,
   Reply,
+  SeenCard,
+  SeenPost,
   T3ActionRequest,
   T3NodeSyncPayload,
 } from "../shared/types";
@@ -21,7 +23,16 @@ import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
-import { authorInput, browserReplyInput, hookInput, postInput, replyInput, validate } from "./validate";
+import {
+  authorInput,
+  browserReplyInput,
+  hookInput,
+  isSeenCard,
+  isSeenPost,
+  postInput,
+  replyInput,
+  validate,
+} from "./validate";
 import { validateWebhookUrl } from "./webhook";
 
 function json(data: unknown, status = 200): Response {
@@ -448,8 +459,9 @@ export async function handleApiRequest(
             send("state", scope ? hub.getState(undefined, scope) : ev.data);
           } else if (ev.type === "needs_you") {
             const item = ev.data as NeedsYouItem;
-            if (!scope || scope.policy.allowsNeedsYouItem(item, (id) => hub.db.getPost(id))) {
-              send(ev.type, ev.data);
+            if (!scope) send(ev.type, item);
+            else if (scope.policy.allowsNeedsYouItem(item, (id) => hub.db.getPost(id))) {
+              send(ev.type, { ...item, seen: undefined });
             }
           } else if (ev.type === "post") {
             const post = ev.data as Post;
@@ -605,7 +617,11 @@ export async function handleApiRequest(
     const onBoard = !scope && writtenInBrowser(req);
     const checked = validate(body, onBoard ? browserReplyInput : replyInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const { key, ...reply } = checked.value as unknown as Omit<CreateReplyInput, "postId"> & { key?: string };
+    const { key, seen, ...reply } = checked.value as unknown as Omit<CreateReplyInput, "postId"> & {
+      key?: string;
+      seen?: Partial<SeenPost>;
+    };
+    if (seen && !isSeenPost(seen)) return badRequest("Body: `seen` must have `replies` and `open`.");
     if (scope) {
       if (reply.source === "human" || reply.source === "cli") {
         return json({ error: "Human replies are only accepted on the primary board." }, 403);
@@ -616,6 +632,9 @@ export async function handleApiRequest(
     const via = await describeCaller(req, peer);
     const id = key && SEND_KEY.test(key) ? `rep_${key}` : undefined;
     if (id && hub.db.hasReply(id)) return json(hub.db.getPost(postId));
+    // Nothing else can happen between this and storing the reply
+    const late = seen && hub.lateForPost(postId, seen);
+    if (late) return json({ error: late }, 409);
     const result = hub.createReply(
       {
         postId,
@@ -632,6 +651,9 @@ export async function handleApiRequest(
     if (!result) return json({ error: "Post not found" }, 404);
     return json(result.post, 201);
   }
+
+  const arrivedMatch = pathname.match(/^\/api\/sent\/([a-z0-9]+)$/);
+  if (arrivedMatch && req.method === "GET" && !scope) return json({ sent: await hub.arrived(arrivedMatch[1]!) });
 
   const resolveMatch = pathname.match(/^\/api\/posts\/([^/]+)\/resolve$/);
   if (resolveMatch && req.method === "POST") {
@@ -769,13 +791,15 @@ export async function handleApiRequest(
   }
 
   if (pathname === "/api/t3/action" && req.method === "POST") {
-    const sent = await readJson<T3ActionRequest & { key?: unknown }>(req);
+    const sent = await readJson<T3ActionRequest & { key?: unknown; seen?: Partial<SeenCard> }>(req);
     if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
-    const { key, ...body } = sent;
+    const { key, seen, ...body } = sent;
     const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);
-    const result = await (once ? hub.runT3ActionOnce(key, body) : hub.runT3Action(body, scope));
+    const result = await (once
+      ? hub.runT3ActionOnce(key, body, isSeenCard(seen) ? seen : undefined)
+      : hub.runT3Action(body, scope));
     return json(result, result.ok ? 200 : (result.status ?? 502));
   }
 

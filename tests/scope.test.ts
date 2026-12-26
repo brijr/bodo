@@ -578,6 +578,19 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       expect((await send(primary, `/api/posts/${id}/replies`, { ...reply, resolve: false, source: "human", key })).status).toBeLessThan(300);
       expect(running.db.getPost(id)).toMatchObject({ resolvedAt: null, pickup: "waiting" });
       expect((await send(cag, `/api/posts/${id}/nudge`)).status).toBe(403);
+
+      // Nor can it say what was seen, or find out what was sent
+      const seen = { replies: [], open: true };
+      expect((await send(cag, `/api/posts/${id}/replies`, { ...reply, source: "http", seen })).status).toBe(400);
+      expect((await fetch(`${cag}/api/sent/${key}`)).status).toBe(404);
+      expect(await (await fetch(`${primary}/api/sent/${key}`)).json()).toEqual({ sent: true });
+      running.hub.syncT3Node({
+        host: "mbp-16", t3Url: null, relayUrl: null, projects: [], threads: [],
+        workflowQuestions: [{ runId: "w1", waitName: "plan", workflowName: "Launch", prompt: "Which?", choices: [], createdAt: "2026-01-02T12:00:00Z" }],
+      });
+      const cards = async (base: string) =>
+        ((await (await fetch(`${base}/api/state`)).json()) as BoardState).needsYou.map((i) => "seen" in i);
+      expect([await cards(primary), await cards(cag)]).toEqual([[true], [false]]);
     } finally {
       running.stop();
     }

@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Send } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import type { Post } from "../../shared/types";
-import { replyToPost, resolvePost } from "../api";
+import { postTarget, resolvePost, sendAnswer } from "../api";
 import { ANSWER_DRAFTS } from "../drafts";
 import { useDrafts, useShiftGuard, type Acting, type Defer, type SendTyped } from "../hooks";
 import { aboutWhat, answeredLabel, linkLabel, t3LinkProps, timeAgo, unreachableNote } from "../utils";
@@ -53,6 +53,10 @@ export function TodoSection({
   if (todos.length === 0) return null;
 
   const written = (p: Post) => (drafts[`post:${p.id}`] ?? "").trim();
+  /** What you wrote on a task that the board doesn't show yet. */
+  const onItsWay = (p: Post) =>
+    [...acting].filter(([id, a]) => id.startsWith(`reply:${p.id}:`) && !p.replies.some((r) => r.id === `rep_${a.key}`));
+  const target = (p: Post, finish: boolean) => postTarget(p, finish, onItsWay(p).map(([, a]) => a.key));
 
   function reply(p: Post, finish: boolean) {
     const text = written(p);
@@ -62,7 +66,7 @@ export function TodoSection({
       id: finish ? `todo:${p.id}` : `reply:${p.id}:${Date.now()}`,
       label: finish && !p.deferred ? `${said} and finished` : said,
       about: about(p),
-      to: { kind: "post", postId: p.id, resolve: finish },
+      to: target(p, finish),
       text,
       draftKey: `post:${p.id}`,
     });
@@ -77,7 +81,8 @@ export function TodoSection({
   function answer(e: React.MouseEvent, p: Post, choice: string) {
     if (e.detail > 0 && guard.justShifted()) return;
     guard.expect();
-    defer(`todo:${p.id}`, answeredLabel(choice), (key) => replyToPost(p.id, choice, true, key), about(p));
+    const to = target(p, true);
+    defer(`todo:${p.id}`, answeredLabel(choice), (sending) => sendAnswer(to, choice, sending), about(p));
   }
 
   return (
@@ -99,9 +104,7 @@ export function TodoSection({
             time: timeAgo(r.createdAt),
             text: r.message,
           })),
-          ...[...acting]
-            .filter(([id, a]) => id.startsWith(`reply:${p.id}:`) && !p.replies.some((r) => r.id === `rep_${a.key}`))
-            .map(([id, a]) => ({ id, name: "You", time: "now", text: a.text ?? "" })),
+          ...onItsWay(p).map(([id, a]) => ({ id, name: "You", time: "now", text: a.text ?? "" })),
         ];
 
         return (

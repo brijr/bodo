@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "@ui-sdk/react/toast";
-import { errorText, newSendKey, sendAnswer, type AnswerTarget } from "./api";
+import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget, type Sending } from "./api";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
 import {
@@ -100,11 +100,10 @@ export interface Acting {
   at: number;
 }
 
-interface PendingAction {
-  key: string;
+interface PendingAction extends Sending {
   label: string;
   about: string;
-  run: (key: string) => Promise<void>;
+  run: (sending: Sending) => Promise<void>;
   typed?: Outgoing;
   timer: ReturnType<typeof setTimeout>;
   toastId: string;
@@ -121,10 +120,8 @@ interface TypedAnswer {
   onSent?: () => void;
 }
 
-export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
+export type Defer = (id: string, label: string, run: (sending: Sending) => Promise<void>, about: string) => void;
 export type SendTyped = (answer: TypedAnswer) => void;
-
-const sameWords = ({ to, text }: Pick<Outgoing, "to" | "text">) => JSON.stringify([to, text]);
 
 const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
 
@@ -139,8 +136,6 @@ const oneLine = (text: string) => createElement("span", { className: "line-clamp
 export function useUndoableActions(onSettled: () => void) {
   const [acting, setActing] = useState<ReadonlyMap<string, Acting>>(() => new Map());
   const pending = useRef(new Map<string, PendingAction>());
-  /** Keys of typed answers that failed. One may have arrived all the same, so the same words use the same key. */
-  const failed = useRef(new Map<string, string>());
   const [outbox] = useState(() => createOutbox());
   const settledRef = useRef(onSettled);
   settledRef.current = onSettled;
@@ -169,19 +164,17 @@ export function useUndoableActions(onSettled: () => void) {
   );
 
   const deliver = useCallback(
-    async (id: string, { key, about, run, typed }: Pick<PendingAction, "key" | "about" | "run" | "typed">) => {
+    async (id: string, { key, at, about, run, typed }: Omit<PendingAction, "label" | "timer" | "toastId">) => {
       try {
-        await run(key);
-        if (typed) {
-          outbox.remove(key);
-          failed.current.delete(sameWords(typed));
-        }
+        await run({ key, at });
+        if (typed) outbox.remove(key);
         settledRef.current();
         setTimeout(() => stop(id, key), SETTLE_MS);
       } catch (err) {
-        if (typed) failed.current.set(sameWords(typed), key);
         restore(typed);
         stop(id, key);
+        // Turned down, most likely because the board has moved on
+        if (!(err instanceof Unreachable)) settledRef.current();
         toast.error("Not sent", {
           description: createElement("span", null, about && oneLine(about), errorText(err)),
           duration: 10_000,
@@ -229,7 +222,7 @@ export function useUndoableActions(onSettled: () => void) {
       });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
       pending.current.set(id, { ...action, timer, toastId });
-      start(id, { key: action.key, text: action.typed?.text, at: Date.now() });
+      start(id, { key: action.key, text: action.typed?.text, at: action.at });
     },
     [commit, start, undo]
   );
@@ -237,7 +230,7 @@ export function useUndoableActions(onSettled: () => void) {
   const defer: Defer = useCallback(
     (id, label, run, about) => {
       if (pending.current.has(id)) return;
-      begin(id, { key: newSendKey(), label, about, run });
+      begin(id, { key: newSendKey(), at: Date.now(), label, about, run });
     },
     [begin]
   );
@@ -245,37 +238,35 @@ export function useUndoableActions(onSettled: () => void) {
   const send: SendTyped = useCallback(
     ({ id, label, about, to, text, draftKey, onSent }) => {
       if (pending.current.has(id)) return;
-      const key = failed.current.get(sameWords({ to, text })) ?? newSendKey();
-      const typed: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
+      const sending = { key: newSendKey(), at: Date.now() };
+      const typed: Outgoing = { ...sending, id, text, about, to, draftKey };
       outbox.add(typed);
       draftStore(ANSWER_DRAFTS).set(draftKey, "");
       const run = async () => {
-        await sendAnswer(to, text, key);
+        await sendAnswer(to, text, sending);
         onSent?.();
       };
-      begin(id, { key, label, about, run, typed });
+      begin(id, { ...sending, label, about, run, typed });
     },
     [begin, outbox]
   );
 
   // Left from a page that closed before it heard back
   useEffect(() => {
-    const timers = outbox.all().flatMap((typed) => {
-      if (isStale(typed, Date.now())) {
-        restore(typed);
-        return [];
-      }
+    const timers = outbox.all().map((typed) => {
       const { id, key, text, about, to, at } = typed;
-      start(id, { key, text, at });
+      // After an hour it is only looked up, and nobody is waiting for it to go
+      const late = isStale(at, Date.now());
+      if (!late) start(id, { key, text, at });
       const resume = () => {
         // Sent or undone in another tab meanwhile
         if (!outbox.all().some((o) => o.key === key)) return stop(id, key);
-        void deliver(id, { key, about, typed, run: () => sendAnswer(to, text, key) });
+        void deliver(id, { key, at, about, typed, run: (sending) => sendAnswer(to, text, sending) });
       };
-      return [setTimeout(resume, Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()))];
+      return setTimeout(resume, late ? 0 : Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()));
     });
     return () => timers.forEach(clearTimeout);
-  }, [deliver, outbox, restore, start, stop]);
+  }, [deliver, outbox, start, stop]);
 
   // A hidden page can be frozen before the timer fires (phones especially).
   useEffect(() => {

@@ -245,6 +245,13 @@ export class BoardDb {
         dismissed_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS t3_sends (
+        key TEXT PRIMARY KEY,
+        card TEXT,
+        message TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -1267,6 +1274,34 @@ export class BoardDb {
   /** Whether this very reply is already stored, when a browser that never heard back sends it again. */
   hasReply(id: string): boolean {
     return Boolean(this.db.query(`SELECT 1 FROM replies WHERE id = ?1`).get(id));
+  }
+
+  /** The last thing the human wrote on a post, by the order it came in rather than by the clock. */
+  lastByHuman(postId: string): { id: string; author: string; message: string } | null {
+    return this.db
+      .query(
+        `SELECT id, author, message FROM replies
+         WHERE post_id = ?1 AND source IN ('human', 'cli') ORDER BY rowid DESC LIMIT 1`
+      )
+      .get(postId) as { id: string; author: string; message: string } | null;
+  }
+
+  /** Keeps what a browser sent to T3 for a day, by the key it gave the tap. `card` is what it answered. */
+  recordT3Send(send: { key: string; card: string | null; message: string }): void {
+    this.db.query(`DELETE FROM t3_sends WHERE sent_at < ?1`).run(daysAgo(1));
+    this.db
+      .query(`INSERT OR REPLACE INTO t3_sends (key, card, message, sent_at) VALUES (?1, ?2, ?3, ?4)`)
+      .run(send.key, send.card, send.message, new Date().toISOString());
+  }
+
+  hasT3Send(key: string): boolean {
+    return Boolean(this.db.query(`SELECT 1 FROM t3_sends WHERE key = ?1`).get(key));
+  }
+
+  lastT3Send(card: string): { key: string; message: string } | null {
+    return this.db
+      .query(`SELECT key, message FROM t3_sends WHERE card = ?1 ORDER BY rowid DESC LIMIT 1`)
+      .get(card) as { key: string; message: string } | null;
   }
 
   createReply(

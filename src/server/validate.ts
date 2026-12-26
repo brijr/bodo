@@ -1,4 +1,5 @@
 import { validRexBlock } from "../shared/rex";
+import type { SeenCard, SeenPost } from "../shared/types";
 
 /**
  * Checks agent input and says what is allowed when it is wrong. Silently
@@ -153,8 +154,14 @@ export const replyInput: Spec = {
   resolve: { type: "boolean" },
 };
 
-/** The board's own reply form also names each reply, so one that is sent twice is kept once. */
-export const browserReplyInput: Spec = { ...replyInput, key: { type: "string" } };
+/** The board's own reply form also names each reply, so one that is sent twice is kept once, and says what it answers. */
+export const browserReplyInput: Spec = { ...replyInput, key: { type: "string" }, seen: { type: "object" } };
+
+const knowsReplies = (seen: { replies?: unknown }) =>
+  Array.isArray(seen.replies) && seen.replies.every((id) => typeof id === "string");
+export const isSeenPost = (seen: Partial<SeenPost>): seen is SeenPost => knowsReplies(seen) && typeof seen.open === "boolean";
+export const isSeenCard = (seen: Partial<SeenCard> | null | undefined): seen is SeenCard =>
+  Boolean(seen) && knowsReplies(seen!) && typeof seen!.card === "string";
 
 export const t3Args: Spec = {
   action: { type: "string", required: true, enum: ["list_projects", "start", "send", "signal", "show"] },

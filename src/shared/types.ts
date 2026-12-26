@@ -256,6 +256,23 @@ export interface T3NodeSummary {
   projects: T3Project[];
 }
 
+/**
+ * What you had in front of you when you answered. Bodo turns an answer down when that has changed
+ * since, so one that comes late can't go out over something newer. Only the board sends it.
+ */
+export interface SeenPost {
+  /** What you had written on it before, with anything still on its way. */
+  replies: string[];
+  open: boolean;
+}
+
+/** The same for something in T3. */
+export interface SeenCard {
+  /** The request or the message that is waiting. */
+  card: string;
+  replies: string[];
+}
+
 export type NeedsYouItem =
   | {
       id: string;
@@ -306,6 +323,8 @@ export type NeedsYouItem =
       threadId: string;
       t3Url: string | null;
       requestKind: string;
+      /** Goes back with an answer. Primary board only. */
+      seen?: SeenCard;
     }
   | {
       id: string;
@@ -323,6 +342,7 @@ export type NeedsYouItem =
       waitName: string;
       choices: string[];
       t3Url: string | null;
+      seen?: SeenCard;
     };
 
 export type HookEvent = "reply" | "handoff" | "todo_done";

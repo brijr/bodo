@@ -5,7 +5,17 @@ import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
 import type { NeedsYouItem } from "../../shared/types";
-import { answerItem, answerTarget, deferToTodo, dismissItem, errorText, resolvePost, setAlwaysYes, t3Action } from "../api";
+import {
+  answerTarget,
+  deferToTodo,
+  dismissItem,
+  errorText,
+  resolvePost,
+  sendAnswer,
+  setAlwaysYes,
+  t3Action,
+  type Sending,
+} from "../api";
 import { ANSWER_DRAFTS } from "../drafts";
 import { useDrafts, useShiftGuard, type Defer, type SendTyped } from "../hooks";
 import {
@@ -76,7 +86,7 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
   if (items.length === 0) return null;
 
   /** One-tap actions: gone at once, sent after the undo window. */
-  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: (key: string) => Promise<void>) {
+  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: (sending: Sending) => Promise<void>) {
     // detail is 0 for keyboard clicks, which target a known item
     if (e.detail > 0 && guard.justShifted()) return;
     guard.expect();
@@ -186,7 +196,7 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
         multi={multi}
         chosen={picked[item.id]}
         onToggle={(c) => toggle(item.id, c)}
-        onAnswer={(e, answer) => act(e, item, answeredLabel(answer), (key) => answerItem(item, answer, key))}
+        onAnswer={(e, answer) => act(e, item, answeredLabel(answer), (sending) => sendAnswer(answerTarget(item), answer, sending))}
         note={note}
       >
         {canReply && (
@@ -298,8 +308,8 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
                 {always && (
                   <DropdownMenuItem
                     onClick={(e) =>
-                      act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async (key) => {
-                        await answerItem(item, always.answer, key);
+                      act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async (sending) => {
+                        await sendAnswer(answerTarget(item), always.answer, sending);
                         await setAlwaysYes(always.repo, always.kind, true);
                       })
                     }
