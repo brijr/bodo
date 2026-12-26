@@ -121,6 +121,7 @@ const todos: DemoPost[] = [
     agent: "ops-agent",
     repo: "ops",
     state: "todo",
+    threadId: "t0",
     age: 2900,
     message: "Review the Q4 hosting bill before it renews",
     details: "Compare what file storage costs with how much of it the CDN serves.",
@@ -134,6 +135,7 @@ const todos: DemoPost[] = [
     agent: "antigravity",
     repo: "docs",
     state: "todo",
+    threadId: "t2",
     age: 1560,
     message: "Which domain should the new docs move to?",
     choices: ["docs.example.com", "example.com/docs", "Keep the old one"],
@@ -143,6 +145,7 @@ const todos: DemoPost[] = [
     agent: "release-lead",
     repo: "mobile",
     state: "todo",
+    threadId: "t1",
     age: 310,
     message: "Approve the App Store privacy label. It is filled in and only needs your signature.",
     details: "Crash logs stay on the phone, and no analytics are bundled.",
@@ -153,6 +156,7 @@ const todos: DemoPost[] = [
     agent: "shop-lead",
     repo: "storefront",
     state: "todo",
+    threadId: "t3",
     age: 190,
     message: "Send me the new product photos when you have them",
     replies: [{ author: "you", message: "Still needed?", human: true }],
@@ -272,8 +276,11 @@ function startScenario(s: Scenario, port: number): string {
     });
     // Straight into the database: a handoff here must not look for a real agent to wake
     const { id } = hub.db.createPost({ host: "studio", ...post, images, source: "mcp" }, "studio");
-    for (const r of replies ?? []) {
+    for (const [i, r] of (replies ?? []).entries()) {
       hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human && post.state !== "todo" });
+      // Some time between the post and now, and long since read
+      sql.query("UPDATE replies SET created_at = ?1, had_at = ?1 WHERE post_id = ?2 AND message = ?3").run(ago(answered ?? age / 2 ** (i + 1)), id, r.message);
+      sql.query("UPDATE posts SET picked_up_at = ?1 WHERE id = ?2").run(ago(0), id);
     }
     if (answered !== undefined) {
       sql
@@ -343,7 +350,14 @@ function startScenario(s: Scenario, port: number): string {
       { role: "assistant", text: thread?.latestMessage ?? "Running `bun test`, **41 of 63** passing." },
     ]);
     if (req.action === "show") return { ok: true, output: { messages: log } };
-    if (req.action === "send") log.push({ role: "user", text: req.message ?? "" });
+    if (req.action === "send") {
+      log.push({ role: "user", text: req.message ?? "" });
+      const asked = /^\[Bodo reply to post:(\w+)\][^]*Still needed\?/.exec(req.message ?? "")?.[1];
+      const post = asked && hub.db.getPost(asked);
+      if (post) {
+        setTimeout(() => hub.createReply({ postId: post.id, author: post.agent, message: "Yes, it is the last thing before Friday.", source: "mcp" }), 4000);
+      }
+    }
     if (req.action === "signal") questions = questions.filter((q) => q.runId !== req.runId);
     if (req.action === "start") {
       const project = req.project ?? "api";

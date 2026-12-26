@@ -1022,7 +1022,7 @@ export function App() {
               >
                 <Plus className="size-3.5 max-sm:size-5" aria-hidden="true" />
                 <span className="max-sm:sr-only">New</span>
-                <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden max-sm:hidden">
                   C
                 </Kbd>
               </Button>
