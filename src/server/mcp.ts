@@ -71,10 +71,11 @@ function ageLabel(iso: string): string {
 const ago = (iso: string) => (ageLabel(iso) === "now" ? "just now" : `${ageLabel(iso)} ago`);
 
 /** Where a handoff has got to, and who has it. */
-function handoffLabel({ status, by, at, wokenAt }: Handoff): string {
+function handoffLabel({ status, by, at, wokenAt, waking }: Handoff): string {
   if (status === "taken") return `taken by ${by ?? "someone"} ${ago(at)}`;
   if (status === "done") return `done${by ? ` by ${by}` : ""} ${ago(at)}`;
   if (status === "expired") return "expired, nobody finished it";
+  if (waking) return "open, on its way to its thread";
   return wokenAt ? `open, woken ${ago(wokenAt)}` : "open, not woken";
 }
 

@@ -366,9 +366,16 @@ export async function handleApiRequest(
       return json({ error: "Only the human can change this, from the board itself." }, 403);
     }
     const body = await readJson<Record<string, unknown>>(req);
-    if (typeof body?.agentsWake !== "boolean") return badRequest("Body: `agentsWake` must be true or false.");
-    hub.setAgentsWake(body.agentsWake);
-    return json({ agentsWake: hub.agentsWake() });
+    const { agentsWake, whenBusy } = body ?? {};
+    if (whenBusy === undefined && typeof agentsWake !== "boolean") {
+      return badRequest("Body: `agentsWake` must be true or false.");
+    }
+    if (whenBusy !== undefined) {
+      if (whenBusy !== "wait" && whenBusy !== "now") return badRequest("Body: `whenBusy` must be wait or now.");
+      if (!hub.setWhenBusy(whenBusy)) return badRequest("This T3 can't put a message into a running turn yet.");
+    }
+    if (typeof agentsWake === "boolean") hub.setAgentsWake(agentsWake);
+    return json(hub.settings());
   }
 
   // Outbound agent webhooks (Standard Webhooks signing, e.g. Grok Bot routines)

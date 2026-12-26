@@ -5,6 +5,7 @@ import { DONE, lastWord, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
+  BoardSettings,
   BoardState,
   CreatePostInput,
   CreateReplyInput,
@@ -17,12 +18,25 @@ import type {
   T3NodeSummary,
   T3NodeSyncPayload,
   T3PendingRequest,
+  T3Run,
   T3Thread,
   T3WorkflowQuestion,
   ThreadPost,
   WorkState,
 } from "../shared/types";
 import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
+import {
+  failedAfter,
+  FAILS_WITHIN_MS,
+  GAPS,
+  nextTry,
+  nextUp,
+  outcomeOf,
+  startedRun,
+  type Delivery,
+  type Outcome,
+  type SentRun,
+} from "./delivery";
 import {
   currentSession,
   handoffText,
@@ -36,7 +50,7 @@ import {
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
-import { executeLocalT3Action } from "../t3/actions";
+import { CAN_STEER, executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
 import { closingAsk, refersToBodo, splitQuestion } from "./waiting";
 import {
@@ -73,6 +87,10 @@ export interface BoardHubOptions {
   notifyMacos?: boolean;
   push?: PushSender;
   deliveryGraceMs?: number;
+  /** Waits between tries at a T3 thread that refuses an answer (ms). */
+  deliveryGaps?: number[];
+  /** Whether a message can be put into a turn that is running, so the human may choose that. */
+  canSteer?: boolean;
   /** Coalesce per-thread tool approval alerts within this cooldown window (ms). */
   approvalCooldownMs?: number;
   /** Suppress `t3stop` when the human sent a direct T3 message within this many minutes of the stop. */
@@ -120,24 +138,20 @@ function quote(text: string): string {
 
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
-/** Tries to wake an agent whose machine doesn't answer, one each time it checks in, for a day. */
-const WAKE_TRIES = 3;
-const WAKE_WITHIN_MS = 24 * 60 * 60 * 1000;
+/** A machine that couldn't be reached is tried again as it checks in, this many times. Then it waits its turn. */
+const CHECK_IN_TRIES = 3;
+/** How long the board says that it stopped trying. */
+const GAVE_UP_SHOWN_MS = 2 * 24 * 60 * 60 * 1000;
 /** The setting that says whether agents may wake each other. */
 const AGENTS_WAKE = "agents-wake";
+/** The setting that says what a busy agent does with what the human writes. */
+const WHEN_BUSY = "when-busy";
 
 /** An answer for T3, and the request or message it is about. */
 interface T3Send {
   key: string;
   card: string | null;
   message: string;
-}
-
-interface WakeJob {
-  host: string;
-  byHuman: boolean;
-  tries: number;
-  send: () => Promise<boolean>;
 }
 
 /** Where a post came in, which decides who it speaks for and what it can reach. */
@@ -153,13 +167,18 @@ export class BoardHub {
   private stopped = false;
   /** In-flight deliveries keyed by post ID, with their DB claim and reply IDs being sent. */
   private inFlightDeliveries = new Map<string, { claim: string; replyIds: Set<string> }>();
-  /** Posts with an answer about to be delivered. */
+  /** Posts with an answer about to be delivered to a pane or webhook. What goes to T3 is in the database. */
   private deliveries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** What is being sent to T3 this moment, by post, with its thread. */
+  private sending = new Map<string, string>();
+  /** What T3 last said about the runs it has, and when to ask again. */
+  private asked = new Map<string, { outcome: Outcome; again: number }>();
+  /** Posts whose machine didn't take the last try, rather than its T3 refusing it. */
+  private unreached = new Set<string>();
+  private pumpTimer: ReturnType<typeof setTimeout> | undefined;
   private failedDeliveries = new Set<string>();
   /** What a browser is sending to T3, by the key it gave each tap. What got there is in the database. */
   private sendingToT3 = new Map<string, T3Send & { result: ReturnType<BoardHub["runT3Action"]> }>();
-  /** Handoffs whose agent couldn't be reached, tried again when its machine checks in. */
-  private unwoken = new Map<string, WakeJob>();
   /** Scoped boards by name, to tell what an agent on one of them can see. */
   private scopes = new Map<string, ScopeContext>();
   /** Failed T3 run timestamps already checked for delivery reopening (`postId:updatedAt`). */
@@ -172,6 +191,8 @@ export class BoardHub {
   /** Calls waiting on a post's answer right now. */
   private waiters = new Map<string, number>();
   private deliveryGraceMs: number;
+  private deliveryGaps: number[];
+  private canSteer: boolean;
   private approvalCooldownMs: number;
   private humanActiveWindowMinutes: number;
   private hasGracedStop = false;
@@ -198,6 +219,8 @@ export class BoardHub {
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
+    this.deliveryGaps = opts.deliveryGaps ?? GAPS;
+    this.canSteer = opts.canSteer ?? CAN_STEER;
     this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
     this.humanActiveWindowMinutes = opts.humanActiveWindowMinutes ?? DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES;
     // Questions expire and graced interactive stops mature with nobody posting
@@ -205,6 +228,12 @@ export class BoardHub {
       if (this.db.tick() || this.hasGracedStop) this.broadcastStateAndAlerts();
     }, 20_000);
     this.ticker.unref?.();
+    // Go on with what the last process left. What it was sending just then may not have got there
+    const left = this.db.listDeliveries();
+    for (const d of left) {
+      if (d.nextAt === null && d.runs.length === 0 && !d.gaveUpAt) this.db.saveDelivery({ ...d, nextAt: Date.now() });
+    }
+    if (left.length > 0) this.pumpTimer = setTimeout(() => this.pump(), this.deliveryGraceMs);
   }
 
   private ticker: ReturnType<typeof setInterval>;
@@ -563,7 +592,7 @@ export class BoardHub {
       stream,
       undelivered,
       nodes,
-      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: { agentsWake: this.agentsWake() } }),
+      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: this.settings() }),
     };
   }
 
@@ -579,15 +608,20 @@ export class BoardHub {
 
   /** Posts as the board shows them, with whether your answer is still on its way and can be sent again. */
   private asStream(posts: Post[], nodes: StoredT3Node[]): Post[] {
-    return posts.map(this.destinations(nodes)).map((p) =>
-      p.pickup === "waiting" && !p.nudgedAt
-        ? {
-            ...p,
-            canNudge: this.replyDeliveryTarget(p, nodes) !== null,
-            deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
-          }
-        : p
-    );
+    const deliveries = new Map(this.db.listDeliveries().map((d) => [d.postId, d]));
+    return posts.map(this.destinations(nodes)).map((p) => {
+      if (p.pickup !== "waiting" || p.nudgedAt) return p;
+      const d = deliveries.get(p.id);
+      const delivering = this.sending.has(p.id) || Boolean(d?.runs.some((r) => r.runId));
+      return {
+        ...p,
+        canNudge: this.replyDeliveryTarget(p, nodes) !== null,
+        deliveryFailed: this.failedDeliveries.has(p.id) || Boolean(d && (d.fails > 0 || d.gaveUpAt)) || undefined,
+        delivering: delivering || undefined,
+        retryAt: !delivering && d?.fails && d.nextAt !== null ? new Date(d.nextAt).toISOString() : undefined,
+        gaveUp: Boolean(d?.gaveUpAt) || undefined,
+      };
+    });
   }
 
   /** Every post there is, or those with all the words of `q` in them: the state has only the newest. */
@@ -884,6 +918,23 @@ export class BoardHub {
     this.broadcastStateAndAlerts();
   }
 
+  /** Whether what the human writes goes into the turn a busy agent is on, or waits for it to end. */
+  whenBusy(): "wait" | "now" {
+    return this.canSteer && this.db.getSetting(WHEN_BUSY) === "now" ? "now" : "wait";
+  }
+
+  /** Returns false when this board can't put anything into a running turn. */
+  setWhenBusy(when: "wait" | "now"): boolean {
+    if (!this.canSteer) return false;
+    this.db.setSetting(WHEN_BUSY, when);
+    this.broadcastStateAndAlerts();
+    return true;
+  }
+
+  settings(): BoardSettings {
+    return { agentsWake: this.agentsWake(), ...(this.canSteer && { whenBusy: this.whenBusy() }) };
+  }
+
   /** Tells the agent a post is for about it. Returns what to tell the one who left it. */
   private wakeRecipient(post: Post, ctx: PostContext, repeats: boolean): string | null {
     if (!post.to || post.to.toLowerCase() === post.agent.toLowerCase()) return null;
@@ -920,39 +971,9 @@ export class BoardHub {
     if (found.route.kind === "t3") {
       const { host, threadId } = found.route;
       const message = handoffText(post, { byHuman, boardUrl: found.boardUrl });
-      const send = async () => {
-        const res = await this.runT3Action({ action: "send", host, threadId, message }, ctx.scope).catch(() => null);
-        return res?.ok === true;
-      };
-      void this.wake(post.id, { host, byHuman, tries: 0, send });
+      this.deliver({ postId: post.id, host, threadId, message, byHuman });
     }
     return wakeNote(post, found.route);
-  }
-
-  private async wake(postId: string, job: WakeJob): Promise<void> {
-    this.unwoken.delete(postId);
-    if (!job.byHuman && !this.agentsWake()) return;
-    const post = this.db.getPost(postId);
-    // Closed, taken or replaced since: nothing left to wake anyone for
-    if (!post || post.resolvedAt || post.handoff?.status === "taken") return;
-    const sent = await job.send();
-    if (this.stopped) return;
-    if (sent) {
-      this.db.markWoken(postId);
-      this.broadcastStateAndAlerts();
-    } else if (job.tries + 1 < WAKE_TRIES) {
-      this.unwoken.set(postId, { ...job, tries: job.tries + 1 });
-    }
-  }
-
-  /** The machine is there again: tell its agents what came in for them meanwhile. */
-  private wakeAgentsOn(host: string): void {
-    for (const [postId, job] of this.unwoken) {
-      if (job.host !== host) continue;
-      const post = this.db.getPost(postId);
-      if (!post || Date.now() - Date.parse(post.createdAt) > WAKE_WITHIN_MS) this.unwoken.delete(postId);
-      else void this.wake(postId, job);
-    }
   }
 
   /** The T3 thread the agent a post is for works in, or why it can't be told. Never a guess. */
@@ -1005,6 +1026,9 @@ export class BoardHub {
   /** Records that an agent has seen the results left for it. */
   sawResults(postIds: string[]): void {
     this.db.markResultsSeen(postIds);
+    for (const d of this.db.listDeliveries()) {
+      if (postIds.includes(d.postId) && !this.sending.has(d.postId)) this.forget(d);
+    }
   }
 
   /** What a post asks for, when it is something the human may always say yes to. */
@@ -1159,7 +1183,9 @@ export class BoardHub {
   /** Records that the asker has seen these answers. */
   pickedUp(postIds: string[]): void {
     const unshown = postIds.flatMap((id) => [...this.inFlightReplyIds(id)]);
-    if (this.db.markPickedUp(postIds, unshown)) this.broadcastStateAndAlerts();
+    if (!this.db.markPickedUp(postIds, unshown)) return;
+    this.pump();
+    this.broadcastStateAndAlerts();
   }
 
   /** The machine whose T3 can be told about this answer. */
@@ -1205,7 +1231,8 @@ export class BoardHub {
   /** An agent that is waiting on the question gets the answer first, so it isn't told twice. */
   private scheduleDelivery(post: Post): void {
     if (post.pickup !== "waiting") return;
-    if (!this.replyDeliveryTarget(post, this.db.listT3Nodes())) {
+    const target = this.replyDeliveryTarget(post, this.db.listT3Nodes());
+    if (!target) {
       // Show Nudge as soon as the watcher reconnects. Never replay old terminal input automatically.
       if (post.rexBlock) this.failedDeliveries.add(post.id);
       return;
@@ -1213,6 +1240,12 @@ export class BoardHub {
     clearTimeout(this.deliveries.get(post.id));
     // Between two waits, an agent may take a while to ask again
     const polling = Date.now() - (this.lastWaited.get(post.id) ?? 0) < 60_000;
+    const grace = this.deliveryGraceMs * (polling ? 5 : 1);
+    if (target.kind === "t3") {
+      const { host, threadId } = target;
+      this.deliver({ postId: post.id, host, threadId, message: null, byHuman: true }, grace);
+      return;
+    }
     const run = async () => {
       if (this.inFlightDeliveries.has(post.id)) {
         this.deliveries.set(post.id, setTimeout(run, this.deliveryGraceMs));
@@ -1225,17 +1258,277 @@ export class BoardHub {
       this.failedDeliveries.add(post.id);
       this.broadcastStateAndAlerts();
     };
-    this.deliveries.set(post.id, setTimeout(run, this.deliveryGraceMs * (polling ? 5 : 1)));
+    this.deliveries.set(post.id, setTimeout(run, grace));
+  }
+
+  /** Puts an answer or a handoff on its way to a T3 thread, where it is sent until its agent has it. */
+  private deliver(d: Pick<Delivery, "postId" | "host" | "threadId" | "message" | "byHuman">, wait = 0): void {
+    const runs = this.db.getDelivery(d.postId)?.runs ?? [];
+    this.db.saveDelivery({ ...d, fails: 0, nextAt: Date.now() + wait, runs, gaveUpAt: null });
+    this.pump();
+  }
+
+  /** Sends what is due, asks after what T3 has, and drops what is over. Then waits for the next of those. */
+  private pump(): void {
+    clearTimeout(this.pumpTimer);
+    if (this.stopped) return;
+    const now = Date.now();
+    const rows = this.db.listDeliveries().filter((d) => {
+      // T3 that can't say how a run went has had its time to show the thread as failed
+      const runs = d.runs.filter((r) => r.runId || now - Date.parse(r.sentAt) < FAILS_WITHIN_MS);
+      if (runs.length < d.runs.length) this.db.saveDelivery(Object.assign(d, { runs }));
+      return this.sending.has(d.postId) || !this.isOver(d);
+    });
+    if (rows.length === 0) return;
+
+    const unsure = new Set(this.sending.values());
+    for (const d of rows) {
+      for (const run of d.runs) {
+        if (!run.runId) continue;
+        const last = this.asked.get(run.runId);
+        if (!last || last.outcome === "early") unsure.add(d.threadId);
+        if (!last || last.again <= now) void this.askAfter(d, run);
+      }
+    }
+    // One that can go into a running turn needn't wait for it to end
+    const busy = this.whenBusy() === "now" ? new Set<string>() : this.busyThreads();
+    for (const d of nextUp(rows.filter((d) => !this.sending.has(d.postId)), now, unsure, busy)) void this.send(d);
+
+    // Whatever is held back is looked at again when something changes, and now and then in case nothing says so
+    const later = now + this.deliveryGraceMs * 4;
+    const next = Math.min(
+      ...rows.flatMap((d) => [
+        ...(d.nextAt === null ? [] : [d.nextAt > now ? d.nextAt : later]),
+        ...(d.gaveUpAt ? [Date.parse(d.gaveUpAt) + GAVE_UP_SHOWN_MS] : []),
+        ...d.runs.map((r) => (r.runId ? (this.asked.get(r.runId)?.again ?? later) : Date.parse(r.sentAt) + FAILS_WITHIN_MS)),
+      ])
+    );
+    const wait = Math.min(Math.max(next - now + 2, this.deliveryGraceMs / 2), 10 * 60_000);
+    this.pumpTimer = setTimeout(() => this.pump(), wait);
+  }
+
+  /** Threads on a turn right now. One that waits on the human there isn't getting anywhere, so it doesn't count. */
+  private busyThreads(): Set<string> {
+    const since = Date.now() - this.nodeOnlineTtlSeconds * 1000;
+    return new Set(
+      this.db
+        .listT3Nodes()
+        .filter((n) => Date.parse(n.syncedAt) >= since)
+        .flatMap((n) => n.payload.threads.filter((t) => t.runStatus !== "waiting" && ACTIVE_RUN_STATUSES.has(t.runStatus)))
+        .map((t) => t.id)
+    );
+  }
+
+  /** Drops a delivery whose agent has it, or no longer needs it. */
+  private isOver(d: Delivery): boolean {
+    const now = Date.now();
+    const post = this.db.getPost(d.postId);
+    const by = post?.resolvedBy?.toLowerCase();
+    let had = false;
+    let over = !post || (d.gaveUpAt !== null && now - Date.parse(d.gaveUpAt) > GAVE_UP_SHOWN_MS);
+    if (post && d.message === null) {
+      had = post.pickup !== "waiting";
+      over ||= by === post.agent.toLowerCase() || by === "expired" || by?.startsWith("replaced by ") === true;
+    } else if (post) {
+      had = Boolean(post.handoff?.wokenAt) || (d.nextAt === null && !d.runs.some((r) => r.runId));
+      over ||= Boolean(post.resolvedAt) || post.handoff?.status === "taken" || d.gaveUpAt !== null;
+      over ||= !d.byHuman && !this.agentsWake();
+    }
+    if (!over && (!had || d.runs.some((r) => !r.runId))) return false;
+    if (d.fails > 0 && !d.gaveUpAt) this.log(d, had ? "has arrived" : "is no longer needed");
+    this.forget(d);
+    return true;
+  }
+
+  private forget(d: Delivery): void {
+    for (const run of d.runs) {
+      this.asked.delete(run.runId);
+      if (run.claim) this.db.releaseDeliveryClaim(d.postId, run.claim);
+    }
+    this.unreached.delete(d.postId);
+    this.db.dropDelivery(d.postId);
+  }
+
+  /** For the log of the board's own machine: never what was asked or answered. */
+  private log(d: Delivery, what: string): void {
+    console.log(`${d.message === null ? "Answer" : "Handoff"} to post:${d.postId} for T3 thread ${d.threadId} ${what}.`);
+  }
+
+  private async send(d: Delivery): Promise<void> {
+    const post = this.db.getPost(d.postId)!;
+    if (d.message !== null) {
+      await this.sendToT3(d, d.message, [], null, post.scope ? this.scopes.get(post.scope) : undefined);
+      if (this.stopped) return;
+      this.pump();
+      this.broadcastStateAndAlerts();
+      return;
+    }
+    if (post.pickup !== "waiting") return this.db.saveDelivery({ ...d, nextAt: null });
+    const target = this.replyDeliveryTarget(post, this.db.listT3Nodes());
+    if (target && target.kind !== "t3") {
+      this.forget(d);
+      this.scheduleDelivery(post);
+      return;
+    }
+    await this.nudge(d.postId).catch(() => null);
+    const row = this.stopped ? null : this.db.getDelivery(d.postId);
+    // It didn't get as far as T3
+    if (row && row.nextAt === d.nextAt && !this.sending.has(d.postId)) {
+      this.refused({ ...row, nextAt: null }, "could not be sent");
+      this.pump();
+      this.broadcastStateAndAlerts();
+    }
+  }
+
+  /**
+   * T3 taking a message isn't its agent having it: the run it starts can be refused straight away.
+   * So it counts once that run turns out to be a real one. T3 that doesn't name the run is taken at
+   * its word, unless the thread shows as failed soon after.
+   */
+  private async sendToT3(
+    d: Delivery,
+    message: string,
+    replyIds: string[],
+    claim: string | null,
+    scope?: ScopeContext
+  ): Promise<{ ok: boolean; error?: string }> {
+    const sentAt = new Date().toISOString();
+    this.sending.set(d.postId, d.threadId);
+    this.db.saveDelivery({ ...d, nextAt: null, gaveUpAt: null });
+    // It already failed before this, so that says nothing about it
+    for (const { payload } of this.db.listT3Nodes()) {
+      for (const t of payload.threads) if (t.id === d.threadId && t.runStatus === "failed") this.noteFailure(t);
+    }
+    const mode = d.byHuman && this.whenBusy() === "now" ? { mode: "steer" as const } : {};
+    const res = await this.runT3Action({ action: "send", host: d.host, threadId: d.threadId, message, ...mode }, scope)
+      .catch((err) => ({ ok: false, error: String(err), output: undefined }))
+      .finally(() => this.sending.delete(d.postId));
+    if (this.stopped) return { ok: false, error: "Board stopped." };
+
+    // A second answer may have come in meanwhile, with a time of its own
+    const row = this.db.getDelivery(d.postId);
+    if (row && !res.ok) {
+      this.unreached.add(d.postId);
+      if (claim) this.db.releaseDeliveryClaim(d.postId, claim);
+      this.refused(row, "could not be sent");
+    } else if (row) {
+      this.unreached.delete(d.postId);
+      const { read = false, ...started } = startedRun(res.output) ?? { runId: "", messageId: null, steered: false };
+      const run: SentRun = { ...started, replyIds, sentAt, claim };
+      if (d.fails > 0) this.log(d, "was sent again");
+      this.db.saveDelivery({ ...row, runs: [...row.runs, run] });
+      if (!run.runId || read) this.landed(d.postId, run, read);
+    }
+    return res;
+  }
+
+  /** Asks T3 how a run it started is doing. */
+  private async askAfter(d: Delivery, run: SentRun): Promise<void> {
+    const { runId, messageId } = run;
+    const last = this.asked.get(runId)?.outcome ?? "early";
+    this.asked.set(runId, { outcome: last, again: Infinity });
+    const res = await this.runT3Action({
+      action: "run",
+      host: d.host,
+      threadId: d.threadId,
+      runId,
+      messageId: messageId ?? undefined,
+    }).catch(() => null);
+    if (this.stopped) return;
+    const row = this.db.getDelivery(d.postId);
+    // Its agent got it some other way meanwhile
+    if (!row?.runs.some((r) => r.runId === runId)) return void this.asked.delete(runId);
+
+    const now = Date.now();
+    const age = now - Date.parse(run.sentAt);
+    const state = res?.ok ? (res.output as T3Run | null | undefined) : null;
+    // T3 may take a moment to write a run down. A machine with an older Bodo doesn't know the question
+    const cantSay = res?.ok ? !state && age > this.deliveryGraceMs * 4 : /^Unknown T3 action/.test(res?.error ?? "");
+    const outcome = state ? outcomeOf(state, run.steered) : res?.ok ? "early" : "going";
+    const others = { ...row, runs: row.runs.filter((r) => r.runId !== runId) };
+    if (cantSay) {
+      this.db.saveDelivery({ ...others, runs: [...others.runs, { ...run, runId: "" }] });
+      this.landed(d.postId, { ...run, runId: "" }, false);
+    } else if (outcome === "had") {
+      this.landed(d.postId, run, true);
+    } else if (outcome === "refused" || outcome === "dropped" || (!state && nextTry(0, now, Date.parse(run.sentAt)) === null)) {
+      if (run.claim) this.db.releaseDeliveryClaim(d.postId, run.claim);
+      if (outcome === "refused") this.refused(others, "was refused");
+      else this.gaveUp(others);
+    } else {
+      this.asked.set(runId, { outcome, again: now + this.deliveryGraceMs * (outcome === "early" ? 0.5 : 4) });
+      if (outcome === last) return this.pump();
+    }
+    if (!this.db.getDelivery(d.postId)?.runs.some((r) => r.runId === runId)) this.asked.delete(runId);
+    this.pump();
+    this.broadcastStateAndAlerts();
+  }
+
+  /** The agent has what was in this run, or T3 can't say more than that it was sent. */
+  private landed(postId: string, run: SentRun, had: boolean): void {
+    const row = this.db.getDelivery(postId)!;
+    if (row.message === null) {
+      // Never the same moment, which would read as not knowing
+      const hadAt = had ? new Date(Math.max(Date.now(), Date.parse(run.sentAt) + 1)).toISOString() : run.sentAt;
+      this.db.markNudged(postId, run.replyIds, run.claim ?? undefined, run.sentAt, hadAt);
+    } else this.db.markWoken(postId);
+    if (!had) return;
+    this.db.saveDelivery({ ...row, runs: row.runs.filter((r) => r.runId !== run.runId) });
+    this.hurry((d) => d.threadId === row.threadId);
+  }
+
+  /** Has what was refused go now rather than wait for its time. */
+  private hurry(which: (d: Delivery) => boolean): void {
+    const now = Date.now();
+    for (const d of this.db.listDeliveries()) {
+      if (d.fails > 0 && d.nextAt !== null && d.nextAt > now && which(d)) this.db.saveDelivery({ ...d, nextAt: now });
+    }
+  }
+
+  /** It didn't get to its agent. `d` is without the run it was in. */
+  private refused(d: Delivery, why: string): void {
+    const now = Date.now();
+    const post = this.db.getPost(d.postId);
+    if (!post) return;
+    const since = Date.parse((d.message === null && post.replies.findLast(byHuman)?.createdAt) || post.createdAt);
+    const at = nextTry(d.fails + 1, now, since, this.deliveryGaps);
+    // A later answer goes when it was going to, and takes this one along
+    if (at === null && d.nextAt === null) return this.gaveUp({ ...d, fails: d.fails + 1 });
+    this.db.saveDelivery({ ...d, fails: d.fails + 1, nextAt: d.nextAt ?? at });
+    this.log(d, `${why}. Trying again in ${Math.max(0, Math.round(((d.nextAt ?? at!) - now) / 1000))} s`);
+    // The thread would refuse these too
+    for (const o of this.db.listDeliveries()) {
+      if (o.postId === d.postId || o.threadId !== d.threadId || o.nextAt === null || at === null || o.nextAt >= at) continue;
+      this.db.saveDelivery({ ...o, fails: Math.max(o.fails, 1), nextAt: at });
+    }
+  }
+
+  private gaveUp(d: Delivery): void {
+    this.log(d, "was given up");
+    this.db.saveDelivery({ ...d, nextAt: null, gaveUpAt: new Date().toISOString() });
+  }
+
+  /** This failure of a thread says nothing about what is sent from here on. */
+  private noteFailure(t: T3Thread): void {
+    this.handledFailedDeliveries.add(`${t.id}:${t.updatedAt}`);
+    if (this.handledFailedDeliveries.size > 500) {
+      const first = this.handledFailedDeliveries.values().next().value;
+      if (first) this.handledFailedDeliveries.delete(first);
+    }
   }
 
   /** Sends everything the human wrote that the agent hasn't had to the destination that asked. */
   async nudge(postId: string): Promise<{ ok: boolean; status: number; error?: string }> {
     const post = this.db.getPost(postId);
     if (!post) return { ok: false, status: 404, error: "Post not found" };
-    const unhad = this.db.listUnhad(postId);
-    if (post.pickup !== "waiting" || unhad.length === 0) {
+    const missing = this.db.listUnhad(postId);
+    if (post.pickup !== "waiting" || missing.length === 0) {
       return { ok: false, status: 409, error: "Its agent already has this answer." };
     }
+    const delivery = this.db.getDelivery(postId);
+    const going = new Set(delivery?.runs.flatMap((r) => r.replyIds));
+    const unhad = missing.filter((r) => !going.has(r.id));
+    if (unhad.length === 0) return { ok: false, status: 409, error: "T3 has it, and its agent gets it next." };
     if (post.nudgedAt) return { ok: false, status: 409, error: "Already sent." };
     if (this.inFlightDeliveries.has(postId)) return { ok: false, status: 409, error: "Already sending." };
     const target = this.replyDeliveryTarget(post, this.db.listT3Nodes());
@@ -1253,6 +1546,7 @@ export class BoardHub {
       replyIds: new Set(unhad.map((r) => r.id)),
     });
     const words = replyWords(post);
+    const newest = post.replies.findLast(byHuman)!;
     const formattedMessage = [
       `[Bodo reply to post:${post.id}] ${
         latest.author === ALWAYS_AUTHOR
@@ -1263,6 +1557,8 @@ export class BoardHub {
       ...unhad.map((r) => `${words.reply}: ${r.message}`),
       // Who and when make it a record the agent can act on
       `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
+      // One that had to be sent again can come in after what replaced it
+      ...(newest.id === latest.id ? [] : [`They have since written ${quote(newest.message)}, which counts over this.`]),
       ...taskStatus(post),
       "If you already have this answer, there is nothing more to do.",
     ].join("\n\n");
@@ -1272,13 +1568,12 @@ export class BoardHub {
         const ok = await this.rex.deliver(post, { postId, replyId: latest.id, claim, text: formattedMessage });
         if (!ok) return { ok: false, status: 502, error: "Rex did not confirm submission." };
       } else if (target.kind === "t3") {
-        const res = await this.runT3Action({
-          action: "send",
-          host: target.host,
-          threadId: target.threadId,
-          message: formattedMessage,
-        });
-        if (!res.ok) return { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
+        const { host, threadId } = target;
+        const d = delivery ?? { postId, message: null, byHuman: true, fails: 0, nextAt: null, runs: [], gaveUpAt: null };
+        // It says itself what became of the answer, and lets go of it
+        delivered = true;
+        const res = await this.sendToT3({ ...d, host, threadId }, formattedMessage, unhad.map((r) => r.id), claim);
+        return res.ok ? { ok: true, status: 200 } : { ok: false, status: 502, error: res.error ?? "Could not reach T3." };
       } else {
         const res = await sendWebhook({
           url: target.url,
@@ -1313,6 +1608,10 @@ export class BoardHub {
       if (this.inFlightDeliveries.get(postId)?.claim === claim) {
         this.inFlightDeliveries.delete(postId);
       }
+      if (target.kind === "t3" && !this.stopped) {
+        this.pump();
+        this.broadcastStateAndAlerts();
+      }
     }
   }
 
@@ -1322,7 +1621,7 @@ export class BoardHub {
     clearInterval(this.ticker);
     for (const timer of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
-    this.unwoken.clear();
+    clearTimeout(this.pumpTimer);
   }
 
   syncT3Node(payload: T3NodeSyncPayload): void {
@@ -1334,22 +1633,16 @@ export class BoardHub {
       const running = ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0;
       (running ? live : stopped).push(t.id);
       if (t.runStatus === "failed") {
-        const key = `${t.id}:${t.updatedAt}`;
-        if (!this.handledFailedDeliveries.has(key)) {
-          const reopened = this.db.reopenFailedDelivery(t.id, t.updatedAt);
-          if (reopened.length > 0) {
-            this.handledFailedDeliveries.add(key);
-            if (this.handledFailedDeliveries.size > 500) {
-              const first = this.handledFailedDeliveries.values().next().value;
-              if (first) this.handledFailedDeliveries.delete(first);
-            }
-            for (const postId of reopened) this.failedDeliveries.add(postId);
-          }
-        }
+        this.reopenFailed(payload.host, t);
+      } else if (!running && prev?.payload.threads.some((was) => was.id === t.id && was.runStatus !== t.runStatus)) {
+        // It finished something, so it may take a message again
+        this.hurry((d) => d.threadId === t.id);
       }
     }
     this.db.syncThreadPresence(payload.host, live, stopped);
-    this.wakeAgentsOn(payload.host);
+    const wasAway = !prev || Date.now() - Date.parse(prev.syncedAt) > this.nodeOnlineTtlSeconds * 1000;
+    this.hurry((d) => d.host === payload.host && this.unreached.has(d.postId) && (wasAway || d.fails < CHECK_IN_TRIES));
+    this.pump();
     const activeCount = payload.threads.filter(
       (t) =>
         !t.isSubagent &&
@@ -1380,6 +1673,25 @@ export class BoardHub {
     this.broadcastStateAndAlerts();
   }
 
+  /** What went to a thread just before it failed didn't arrive, though T3 couldn't say so itself. */
+  private reopenFailed(host: string, t: T3Thread): void {
+    if (this.handledFailedDeliveries.has(`${t.id}:${t.updatedAt}`)) return;
+    const reopened = new Set(this.db.reopenFailedDelivery(t.id, t.updatedAt));
+    for (const d of this.db.listDeliveries()) {
+      if (d.threadId !== t.id || d.message === null) continue;
+      if (d.runs.some((r) => !r.runId && failedAfter(r.sentAt, t.updatedAt))) reopened.add(d.postId);
+    }
+    if (reopened.size === 0) return;
+    this.noteFailure(t);
+    for (const postId of reopened) {
+      const d = this.db.getDelivery(postId) ?? {
+        postId, host, threadId: t.id, message: null, byHuman: true, fails: 0, nextAt: null, runs: [], gaveUpAt: null,
+      };
+      if (d.message !== null) this.db.unmarkWoken(postId);
+      this.refused({ ...d, runs: d.runs.filter((r) => r.runId) }, "was refused");
+    }
+  }
+
   /**
    * The same action from the same tap only happens once. A phone that locks while an answer is on
    * its way never hears back, and sends it again. With `seen`, it only happens while T3 still waits
@@ -1393,7 +1705,8 @@ export class BoardHub {
     if (error) return Promise.resolve({ ok: false, status: 409, error });
     const choice = (req.value as { choice?: unknown } | undefined)?.choice;
     const send: T3Send = { key, card: seen?.card ?? null, message: req.message ?? String(choice ?? "") };
-    const result = this.runT3Action(req)
+    const mode = req.action === "send" && this.whenBusy() === "now" ? { mode: "steer" as const } : {};
+    const result = this.runT3Action({ ...req, ...mode })
       .then((res) => {
         // One that failed can be tried again
         if (res.ok) this.db.recordT3Send(send);
@@ -1455,7 +1768,7 @@ export class BoardHub {
 
     if (targetHost === this.hubHost) {
       const result = await executeLocalT3Action(req);
-      if (result.ok) {
+      if (result.ok && req.action !== "run") {
         if (this.localT3Refresh) {
           await this.localT3Refresh().catch(() => {});
         }
@@ -1481,10 +1794,11 @@ export class BoardHub {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(req),
-        signal: AbortSignal.timeout(30_000),
+        // Longer than the other side gives it, so a slow send isn't taken for a failed one
+        signal: AbortSignal.timeout(req.action === "send" ? 75_000 : 30_000),
       });
       const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
-      if (json.ok) {
+      if (json.ok && req.action !== "run") {
         this.broadcastStateAndAlerts();
       }
       return json;

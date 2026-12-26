@@ -19,6 +19,7 @@ import type {
   T3NodeSyncPayload,
   WorkState,
 } from "../shared/types";
+import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
@@ -265,6 +266,19 @@ export class BoardDb {
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+
+      -- What is on its way to a T3 thread
+      CREATE TABLE IF NOT EXISTS deliveries (
+        post_id TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        host TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        message TEXT,
+        by_human INTEGER NOT NULL,
+        fails INTEGER NOT NULL,
+        next_at INTEGER,
+        runs_json TEXT NOT NULL,
+        gave_up_at TEXT
       );
 
       CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -877,30 +891,78 @@ export class BoardDb {
     return changes > 0;
   }
 
-  /** Clears stale in-flight delivery claims left behind by a previous process. */
+  /** Clears stale in-flight delivery claims left behind by a previous process. What T3 has keeps its own. */
   clearDeliveryClaims(): void {
-    this.db.query(`UPDATE posts SET delivery_claim = NULL WHERE delivery_claim IS NOT NULL`).run();
+    this.db
+      .query(
+        `UPDATE posts SET delivery_claim = NULL
+         WHERE delivery_claim IS NOT NULL
+           AND id NOT IN (SELECT post_id FROM deliveries WHERE runs_json <> '[]')`
+      )
+      .run();
+  }
+
+  listDeliveries(): Delivery[] {
+    const rows = this.db.query(`SELECT * FROM deliveries ORDER BY next_at, rowid`).all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      postId: String(r.post_id),
+      host: String(r.host),
+      threadId: String(r.thread_id),
+      message: r.message === null ? null : String(r.message),
+      byHuman: r.by_human === 1,
+      fails: Number(r.fails),
+      nextAt: r.next_at === null ? null : Number(r.next_at),
+      runs: JSON.parse(String(r.runs_json)),
+      gaveUpAt: r.gave_up_at === null ? null : String(r.gave_up_at),
+    }));
+  }
+
+  getDelivery(postId: string): Delivery | null {
+    return this.listDeliveries().find((d) => d.postId === postId) ?? null;
+  }
+
+  saveDelivery(d: Delivery): void {
+    this.db
+      .query(
+        `INSERT INTO deliveries (post_id, host, thread_id, message, by_human, fails, next_at, runs_json, gave_up_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(post_id) DO UPDATE SET
+           host = excluded.host, thread_id = excluded.thread_id, message = excluded.message,
+           by_human = excluded.by_human, fails = excluded.fails, next_at = excluded.next_at,
+           runs_json = excluded.runs_json, gave_up_at = excluded.gave_up_at`
+      )
+      .run(d.postId, d.host, d.threadId, d.message, d.byHuman ? 1 : 0, d.fails, d.nextAt, JSON.stringify(d.runs), d.gaveUpAt);
+  }
+
+  dropDelivery(postId: string): void {
+    this.db.query(`DELETE FROM deliveries WHERE post_id = ?1`).run(postId);
   }
 
   /**
    * The destination accepted these replies, so the agent's next read or post won't show them again.
-   * The post counts as picked up unless the human has since said something else.
+   * The post counts as picked up unless the human has since said something else. `hadAt` is when the
+   * agent turned out to have them. Without it nobody knows more than that they were sent.
    */
-  markNudged(postId: string, replyIds: string[], claim?: string): void {
-    const now = new Date().toISOString();
+  markNudged(
+    postId: string,
+    replyIds: string[],
+    claim?: string,
+    sentAt = new Date().toISOString(),
+    hadAt = sentAt
+  ): void {
     this.db
       .query(
         `UPDATE replies SET had_at = ?1
          WHERE post_id = ?2 AND id IN (SELECT value FROM json_each(?3))`
       )
-      .run(now, postId, JSON.stringify(replyIds));
+      .run(hadAt, postId, JSON.stringify(replyIds));
     if (claim) this.releaseDeliveryClaim(postId, claim);
     this.db
       .query(
-        `UPDATE posts SET nudged_at = ?1, picked_up_at = coalesce(picked_up_at, ?1)
+        `UPDATE posts SET nudged_at = ?1, picked_up_at = coalesce(picked_up_at, ?3)
          WHERE id = ?2 AND NOT ${HAS_UNHAD}`
       )
-      .run(now, postId);
+      .run(sentAt, postId, hadAt);
   }
 
   /**
@@ -909,9 +971,7 @@ export class BoardDb {
    * when `picked_up_at` came from that nudge itself) so the UI can flag it for retry
    * and the agent's next `bodo_read` / `bodo_post` hands the answer over again.
    */
-  reopenFailedDelivery(threadId: string, failedAt: string, windowMs = 120_000): string[] {
-    const failedMs = Date.parse(failedAt);
-    if (!Number.isFinite(failedMs)) return [];
+  reopenFailedDelivery(threadId: string, failedAt: string, windowMs?: number): string[] {
     const rows = this.db
       .query(
         `SELECT id, nudged_at
@@ -925,11 +985,7 @@ export class BoardDb {
 
     const reopened: string[] = [];
     for (const row of rows) {
-      const nudgedMs = Date.parse(row.nudged_at);
-      if (!Number.isFinite(nudgedMs)) continue;
-      // Allow up to 15s clock skew when the remote T3 host clock trails the hub slightly
-      const delta = failedMs - nudgedMs;
-      if (delta >= -15_000 && delta <= windowMs) {
+      if (failedAfter(row.nudged_at, failedAt, windowMs)) {
         const { changes } = this.db
           .query(
             `UPDATE posts
@@ -1119,11 +1175,21 @@ export class BoardDb {
   markWoken(postId: string): void {
     const now = new Date().toISOString();
     this.db.query(`UPDATE posts SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
-    this.markResultsSeen([postId]);
+    this.markResultsSeen([postId], now);
+  }
+
+  /** It wasn't told after all: the run that was to tell it failed. */
+  unmarkWoken(postId: string): void {
+    this.db
+      .query(
+        `UPDATE posts SET woken_at = NULL, taken_at = CASE WHEN taken_at = woken_at THEN NULL ELSE taken_at END
+         WHERE id = ?1`
+      )
+      .run(postId);
   }
 
   /** Records that the agent a finished update was for has seen it. */
-  markResultsSeen(postIds: string[]): void {
+  markResultsSeen(postIds: string[], at = new Date().toISOString()): void {
     if (postIds.length === 0) return;
     this.db
       .query(
@@ -1131,7 +1197,7 @@ export class BoardDb {
          WHERE id IN (SELECT value FROM json_each(?2))
            AND state = 'done' AND to_target IS NOT NULL AND taken_at IS NULL`
       )
-      .run(new Date().toISOString(), JSON.stringify(postIds));
+      .run(at, JSON.stringify(postIds));
   }
 
   /** T3 threads an agent has posted from since `since`, the latest first. */
@@ -1188,14 +1254,15 @@ export class BoardDb {
     return row.n;
   }
 
-  /** Whether a post with this key would replace a handoff still waiting for the same agent. */
+  /** Whether a post with this key would replace a handoff still waiting for the same agent, that it has had. */
   hasWaitingHandoff(from: string, to: string, replaceKey: string): boolean {
     return Boolean(
       this.db
         .query(
           `SELECT 1 FROM posts
            WHERE lower(agent) = lower(?1) AND lower(to_target) = lower(?2) AND replace_key = ?3
-             AND ${IS_HANDOFF} AND resolved_at IS NULL AND taken_at IS NULL LIMIT 1`
+             AND ${IS_HANDOFF} AND resolved_at IS NULL AND taken_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.post_id = posts.id AND d.fails > 0) LIMIT 1`
         )
         .get(from, to, replaceKey)
     );
@@ -1212,13 +1279,17 @@ export class BoardDb {
     return this.queryPosts(`state = 'todo' AND resolved_at IS NULL`, [], `created_at DESC, rowid DESC`, NO_LIMIT, policy);
   }
 
-  /** What the human wrote in the last day that its agent hasn't had. The browser shows it once it is overdue. */
+  /**
+   * What the human wrote in the last day that its agent hasn't had, and what the hub stopped trying
+   * to send. The browser shows it once it is overdue.
+   */
   listUndelivered(policy?: ScopePolicy): Post[] {
     return this.queryPosts(
       `${owesAnswer()} AND picked_up_at IS NULL AND nudged_at IS NULL AND ${HAS_UNHAD}
-       AND CASE state
+       AND (CASE state
          WHEN 'todo' THEN (SELECT max(r.created_at) FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))
-         ELSE resolved_at END > ?`,
+         ELSE resolved_at END > ?
+         OR id IN (SELECT post_id FROM deliveries WHERE gave_up_at IS NOT NULL))`,
       [daysAgo(1)],
       `created_at DESC, rowid DESC`,
       NO_LIMIT,
@@ -1718,11 +1789,18 @@ export class BoardDb {
             : "waiting",
       nudgedAt: row.nudged_at ? String(row.nudged_at) : null,
       scope: row.scope ? String(row.scope) : null,
-      handoff: handoffOf(row),
+      handoff: this.withWaking(String(row.id), handoffOf(row)),
       // From before this was kept, one with answers to pick from can only have been a question
       ...(isTask && (row.deferred_at || choices.length > 0) && { deferred: true }),
       replies,
     };
+  }
+
+  /** T3 may have a handoff in line for its agent, which is neither woken nor missed. */
+  private withWaking(postId: string, handoff: Handoff | null): Handoff | null {
+    if (handoff?.status !== "open" || handoff.wokenAt) return handoff;
+    const sent = this.db.query(`SELECT 1 FROM deliveries WHERE post_id = ?1 AND runs_json <> '[]'`).get(postId);
+    return sent ? { ...handoff, waking: true } : handoff;
   }
 
   /**
