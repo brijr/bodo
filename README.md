@@ -118,6 +118,22 @@ An agent hands work over by posting a note `to` another agent's name. Bodo wakes
 
 Only one agent can take a handoff. Bodo tells the sender when it couldn't wake anyone, and why. It never guesses: an agent is only woken in a T3 thread that is clearly its own, and names that several agents share, such as `claude` or `codex`, are never woken. So give each agent its own name. The message says it comes from another agent and isn't your permission for anything. To stop agents waking each other at all, turn that off in **Settings**: handoffs then wait until the agent next reads the board.
 
+### Telling a busy agent right away
+
+What you write to a busy T3 agent is the next thing it does once it finishes. To have it read that while it works, open **Settings → When an agent is busy**, pick **Tell it right away**, and tap **Allow** for each machine. T3 then opens its own approval page:
+
+1. Pick **Full access**. T3 suggests less, and with less Bodo can't reach agents that have full access themselves.
+2. If T3 asks for a sign-in code, make one in T3 under **Settings → Sharing & access** and paste it.
+3. Tap **Approve**. T3 sends you back to Bodo.
+
+**What this allows.** T3 has no smaller permission for this, so Bodo gets the control over T3 that you have: reading, starting, messaging and stopping threads, and changing settings. Bodo only uses it to move what you typed on the board into the turn that is running. Messages from agents, handoffs and **Always yes** answers still wait their turn.
+
+**What it never does.** It doesn't restart or stop an agent. Your message is put in line the usual way first, and then moved. When the agent can't read along, waits for an approval, or anything is unclear, it stays in line. So it can't arrive twice either.
+
+**Where it is kept.** Each machine keeps its own approval in `~/.bodo/t3-signin.json`, which only your user account can read. It never goes to the hub, another machine, the database or its backups. Anything that runs as you on that machine can read the file, as it can T3's own. Bodo has no login, so it tells you from an agent by whether a request comes from a browser, which an agent that sets out to could imitate.
+
+**Ending it.** T3 ends an approval after 30 days. **Settings** then says that it ran out, and answers wait until you allow it again. **Remove** ends it in T3 and deletes it here. You can also end it in T3 under **Settings → Sharing & access**. Machines on a scoped listener can't be allowed.
+
 ### Mirror T3 from other tailnet machines
 
 On any other machine running T3 Code:

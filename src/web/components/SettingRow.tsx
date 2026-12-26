@@ -72,14 +72,14 @@ export function SettingSwitch({ title, hint, checked, onChange, children }: Sett
   );
 }
 
-interface SettingChoiceProps<T extends string> extends Pick<SettingRowProps, "title" | "hint"> {
+interface SettingChoiceProps<T extends string> extends Pick<SettingRowProps, "title" | "hint" | "children"> {
   options: { id: T; label: string }[];
   value: T;
   onChange: (id: T) => void;
 }
 
 /** A setting with a few ways to go, too long to sit beside its title. */
-export function SettingChoice<T extends string>({ title, hint, options, value, onChange }: SettingChoiceProps<T>) {
+export function SettingChoice<T extends string>({ title, hint, options, value, onChange, children }: SettingChoiceProps<T>) {
   const name = useId();
   return (
     <SettingRow title={title} hint={<span role="status">{hint}</span>}>
@@ -99,6 +99,7 @@ export function SettingChoice<T extends string>({ title, hint, options, value, o
           </label>
         ))}
       </div>
+      {children}
     </SettingRow>
   );
 }

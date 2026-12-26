@@ -123,6 +123,11 @@ export async function changeSettings(settings: Partial<BoardSettings>): Promise<
   await post("/api/settings", settings, "Could not change that");
 }
 
+/** Stops Bodo putting what you write into running turns on a machine, there and in its T3. */
+export async function removeSignIn(host: string): Promise<void> {
+  await post("/api/t3/signin/remove", { host }, "Could not remove that", true);
+}
+
 export async function dismissItem(id: string): Promise<void> {
   await post(`/api/items/${encodeURIComponent(id)}/dismiss`, {}, "Could not dismiss");
 }

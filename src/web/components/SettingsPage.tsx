@@ -3,7 +3,7 @@ import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
-import { changeSettings, errorText } from "../api";
+import { changeSettings, errorText, removeSignIn } from "../api";
 import { haptic } from "../haptics";
 import { inApp, tellApp } from "../native";
 import { readTheme, setTheme, type Theme } from "../theme";
@@ -113,6 +113,64 @@ function useOffersApp(): boolean {
   return offers;
 }
 
+const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: "long", day: "numeric" });
+
+/** Whether Bodo may reach busy agents on a machine, and a way to change that. */
+function Allowed({ node, onRefresh }: { node: T3NodeSummary; onRefresh: () => Promise<unknown> }) {
+  const [removing, setRemoving] = useState(false);
+  const { state = "none", until } = node.signIn ?? {};
+  const live = state === "on" || state === "partly";
+  const ranOut = until && Date.parse(until) <= Date.now();
+  const text = {
+    none: "Answers wait there.",
+    off: "Answers wait until you allow it.",
+    on: until ? `Allowed until ${day(until)}.` : "Allowed.",
+    partly: "Not Full access, so some answers still wait.",
+    ended: `${ranOut ? `Ran out on ${day(until)}` : "Turned off in T3"}, so answers wait again.`,
+  }[state];
+
+  async function remove() {
+    haptic("light");
+    setRemoving(true);
+    try {
+      await removeSignIn(node.host);
+      await onRefresh();
+    } catch (err) {
+      toast.error("Still allowed", { description: errorText(err) });
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <li className="flex min-h-14 items-center justify-between gap-4 border-(length:--border-hairline) border-x-0 border-b-0 py-2.5">
+      <div className="min-w-0">
+        <p className="truncate text-[15px] leading-5 font-medium text-foreground">{node.host}</p>
+        <p role="status" className="mt-0.5 text-[13px] leading-[18px] text-pretty text-muted-foreground">
+          {text}
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        {live && (
+          <Button variant="outline" size="sm" disabled={removing} onClick={() => void remove()} aria-label={`Remove ${node.host}`}>
+            Remove
+          </Button>
+        )}
+        {state !== "none" && state !== "on" && (
+          <Button
+            variant={state === "partly" ? "outline" : "default"}
+            size="sm"
+            aria-label={`Allow ${node.host}`}
+            render={<a href={`/api/t3/signin?host=${encodeURIComponent(node.host)}`} target="_blank" rel="noreferrer" />}
+          >
+            {state === "off" ? "Allow" : "Allow again"}
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function SettingsPage({
   state,
   version,
@@ -150,6 +208,10 @@ export function SettingsPage({
   }
   const offersApp = useOffersApp();
   const { agentsWake, whenBusy }: Partial<BoardSettings> = { ...state.settings, ...picked };
+  const canAllow = machines.some((n) => n.signIn);
+  const anyAllowed = machines.some((n) => n.signIn?.state === "on" || n.signIn?.state === "partly");
+  // Also with the other choice, so what you allowed can always be taken back
+  const showsAllowed = whenBusy === "now" || machines.some((n) => n.signIn && n.signIn.state !== "off");
 
   return (
     <div className="bodo-view-in pb-4">
@@ -254,13 +316,15 @@ export function SettingsPage({
             onChange={(on) => void change({ agentsWake: on })}
           />
         )}
-        {whenBusy && (
+        {whenBusy && canAllow && (
           <SettingChoice
             title="When an agent is busy"
             hint={
-              whenBusy === "now"
-                ? "It reads what you write while it works, where its T3 can do that."
-                : "What you write is the next thing it does."
+              whenBusy === "wait"
+                ? "What you write is the next thing it does."
+                : anyAllowed
+                  ? "It reads what you write while it works. One that can't gets it when it finishes."
+                  : "This starts once you allow a machine below."
             }
             options={[
               { id: "wait", label: "Wait until it finishes" },
@@ -268,7 +332,21 @@ export function SettingsPage({
             ]}
             value={whenBusy}
             onChange={(id) => void change({ whenBusy: id })}
-          />
+          >
+            {showsAllowed && (
+              <>
+                <ul className="mt-3">
+                  {machines.map((n) => (
+                    <Allowed key={n.host} node={n} onRefresh={onRefresh} />
+                  ))}
+                </ul>
+                <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">
+                  This lets Bodo do anything in T3 that you can, and Bodo only uses it for what you write. T3 asks you
+                  how much to allow. Pick Full access.
+                </p>
+              </>
+            )}
+          </SettingChoice>
         )}
         <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={() => void onRefresh()} />
         <SettingFold

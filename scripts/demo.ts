@@ -7,7 +7,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { startBoardServer } from "../src/server/index";
-import type { CreatePostInput, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
+import type { CreatePostInput, T3SignInStatus, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
 import { buildWeb } from "./build-web";
 import { desktopShot, phoneShot } from "./demo-shots";
 import { sniffImage } from "../src/server/images";
@@ -52,6 +52,8 @@ interface Scenario {
   posts: DemoPost[];
   threads: DemoThread[];
   questions: T3WorkflowQuestion[];
+  /** Other machines, and what you let Bodo do on each. */
+  machines?: Array<[string, T3SignInStatus]>;
   /** Keep new work arriving. */
   live?: boolean;
 }
@@ -285,6 +287,11 @@ const scenarios: Scenario[] = [
   },
   {
     name: "calm",
+    machines: [
+      ["laptop", { state: "ended", until: ago(2 * 24 * 60) }],
+      ["mini", { state: "off" }],
+      ["office", { state: "partly", until: ago(-12 * 24 * 60) }],
+    ],
     about: "nothing waiting, agents working",
     posts: history,
     threads: [
@@ -389,7 +396,11 @@ function startScenario(s: Scenario, port: number): string {
       })),
       threads,
       workflowQuestions: questions,
+      signIn: { state: "on", until: ago(-29 * 24 * 60) },
     });
+    for (const [host, signIn] of s.machines ?? []) {
+      hub.syncT3Node({ host, t3Url: T3_URL, relayUrl: null, projects: [], threads: [], workflowQuestions: [], signIn });
+    }
   };
 
   // Stands in for T3: actions change the demo, and reach nothing real
