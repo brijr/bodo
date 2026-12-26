@@ -29,7 +29,7 @@ export function AlwaysYes({ rules, onRefresh }: { rules: AlwaysRule[]; onRefresh
       title="Always yes"
       hint={
         rules.length > 0
-          ? "Bodo answers these for you and lists each one under Finished."
+          ? "Bodo answers these for you and lists each one in the feed."
           : "Nothing yet. When an agent asks to merge or push, the question's … menu can make it always yes."
       }
     >
