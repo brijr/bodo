@@ -1,3 +1,4 @@
+import { answerTarget, type AnswerTarget } from "./answer";
 import { plainText } from "./plain";
 import type { NeedsYouItem } from "./types";
 
@@ -99,4 +100,25 @@ export function alertText(item: NeedsYouItem, showQuestion = true): AlertText {
     title: item.state === "blocked" ? `${title} is blocked` : title,
     body: fits ? `${question}\n${answers}` : question,
   };
+}
+
+/** How a question can be answered from its notification. */
+export interface AlertAnswers {
+  to: AnswerTarget;
+  /** One button each. Any question also takes words. */
+  choices: string[];
+  /** Only once the phone knows it is you: the answer goes straight into a T3 thread. */
+  unlock: boolean;
+}
+
+/**
+ * Null when it can only be answered on the board: approvals are given in T3, and a question
+ * that isn't shown can't be answered.
+ */
+export function alertAnswers(item: NeedsYouItem, showQuestion = true): AlertAnswers | null {
+  const t3 = item.kind === "t3-request";
+  if (!showQuestion || (t3 && item.requestKind !== "waiting")) return null;
+  // A button is one answer, so a question that takes several is answered in words
+  const several = item.kind === "post" && item.multiSelect;
+  return { to: answerTarget(item), choices: t3 || several ? [] : item.choices, unlock: t3 };
 }
