@@ -22,7 +22,7 @@ const asTask = (p: Post): Task => ({
   actor: p.agent,
   title: p.topic || p.repo || p.agent,
   t3Url: p.t3Url ?? null,
-  notSent: p.canNudge && isUndelivered(p),
+  notSent: p.canNudge && !p.delivering && isUndelivered(p),
 });
 
 /** The board's own, and questions put off a moment ago that it doesn't have there yet. The oldest first. */
