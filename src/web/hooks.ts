@@ -424,7 +424,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
         if (item.querySelector("[data-reply]")) {
           focusReply();
         } else {
-          item.querySelector<HTMLElement>("[data-toggle]")?.click();
+          (item.querySelector<HTMLElement>("[data-open-reply]") ?? item.querySelector<HTMLElement>("[data-toggle]"))?.click();
           requestAnimationFrame(() => requestAnimationFrame(focusReply));
         }
       }

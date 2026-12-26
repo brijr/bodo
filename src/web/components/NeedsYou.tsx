@@ -277,7 +277,7 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
             {!canReply && !own && (
               <button
                 type="button"
-                data-toggle=""
+                data-open-reply=""
                 onClick={(e) => {
                   const post = e.currentTarget.closest("[data-nav-item]");
                   flushSync(() => setOpen(true));
