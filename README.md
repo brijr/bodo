@@ -37,7 +37,9 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`bodo watch --for`), or `GET /api/inbox`. T3 accepting an answer isn't its agent having it, so Bodo checks that the turn it started really runs. If not, it sends the answer again after 15 seconds, then 1, 3, 10 and 30 minutes, then every hour for a day, or sooner when the thread finishes something. Home says so meanwhile, with a button to send it now.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
 
-On iPhone, Bodo uses a solid header when opened from the Home Screen. If you added Bodo to your Home Screen before this change and still see a blurred status bar, remove the Home Screen icon and add it again from Safari. For regular updates, reopen Bodo and tap **Reload** when **Update ready** appears.
+On iPhone, Bodo uses a solid header when opened from the Home Screen. If you added Bodo to your Home Screen before this change and still see a blurred status bar, remove the Home Screen icon and add it again from Safari.
+
+Bodo opens from a copy saved on your device, with the board as you last saw it, and catches up behind it. Until it has, the top says how old the board is. A new version is saved the same way: it opens by itself if you have only just opened Bodo, and otherwise waits for you to tap **Reload** when **Update ready** appears.
 
 ---
 

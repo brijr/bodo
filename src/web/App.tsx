@@ -12,7 +12,7 @@ import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { answerTarget, errorText } from "./api";
-import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
+import { aboutWhat, ago, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
@@ -61,9 +61,13 @@ import {
   useStableOrder,
   useUndoableActions,
 } from "./hooks";
-import { createStateCachePersister, readCachedState } from "./stateCache";
+import { createStateCachePersister, readCachedState, readHeardAt, saveHeardAt } from "./stateCache";
+import { swapIfJustOpened, updateChecker } from "./updates";
 
 declare const __BODO_BUILD__: string;
+const BUILD = typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev";
+/** How long Bodo has to answer before the board says it can't be reached. */
+const ANSWER_WAIT_MS = 10_000;
 
 const NO_ITEMS: NeedsYouItem[] = [];
 const jumpClass =
@@ -95,6 +99,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   /** Whether this board came from Bodo since the app opened, not from what was saved. */
   const [heard, setHeard] = useState(false);
+  const heardAt = useRef(useMemo(readHeardAt, []));
   const [loadFailed, setLoadFailed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [activeRepo, setRepo] = useState<string | null>(null);
@@ -127,7 +132,6 @@ export function App() {
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
   const olderRef = useRef<((changed: string) => void) | null>(null);
-  const updatePromptedRef = useRef(false);
   const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
     const raw = new URLSearchParams(location.search).get("compose");
     return raw === "t3" || raw === "note" ? raw : null;
@@ -151,21 +155,26 @@ export function App() {
   const [pendingItem, setPendingItem] = useState<string | null>(() =>
     new URLSearchParams(location.search).get("item")
   );
+  // Reloading would lose it
+  const openedFor = useRef(pendingItem ?? pendingCompose);
 
   const takeState = useCallback((next: BoardState) => {
     setState(next);
     stateCacheRef.current?.update(next);
     setHeard(true);
+    heardAt.current = Date.now();
     setLoadFailed(false);
   }, []);
 
   const fetchState = useCallback(async () => {
     try {
-      const res = await fetch("/api/state", { cache: "no-store" });
+      const res = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       takeState((await res.json()) as BoardState);
+      return true;
     } catch {
       setLoadFailed(true);
+      return false;
     }
   }, [takeState]);
 
@@ -176,80 +185,69 @@ export function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Zero-force-quit PWA update check against dist/web/version.json
+  // A newer release is saved behind the page, and opens with the next reload
+  const checkForUpdate = useMemo(
+    () =>
+      updateChecker(BUILD, (version) => {
+        if (!openedFor.current && swapIfJustOpened(version)) return;
+        toast("Update ready", {
+          duration: Infinity,
+          action: { label: "Reload", onAction: () => location.reload() },
+        });
+      }),
+    []
+  );
   useEffect(() => {
-    const currentBuild = typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev";
-    if (!currentBuild || currentBuild === "dev") return;
-    let lastCheckedAt = 0;
-
-    const check = async () => {
-      if (updatePromptedRef.current) return;
-      const now = Date.now();
-      if (now - lastCheckedAt < 30_000) return;
-      lastCheckedAt = now;
-      try {
-        const res = await fetch("/version.json", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { version?: string };
-        if (data.version && data.version !== currentBuild && !updatePromptedRef.current) {
-          updatePromptedRef.current = true;
-          toast("Update ready", {
-            duration: Infinity,
-            action: {
-              label: "Reload",
-              onAction: () => {
-                const reload = () => location.reload();
-                if (typeof caches !== "undefined") {
-                  caches
-                    .keys()
-                    .then((ks) => Promise.all(ks.filter((k) => k.startsWith("bodo-shell-")).map((k) => caches.delete(k))))
-                    .catch(() => {})
-                    .finally(reload);
-                } else {
-                  reload();
-                }
-              },
-            },
-          });
-        }
-      } catch {
-        // Offline or unreachable
-      }
-    };
-
     const onVisible = () => {
-      if (document.visibilityState === "visible") void check();
+      if (document.visibilityState === "visible") checkForUpdate();
     };
-    void check();
+    checkForUpdate();
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, []);
+  }, [checkForUpdate]);
+  // Bodo restarts to change its version
+  useEffect(() => {
+    if (connected) checkForUpdate();
+  }, [connected, checkForUpdate]);
 
   useEffect(() => {
     let es: EventSource | null = null;
+    let live = false;
     let lastRefreshAt = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     const refresh = () => {
       const now = Date.now();
       if (now - lastRefreshAt < 1500) return;
       lastRefreshAt = now;
-      void fetchState();
+      // It can look connected long after the other end went to sleep
+      void fetchState().then((ok) => ok || (live && connect()));
+    };
+
+    const setLive = (on: boolean) => {
+      if (live && !on) heardAt.current = Date.now();
+      live = on;
+      setConnected(on);
+      clearTimeout(retry);
+      // Bodo may take the call and never answer, or turn it down, and neither is tried again by itself
+      if (!on) retry = setTimeout(connect, ANSWER_WAIT_MS);
     };
 
     const connect = () => {
       es?.close();
+      setLive(false);
       const next = new EventSource("/api/events");
       es = next;
       next.onopen = () => {
-        setConnected(true);
+        setLive(true);
         setLoadFailed(false);
       };
-      next.onerror = () => setConnected(false);
+      next.onerror = () => setLive(false);
 
       next.addEventListener("state", (ev) => {
         try {
           takeState(JSON.parse((ev as MessageEvent).data) as BoardState);
-          setConnected(true);
+          setLive(true);
         } catch {
           // Ignore
         }
@@ -278,9 +276,15 @@ export function App() {
 
     reconnectRef.current = connect;
 
+    const keepHeardAt = () => {
+      if (live) heardAt.current = Date.now();
+      if (heardAt.current) saveHeardAt(heardAt.current);
+    };
+
     const onResume = () => {
       if (document.visibilityState === "hidden") {
         stateCacheRef.current?.flush();
+        keepHeardAt();
         return;
       }
       refresh();
@@ -288,6 +292,7 @@ export function App() {
     };
     const onPageHide = () => {
       stateCacheRef.current?.flush({ force: true });
+      keepHeardAt();
     };
 
     refresh();
@@ -303,6 +308,7 @@ export function App() {
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
       window.removeEventListener("pagehide", onPageHide);
+      clearTimeout(retry);
       es?.close();
     };
   }, [fetchState, takeState]);
@@ -344,10 +350,11 @@ export function App() {
   useEffect(() => {
     if (!pendingItem) return;
     if (location.search) history.replaceState(null, "", location.pathname);
-    // It may have been answered already
+    // A saved board may not have it yet. A live one that doesn't had it answered already
+    if (!heard) return;
     const id = setTimeout(() => setPendingItem(null), 10_000);
     return () => clearTimeout(id);
-  }, [pendingItem]);
+  }, [pendingItem, heard]);
 
   const cardsRef = useRef<CardsHandle>(null);
   const singleTaps = useSingleTaps();
@@ -911,6 +918,9 @@ export function App() {
     filtered.waiting + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
+  // Not worth saying about a board from moments ago
+  const age =
+    heardAt.current && Date.now() - heardAt.current > 60_000 ? ago(new Date(heardAt.current).toISOString()) : "";
   const tab: Tab = page ?? (searchOpen || hasSearch ? "search" : "home");
   const toTop = (smooth: boolean) =>
     window.scrollTo({
@@ -1027,7 +1037,7 @@ export function App() {
               </span>
             </button>
             {!connected && state && (
-              <span className="ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
+              <span className="bodo-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
                 <span className="truncate">Reconnecting…</span>
                 <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
                   Retry
@@ -1177,7 +1187,7 @@ export function App() {
           {page === "settings" && state ? (
             <SettingsPage
               state={state}
-              version={typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev"}
+              version={BUILD}
               onBack={closePage}
               onRefresh={fetchState}
               onShortcuts={() => setShortcutsOpen(true)}
@@ -1231,6 +1241,7 @@ export function App() {
               )}
 
               <p data-motion="status" className="text-[13px] leading-5 text-muted-foreground tabular-nums">
+                {!connected && age && <span className="bodo-late">{`As of ${age}: `}</span>}
                 {filtered.waiting > 0 && `${formatCount(filtered.waiting)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button

@@ -59,12 +59,41 @@
         // Picked in Settings
         window.addEventListener("bodo:theme", repaint);
       })();
+      // Never a blank page: says so when the app itself can't start
+      (function () {
+        var stuck = function () {
+          var root = document.getElementById("root");
+          if (!root || root.firstElementChild) return;
+          // One that never arrives holds back everything else
+          document.querySelectorAll('link[rel="stylesheet"]').forEach(function (link) {
+            link.remove();
+          });
+          root.innerHTML =
+            '<div style="padding:calc(env(safe-area-inset-top,0px) + 72px) 20px 0;font:15px/1.45 -apple-system,system-ui,sans-serif">' +
+            '<p style="margin:0 0 4px;font-size:20px;font-weight:600;line-height:28px">Bodo didn’t open</p>' +
+            '<p style="margin:0 0 16px;max-width:40ch;opacity:.65">Check that the computer it runs on is awake and that this device is on your tailnet.</p>' +
+            '<button onclick="location.reload()" style="min-height:44px;padding:0 18px;border:0;border-radius:12px;background:CanvasText;color:Canvas;font:500 15px/1 -apple-system,system-ui,sans-serif">Try again</button></div>';
+        };
+        // A release can be replaced just as this page asks for its script. The next try gets the new one
+        window.bodoScriptFailed = function () {
+          var last = 0;
+          try {
+            last = Number(sessionStorage.getItem("bodo:retried"));
+            sessionStorage.setItem("bodo:retried", String(Date.now()));
+          } catch (e) {
+            last = Date.now();
+          }
+          if (Date.now() - last > 60000) location.reload();
+          else stuck();
+        };
+        setTimeout(stuck, 10000);
+      })();
     </script>
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=BODO_BUILD_ID" />
   </head>
   <body>
     <div id="root"></div>
     <noscript>Bodo is a work board for AI agents. Agents: read <a href="/llms.txt">/llms.txt</a>.</noscript>
-    <script type="module" src="/main.js"></script>
+    <script type="module" src="/main.js?v=BODO_BUILD_ID" onerror="bodoScriptFailed()"></script>
   </body>
 </html>

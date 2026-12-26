@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { generateSplashScreens } from "./splash";
 
@@ -18,29 +18,35 @@ const STATIC_FILES = [
   "apple-touch-icon.png",
 ];
 
-async function computeWebBuildId(dir: string): Promise<string> {
-  const hasher = new Bun.CryptoHasher("sha256");
-  async function walk(cur: string): Promise<void> {
-    const entries = (await readdir(cur, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name)
-    );
-    for (const entry of entries) {
-      const full = path.join(cur, entry.name);
-      if (entry.isDirectory()) {
-        await walk(full);
-      } else {
-        hasher.update(path.relative(dir, full));
-        hasher.update(await readFile(full));
-      }
+/** Stands in for the version until everything is built, since the version comes from what was built. */
+const UNSTAMPED = "BODO_BUILD_ID";
+/** What a phone keeps to open without the network. The service worker looks after itself. */
+const SAVED_FILES = [...STATIC_FILES.filter((f) => f !== "sw.js"), "main.js", "styles.css"].sort();
+
+const sha256 = (data: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+
+/** Names the release after its files and lists them. The list goes in last: it says the rest is there. */
+export async function stampRelease(dir: string): Promise<string> {
+  const read = async (name: string) => new Uint8Array(await readFile(path.join(dir, name)));
+  const all = await Promise.all(SAVED_FILES.map(async (name) => [name, sha256(await read(name))]));
+  const version = sha256(JSON.stringify(all)).slice(0, 12);
+
+  const files: Record<string, string> = {};
+  for (const name of SAVED_FILES) {
+    if (/\.(?:html|js)$/.test(name)) {
+      const text = await readFile(path.join(dir, name), "utf8");
+      await writeFile(path.join(dir, name), text.replaceAll(UNSTAMPED, version));
     }
+    files[`/${name}`] = sha256(await read(name));
   }
-  await walk(dir);
-  return hasher.digest("hex").slice(0, 12);
+  const list = path.join(dir, "version.json");
+  await writeFile(`${list}.new`, JSON.stringify({ version, files }) + "\n");
+  await rename(`${list}.new`, list);
+  return version;
 }
 
 export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Promise<void> {
   await mkdir(outDir, { recursive: true });
-  const buildId = opts.dev ? "dev" : await computeWebBuildId(webSrc);
 
   await Promise.all([
     (async () => {
@@ -52,7 +58,7 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
         sourcemap: opts.dev ? "inline" : "none",
         naming: "[name].[ext]",
         define: {
-          __BODO_BUILD__: JSON.stringify(buildId),
+          __BODO_BUILD__: JSON.stringify(opts.dev ? "dev" : UNSTAMPED),
           // React's own build for real use is several times faster, which a long feed needs
           "process.env.NODE_ENV": JSON.stringify(opts.dev ? "development" : "production"),
         },
@@ -77,9 +83,10 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
     ...STATIC_FILES.map((file) =>
       copyFile(path.join(webSrc, file), path.join(outDir, file))
     ),
-    writeFile(path.join(outDir, "version.json"), JSON.stringify({ version: buildId }) + "\n"),
     ...(opts.dev ? [] : [generateSplashScreens(outDir)]),
   ]);
+  if (opts.dev) await writeFile(path.join(outDir, "version.json"), JSON.stringify({ version: "dev" }) + "\n");
+  else await stampRelease(outDir);
 }
 
 if (import.meta.main) {

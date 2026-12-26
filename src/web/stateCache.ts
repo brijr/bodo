@@ -1,6 +1,7 @@
 import type { BoardState, Post, T3NodeSummary, T3Thread } from "../shared/types";
 
 export const STATE_CACHE_KEY = "bodo:state:v1";
+export const HEARD_AT_KEY = "bodo:heard:v1";
 export const MAX_CACHED_STREAM_POSTS = 20;
 export const DEFAULT_HIDE_THROTTLE_MS = 60_000;
 
@@ -69,6 +70,30 @@ export function readCachedState(storage: StorageLike | null = browserStorage()):
   } catch {
     return null;
   }
+}
+
+/** When this device last had word from Bodo, so a saved board can say how old it is. */
+export function readHeardAt(storage: StorageLike | null = browserStorage()): number | null {
+  try {
+    return Number(storage?.getItem(HEARD_AT_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveHeardAt(at: number, storage: StorageLike | null = browserStorage()): void {
+  try {
+    storage?.setItem(HEARD_AT_KEY, String(at));
+  } catch {
+    // Private browsing or quota full
+  }
+}
+
+/** Drops a saved board that can't be shown, like one from a release that kept it differently. */
+export function forgetCachedState(): void {
+  try {
+    localStorage.removeItem(STATE_CACHE_KEY);
+  } catch {}
 }
 
 export interface StateCachePersister {

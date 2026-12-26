@@ -19,7 +19,7 @@ interface SettingsPageProps {
   state: BoardState;
   version: string;
   onBack: () => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: () => Promise<unknown>;
   onShortcuts: () => void;
   alertsEnabled: boolean;
   alertsHint: string;

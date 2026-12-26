@@ -13,6 +13,7 @@ import {
   type ScopeContext,
   type ScopedListenerConfig,
 } from "./scope";
+import { WebFiles } from "./web";
 
 export interface StartServerOptions {
   port?: number;
@@ -58,16 +59,6 @@ export interface RunningBoardServer {
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dir, "..", "..", "dist", "web");
 const INSTALL_SCRIPT_PATH = path.resolve(import.meta.dir, "..", "..", "install.sh");
 
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
 /** Every name an agent is likely to try when looking for instructions. */
 const LLMS_PATHS = new Set([
   "/llms.txt",
@@ -82,7 +73,7 @@ const LLMS_PATHS = new Set([
 function createFetchHandler(
   hub: BoardHub,
   peers: PeerLookup,
-  webDir: string,
+  web: WebFiles,
   scope?: ScopeContext
 ) {
   return async (req: Request, server: ReturnType<typeof Bun.serve>): Promise<Response> => {
@@ -127,41 +118,21 @@ function createFetchHandler(
       );
     }
 
-    // Serve bundled web UI
-    const reqPath = url.pathname === "/" ? "/index.html" : url.pathname;
-    const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
-    const filePath = path.join(webDir, safePath);
-
-    if (!existsSync(path.join(webDir, "index.html"))) {
-      return new Response(
-        "Web UI not built yet. Run `bun run build:web`.\n",
-        { status: 503, headers: { "content-type": "text/plain" } }
-      );
-    }
     // The UI has no client-side routes, so anything else is a wrong path.
-    if (!MIME[path.extname(filePath)] || !existsSync(filePath)) {
-      return new Response(
+    return (
+      web.respond(req, url) ??
+      new Response(
         `Not found: ${url.pathname}\nAgents: instructions are at ${effectiveBoardUrl}/llms.txt\n`,
         { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } }
-      );
-    }
-
-    const ext = path.extname(filePath);
-    return new Response(Bun.file(filePath), {
-      headers: {
-        "content-type": MIME[ext] || "application/octet-stream",
-        // Names aren't hashed, so always revalidate or a rebuild looks stale for minutes
-        "cache-control": "no-cache",
-        ...(ext === ".html" ? { link: '</llms.txt>; rel="alternate"; type="text/plain"' } : {}),
-      },
-    });
+      )
+    );
   };
 }
 
 export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const port = opts.port ?? 3333;
   const hostname = opts.hostname ?? "127.0.0.1";
-  const webDir = opts.webDir ?? DEFAULT_WEB_DIR;
+  const web = new WebFiles(path.resolve(opts.webDir ?? DEFAULT_WEB_DIR));
   const dbPath = opts.dbPath ?? defaultDbPath();
   const db = new BoardDb(dbPath);
   const { moved, stayed } = db.moveImagesToFiles();
@@ -190,7 +161,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     port,
     hostname,
     idleTimeout: 120,
-    fetch: createFetchHandler(hub, peers, webDir),
+    fetch: createFetchHandler(hub, peers, web),
   });
 
   const scoped: RunningScopedListener[] = [];
@@ -203,7 +174,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       port: cfg.port,
       hostname: scopeHost,
       idleTimeout: 120,
-      fetch: createFetchHandler(hub, peers, webDir, scope),
+      fetch: createFetchHandler(hub, peers, web, scope),
     });
     if (!cfg.url && cfg.port === 0) {
       scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;

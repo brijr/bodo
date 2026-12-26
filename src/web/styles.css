@@ -549,6 +549,17 @@
 }
 
 /* A page comes in from the side it goes back to. On a phone it is a tab, and those just switch. */
+/* Shows only if it is still true in a moment, so opening the app doesn't flash it */
+@keyframes bodo-late {
+  from {
+    opacity: 0;
+  }
+}
+
+.bodo-late {
+  animation: bodo-late 200ms linear 500ms backwards;
+}
+
 @keyframes bodo-view-in {
   from {
     opacity: 0;
