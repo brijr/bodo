@@ -1,6 +1,8 @@
 // Keeps the last whole release of the app, so it opens at once and without the network, and Web Push.
-// Never touches /api/*, /mcp or the live stream.
+// Never touches /mcp, the live stream or anything of /api/* but pictures.
 const CACHE = "bodo-shell-v3";
+const PICTURES = "bodo-pictures-v1";
+const PICTURES_KEPT = 60;
 // Files are kept by their hash. This one says which make up the release, and is only written once all are here
 const CURRENT = "/_saved/current";
 const saved = (hash) => `/_saved/${hash}`;
@@ -22,7 +24,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PICTURES).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -143,6 +145,27 @@ async function openApp(event, url) {
   }
 }
 
+async function keepPicture(url, res) {
+  const cache = await caches.open(PICTURES);
+  await cache.put(url, res);
+  // In the order they came
+  const kept = await cache.keys();
+  await Promise.all(kept.slice(0, -PICTURES_KEPT).map((old) => cache.delete(old.url)));
+}
+
+/** Pictures never change. iOS drops its own copy when the app is quit, which left holes in the saved board. */
+async function picture(event) {
+  const { url } = event.request;
+  const kept = await caches
+    .open(PICTURES)
+    .then((cache) => cache.match(url))
+    .catch(() => null);
+  if (kept) return kept;
+  const res = await fetch(event.request);
+  if (res.status === 200) event.waitUntil(keepPicture(url, res.clone()).catch(() => {}));
+  return res;
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -151,6 +174,7 @@ self.addEventListener("fetch", (event) => {
     if (req.mode === "navigate") event.respondWith(openApp(event, url));
     return;
   }
+  if (url.pathname.startsWith("/api/images/")) return void event.respondWith(picture(event));
   const version = url.searchParams.get("v");
   if (VERSIONED.has(url.pathname) ? !version : !/^\/[\w-]+\.(?:png|svg|ico|json)$/.test(url.pathname)) return;
   if (url.pathname === "/version.json") return;

@@ -152,6 +152,8 @@ async function phone(caches = cacheStorage()) {
         init.signal?.addEventListener("abort", () => reject(new Error("timed out")))
       );
     }
+    if (url.pathname.startsWith("/api/images/gone")) return new Response("", { status: 404 });
+    if (url.pathname.startsWith("/api/images/")) return new Response(url.pathname);
     return line.tamper(url.pathname, web.respond(new Request(url), url) ?? new Response("", { status: 404 }));
   };
   // Waits are cut short, so a silent server costs the test nothing
@@ -173,7 +175,11 @@ async function phone(caches = cacheStorage()) {
       const { res, done } = await ask(url, "navigate");
       return { status: res!.status, text: await res!.text(), settled: done };
     },
-    load: async (url: string) => (await ask(url)).res,
+    async load(url: string) {
+      const { res, done } = await ask(url);
+      await done();
+      return res;
+    },
     /** What the page hears when it asks which release is saved. */
     async saved(): Promise<string | null> {
       let heard: string | null = null;
@@ -299,11 +305,27 @@ describe("the app on a phone", () => {
     expect((await p.open()).text).toBe("edited");
   });
 
+  test("pictures seen before are there without the server, and only the latest are kept", async () => {
+    await build("one");
+    const p = await phone();
+    await p.install();
+    for (let i = 0; i < 70; i++) expect((await p.load(`/api/images/img_${i}`))!.status).toBe(200);
+    expect((await p.load("/api/images/gone"))!.status).toBe(404);
+    expect(p.caches.all.get("bodo-pictures-v1")!.size).toBe(60);
+    await p.activate();
+
+    p.line.state = "off";
+    p.line.asked.length = 0;
+    expect(await (await p.load("/api/images/img_69"))!.text()).toBe("/api/images/img_69");
+    expect(p.line.asked).toEqual([]);
+    for (const url of ["/api/images/img_0", "/api/images/gone"]) await expect(p.load(url)).rejects.toThrow();
+  });
+
   test("leaves the board's own requests alone", async () => {
     await build("one");
     const p = await phone();
     await p.install();
-    for (const url of ["/api/state", "/api/events", "/mcp", "/version.json", "/sw.js", "/llms.txt", "/main.js", "/api/images/a.png"]) {
+    for (const url of ["/api/state", "/api/events", "/mcp", "/version.json", "/sw.js", "/llms.txt", "/main.js"]) {
       expect(await p.load(url)).toBeUndefined();
     }
     expect((await p.load("https://example.com/icon-192.png"))).toBeUndefined();

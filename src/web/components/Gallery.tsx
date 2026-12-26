@@ -7,6 +7,20 @@ import { haptic } from "../haptics";
 
 const src = (image: PostImage) => `/api/images/${image.id}`;
 
+/** A picture that didn't come leaves its frame empty, and is asked for again until it does. */
+const untilItLoads = {
+  onLoad: ({ currentTarget: img }: React.SyntheticEvent<HTMLImageElement>) => {
+    img.style.removeProperty("visibility");
+    delete img.dataset.tries;
+  },
+  onError: ({ currentTarget: img }: React.SyntheticEvent<HTMLImageElement>) => {
+    const tries = Number(img.dataset.tries ?? 0);
+    img.dataset.tries = String(tries + 1);
+    img.style.visibility = "hidden";
+    setTimeout(() => img.isConnected && (img.src = img.src), Math.min(30_000, 2_000 * 2 ** tries));
+  },
+};
+
 // Screenshots are often far taller or wider than a card; past these they are cropped, from the top
 const fit = (image: PostImage, min: number, max: number) =>
   Math.min(max, Math.max(min, image.width / image.height));
@@ -108,6 +122,7 @@ export function Gallery({
           }}
         >
           <img
+            {...untilItLoads}
             src={src(lone)}
             alt=""
             width={lone.width}
@@ -143,6 +158,7 @@ export function Gallery({
                 style={{ aspectRatio: fit(image, 0.56, 1.8) }}
               >
                 <img
+                  {...untilItLoads}
                   src={src(image)}
                   alt=""
                   width={image.width}
