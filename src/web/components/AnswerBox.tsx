@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Check } from "lucide-react";
 import { cn } from "cn";
+import { DONE, STILL_NEEDED, YOU_DO_IT } from "../../shared/tasks";
 import { haptic } from "../haptics";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
@@ -128,6 +129,41 @@ export function AnswerBox({
 
       {children}
       {note && <p className="text-[13px] leading-5 text-muted-foreground text-pretty">{note}</p>}
+    </div>
+  );
+}
+
+interface TaskAnswersProps {
+  /** You left it for yourself, so there is nobody to ask. */
+  own: boolean;
+  /** When you asked whether it is still needed, until its agent writes back. */
+  asked: string | null;
+  onAnswer: (e: React.MouseEvent, answer: typeof DONE | typeof YOU_DO_IT) => void;
+  onAsk: () => void;
+}
+
+/** One tap for a task that came without choices, on a single row. */
+export function TaskAnswers({ own, asked, onAnswer, onAsk }: TaskAnswersProps) {
+  const button = (label: string, key: number, props: Partial<React.ComponentProps<typeof Button>>) => (
+    <Button
+      variant="outline"
+      size="lg"
+      data-choice=""
+      className="min-w-0 rounded-xl px-1 text-[15px] font-semibold max-sm:min-h-11"
+      {...props}
+    >
+      <Kbd aria-hidden="true" className="max-sm:hidden pointer-coarse:hidden">
+        {key}
+      </Kbd>
+      <span className="truncate">{label}</span>
+    </Button>
+  );
+  return (
+    // Each keeps its width whatever it says
+    <div className={cn("grid max-w-md gap-1.5", own ? "grid-cols-3" : "grid-cols-[4fr_5fr_7fr]")}>
+      {button(DONE, 1, { onClick: (e) => onAnswer(e, DONE) })}
+      {!own && button(YOU_DO_IT, 2, { onClick: (e) => onAnswer(e, YOU_DO_IT) })}
+      {!own && button(asked ? `Asked ${asked}` : STILL_NEEDED, 3, { disabled: asked !== null, onClick: onAsk })}
     </div>
   );
 }

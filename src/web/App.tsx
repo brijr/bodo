@@ -5,14 +5,19 @@ import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
-import { usePostSearch, withOlder } from "./search";
+import { tasksFrom, type Card } from "./cards";
+import { useOlderPosts, withOlder } from "./feed";
+import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
+import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { answerItem } from "./api";
 import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
-import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
+import { FeedEnd } from "./components/FeedEnd";
+import { FeedMenu, type Pulse } from "./components/FeedMenu";
+import { ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion, pageBottom } from "./components/BoardMotion";
@@ -20,13 +25,11 @@ import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
 import { BEHIND_PAGE } from "./components/PostPage";
-import { SearchStatus } from "./components/SearchStatus";
 import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
 import { TabBar, type Tab } from "./components/TabBar";
-import { TodoSection } from "./components/TodoSection";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import {
@@ -36,13 +39,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "./components/ui/empty";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./components/ui/select";
 import { ToastRegion } from "./components/ui/toast";
 import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
 import {
@@ -52,7 +48,6 @@ import {
   useKeyboardInset,
   useOldestFirst,
   usePullToRefresh,
-  useSeen,
   useStableOrder,
   useUndoableActions,
 } from "./hooks";
@@ -60,9 +55,7 @@ import { createStateCachePersister, readCachedState } from "./stateCache";
 
 declare const __BODO_BUILD__: string;
 
-const ALL_REPOS = "__all__";
 const NO_ITEMS: NeedsYouItem[] = [];
-const NO_IDS: ReadonlySet<string> = new Set();
 const jumpClass =
   "relative cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5";
 
@@ -91,10 +84,10 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [repoFilter, setRepoFilter] = useState<string>(ALL_REPOS);
+  const [activeRepo, setRepo] = useState<string | null>(null);
+  const [kind, setKind] = useState<PostKind | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode | undefined>(undefined);
-  const [composerHandoff, setComposerHandoff] = useState<Post | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [showRunning, setShowRunning] = useState(false);
@@ -106,8 +99,7 @@ export function App() {
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
   const startSearch = () => {
-    // Activity can be searched where it is; settings have nothing to find
-    if (page === "settings") {
+    if (page) {
       flushSync(closePage);
       toTop(false);
     }
@@ -121,11 +113,11 @@ export function App() {
   useEffect(() => setAlertsHint(""), [page]);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
-  const foundRef = useRef<((changed: string) => void) | null>(null);
+  const olderRef = useRef<((changed: string) => void) | null>(null);
   const updatePromptedRef = useRef(false);
   const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
     const raw = new URLSearchParams(location.search).get("compose");
-    return raw === "t3" || raw === "task" || raw === "note" ? raw : null;
+    return raw === "t3" || raw === "note" ? raw : null;
   });
 
   useKeyboardInset();
@@ -251,9 +243,9 @@ export function App() {
         }
       });
 
-      // The state leaves out older posts, so one that a search found has to be told
-      next.addEventListener("reply", (ev) => foundRef.current?.(JSON.parse((ev as MessageEvent).data).postId));
-      next.addEventListener("resolved", (ev) => foundRef.current?.(JSON.parse((ev as MessageEvent).data).id));
+      // The state leaves out older posts, so those further down the feed have to be told
+      next.addEventListener("reply", (ev) => olderRef.current?.(JSON.parse((ev as MessageEvent).data).postId));
+      next.addEventListener("resolved", (ev) => olderRef.current?.(JSON.parse((ev as MessageEvent).data).id));
 
       next.addEventListener("needs_you", (ev) => {
         try {
@@ -352,9 +344,8 @@ export function App() {
 
   const { acting: hidden, defer, send, undo } = useUndoableActions(() => void fetchState());
 
-  const openComposer = useCallback((mode?: ComposerMode, handoff: Post | null = null) => {
+  const openComposer = useCallback((mode?: ComposerMode) => {
     setComposerMode(mode);
-    setComposerHandoff(handoff);
     setComposerOpen(true);
   }, []);
 
@@ -368,7 +359,6 @@ export function App() {
   useBoardHotkeys({
     enabled: Boolean(state) && !composerOpen && !shortcutsOpen,
     onCompose: () => openComposer(),
-    onNewTask: () => openComposer("task"),
     onSearch: startSearch,
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
@@ -429,9 +419,13 @@ export function App() {
 
   const orderedNeedsYou = useOldestFirst(state?.needsYou ?? NO_ITEMS);
   const openNeedsYou = useMemo(
-    () => orderedNeedsYou.filter((i) => !hidden.has(i.id)),
+    () => orderedNeedsYou.filter((i) => !hidden.has(i.id) && !hidden.has(`later:${i.id}`)),
     [orderedNeedsYou, hidden]
   );
+  const openTasks = useMemo(() => {
+    const putOff = orderedNeedsYou.flatMap((i) => (i.kind === "post" && hidden.has(`later:${i.id}`) ? i : []));
+    return tasksFrom(state?.todos ?? [], putOff).filter((t) => !hidden.has(t.id));
+  }, [state?.todos, orderedNeedsYou, hidden]);
 
   const needsYouCount = openNeedsYou.length;
   useEffect(() => {
@@ -469,7 +463,7 @@ export function App() {
     }
     for (const p of state.stream) add(p.repo);
     // Keep the selected repo even after its last item ages out
-    if (repoFilter !== ALL_REPOS) add(repoFilter);
+    add(activeRepo);
 
     return [...all]
       .sort(([a, an], [b, bn]) => {
@@ -477,17 +471,14 @@ export function App() {
         return hot || an.localeCompare(bn);
       })
       .map(([, name]) => name);
-  }, [state, repoFilter]);
+  }, [state, activeRepo]);
   const repos = useStableOrder(repoNames, (r) => r.toLowerCase());
 
   // Remembered on this device, like a draft
   const [clearedAnswers, setClearedAnswer] = useDrafts("bodo:cleared-answers");
 
-  // The state saved from last time is cut short, so it can't say what there is
-  const news = useSeen(state && state !== initialCachedState ? state.stream : null);
-
   const repoPulse = useMemo(() => {
-    const map = new Map<string, { waiting: number; running: number; failed: number }>();
+    const map = new Map<string, Pulse>();
     const get = (repo: string | null) => {
       if (!repo) return null;
       const id = repo.toLowerCase();
@@ -504,7 +495,7 @@ export function App() {
       if (i.kind === "post") needsYouPostIds.add(i.postId);
       else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
     }
-    for (const i of openNeedsYou) {
+    for (const i of [...openNeedsYou, ...openTasks]) {
       const entry = get(i.repo);
       if (entry) entry.waiting += 1;
     }
@@ -524,21 +515,13 @@ export function App() {
       else if (failed) entry.failed += 1;
     }
     return map;
-  }, [state, openNeedsYou, orderedNeedsYou]);
+  }, [state, openNeedsYou, openTasks, orderedNeedsYou]);
 
-  const repoItems = useMemo(
-    () => [
-      { value: ALL_REPOS, label: "All projects" },
-      ...repos.map((r) => ({ value: r, label: r })),
-    ],
-    [repos]
-  );
-
-  const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
-
-  const found = usePostSearch(searchQuery, activeRepo);
-  foundRef.current = (changed) => {
-    if (found.posts.some((p) => p.id === changed)) void found.refresh();
+  // The state saved from last time is cut short, so it can't say where older posts start
+  const live = state !== initialCachedState;
+  const older = useOlderPosts(searchQuery, activeRepo, kind, live ? (state?.stream ?? null) : null, !scrolled && !page);
+  olderRef.current = (changed) => {
+    if (older.posts.some((p) => p.id === changed)) void older.refresh();
   };
 
   const projectIcons = useMemo(() => {
@@ -585,19 +568,18 @@ export function App() {
         ...said(p.replies)
       );
 
-    const inRepo = (i: NeedsYouItem) =>
-      (i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo);
+    const waits = (i: Card) =>
+      ((i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo)) &&
+      matchText(i.title, i.message, i.actor, i.repo, i.host,
+        ...(i.kind === "post"
+          ? [i.details, i.branch, i.actionUrl, i.rexBlock, i.rexSession, ...said(i.replies)]
+          : []));
+    // Asking for one kind of post is asking for the feed
+    const needsYou = kind ? [] : openNeedsYou.filter(waits);
+    const tasks = kind ? [] : openTasks.filter(waits);
+    const waiting = kind ? [...openNeedsYou, ...openTasks].filter(waits).length : needsYou.length + tasks.length;
 
-    const needsYou = openNeedsYou.filter(
-      (i) =>
-        inRepo(i) &&
-        matchText(i.title, i.message, i.actor, i.repo, i.host,
-          ...(i.kind === "post"
-            ? [i.details, i.branch, i.actionUrl, i.rexBlock, i.rexSession, ...said(i.replies)]
-            : []))
-    );
-
-    // Anything in Needs You is shown only there, including while its answer can still be undone.
+    // An agent waiting on you is shown only by its question, including while the answer can still be undone
     const needsYouPostIds = new Set<string>();
     const needsYouThreads = new Set<string>();
     for (const i of orderedNeedsYou) {
@@ -605,16 +587,14 @@ export function App() {
       else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
     }
 
-    const todos = (state.todos ?? []).filter(
-      (p) =>
-        matchRepo(p.repo) &&
-        !hidden.has(`todo:${p.id}`) &&
-        matchPost(p)
-    );
-    const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
-
     const undelivered = (state.undelivered ?? []).filter(
-      (p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id) && !hidden.has(`todo:${p.id}`) && matchPost(p)
+      (p) =>
+        !kind &&
+        matchRepo(p.repo) &&
+        !hidden.has(`post:${p.id}`) &&
+        // Its card says so
+        !(p.resolvedAt === null && lastWord(p)?.message === STILL_NEEDED) &&
+        matchPost(p)
     );
 
     const agents = state.now.agents.filter(
@@ -640,15 +620,8 @@ export function App() {
         )
     );
 
-    const stream = withOlder(state.stream, found.posts).filter(
-      (p) =>
-        matchRepo(p.repo) &&
-        !needsYouPostIds.has(p.id) &&
-        !openTodoIds.has(p.id) &&
-        // What a search found may not know yet that you just answered it
-        !(p.resolvedAt === null && (hidden.has(`post:${p.id}`) || hidden.has(`todo:${p.id}`))) &&
-        matchPost(p)
-    );
+    // What is still open has a card instead
+    const stream = withOlder(state.stream, older.posts).filter((p) => kindOf(p) && matchRepo(p.repo) && matchPost(p));
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
     const isLive = (t: (typeof threads)[number]) =>
@@ -656,8 +629,8 @@ export function App() {
     const working =
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
-    return { needsYou, todos, undelivered, t3Threads, agents, stream, working, failed };
-  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, searchQuery, found.posts]);
+    return { needsYou, tasks, waiting, undelivered, t3Threads, agents, stream, working, failed };
+  }, [state, activeRepo, kind, openNeedsYou, openTasks, orderedNeedsYou, hidden, searchQuery, older.posts]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -667,10 +640,10 @@ export function App() {
     return () => clearInterval(id);
   }, [hasLiveWork]);
 
-  // Celebratory "All clear" micro-moment when the last Needs You card clears
+  // Celebratory "All clear" micro-moment when the last card clears
   const [justCleared, setJustCleared] = useState(false);
   const prevNeedsRef = useRef<{ count: number; view: string } | null>(null);
-  const visibleNeedsCount = filtered?.needsYou.length ?? 0;
+  const visibleNeedsCount = filtered?.waiting ?? 0;
   // Picking a project or typing a filter hides cards without answering them
   const needsView = `${activeRepo ?? ""}\n${searchQuery.trim()}`;
   useEffect(() => {
@@ -750,13 +723,11 @@ export function App() {
         text: t.title,
       });
     }
-    // From all posts, so one leaving Needs You isn't news
-    for (const p of state?.todos ?? []) known.set(`todo:${p.id}`, `todo:${p.id}`);
+    // From all posts, so one whose card you answered isn't news
+    for (const p of state?.todos ?? []) known.set(`n:post:${p.id}`, `n:post:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
     return { known, bannerFor, postFor };
   }, [state, filtered, orderedNeedsYou, hidden, runningShown]);
-
-  const activePostIds = useMemo(() => new Set(postFor.values()), [postFor]);
 
   const [bannerIds, setBannerIds] = useState<string[]>([]);
   const dismissBanner = useCallback((id: string) => {
@@ -776,7 +747,7 @@ export function App() {
   };
   // Came in above where you had scrolled to
   const [newIds, setNewIds] = useState<string[]>([]);
-  useEffect(() => setNewIds([]), [page, repoFilter, searchQuery]);
+  useEffect(() => setNewIds([]), [page, activeRepo, kind, searchQuery]);
   const newAbove = banners.length > 0 ? [] : newIds.filter((id) => !bannerIds.includes(id));
   const showNew = () => {
     const rows = newAbove.flatMap((id) => rowFor(id) ?? []);
@@ -842,11 +813,15 @@ export function App() {
       row.focus({ preventScroll: true });
     };
     if (find()) return go();
-    // It belongs to a repo that is filtered out
-    flushSync(() => setRepoFilter(ALL_REPOS));
+    // It is filtered out
+    flushSync(showEverything);
     go();
   };
 
+  const showEverything = () => {
+    setRepo(null);
+    setKind(null);
+  };
   const openBannerRef = useRef(openBanner);
   openBannerRef.current = openBanner;
 
@@ -862,42 +837,24 @@ export function App() {
   const undelivered = (filtered?.undelivered ?? []).filter((p) => isUndelivered(p) && !isCleared(p));
   const undeliveredIds = new Set(undelivered.map((p) => p.id));
   const hasSearch = searchQuery.trim().length > 0;
-  const olderNews = news.older.filter(
-    (p) => !hasSearch && (!activeRepo || p.repo?.toLowerCase() === activeRepo.toLowerCase())
-  );
   const isBrandNewEmpty =
     filtered &&
     !activeRepo &&
+    !kind &&
     !hasSearch &&
-    filtered.needsYou.length === 0 &&
-    filtered.todos.length === 0 &&
+    filtered.waiting === 0 &&
     filtered.agents.length === 0 &&
     filtered.t3Threads.length === 0 &&
     filtered.stream.length === 0;
 
-  const quiet =
-    filtered &&
-    filtered.needsYou.length + filtered.todos.length + filtered.failed + undelivered.length === 0;
   const nothingFound =
-    hasSearch &&
     filtered &&
-    filtered.needsYou.length + filtered.todos.length + filtered.agents.length + filtered.stream.length === 0 &&
+    filtered.waiting + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
   const refreshFeed = () => {
     void fetchState();
-    void found.refresh();
-    news.refreshOlder();
-  };
-  const searchStatus = {
-    status: found.status,
-    query: searchQuery.trim(),
-    repo: activeRepo,
-    onRetry: found.retry,
-    onAllProjects: () => {
-      flushSync(() => setRepoFilter(ALL_REPOS));
-      toTop(false);
-    },
+    void older.refresh();
   };
 
   const tab: Tab = page ?? (searchOpen || hasSearch ? "search" : "home");
@@ -906,10 +863,15 @@ export function App() {
       top: 0,
       behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
     });
+  /** Changes what the page shows, from its top. */
+  const look = (change: () => void) => {
+    flushSync(change);
+    toTop(false);
+  };
   const selectTab = (next: Tab) => {
     // Where you already are, it takes you back to the top
     if (next === tab && next !== "search") return toTop(true);
-    if (next === "activity" || next === "settings") {
+    if (next === "settings") {
       clearSearch();
       openPage(next);
       return;
@@ -1020,51 +982,16 @@ export function App() {
             )}
           </div>
           <div className="flex min-w-0 items-center gap-1">
-            {repos.length > 1 && page !== "settings" && (
-              <div className="min-w-0">
-                <Select
-                  items={repoItems}
-                  value={repoFilter}
-                  onValueChange={(v) => v && setRepoFilter(v)}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Project"
-                    className="max-w-44 min-w-0 border-transparent text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {repoItems.map((r) => {
-                      const pulse = r.value === ALL_REPOS ? null : repoPulse.get(r.value.toLowerCase());
-                      const waiting = pulse?.waiting ?? 0;
-                      const failed = pulse?.failed ?? 0;
-                      const running = pulse?.running ?? 0;
-                      return (
-                        <SelectItem key={r.value} value={r.value}>
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            {r.value !== ALL_REPOS && <ProjectIcon name={r.value} />}
-                            <span className="truncate">{r.label}</span>
-                          </span>
-                          {waiting > 0 ? (
-                            <span className="ml-auto text-[12px] text-warning tabular-nums">
-                              {formatCount(waiting)} waiting
-                            </span>
-                          ) : failed > 0 ? (
-                            <span className="ml-auto text-[12px] text-destructive tabular-nums">
-                              {formatCount(failed)} failed
-                            </span>
-                          ) : running > 0 ? (
-                            <span className="ml-auto text-[12px] text-muted-foreground tabular-nums">
-                              {formatCount(running)} running
-                            </span>
-                          ) : null}
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </div>
+            {state && !page && !isBrandNewEmpty && (
+              <FeedMenu
+                repos={repos}
+                pulse={repoPulse}
+                repo={activeRepo}
+                onRepo={(repo) => look(() => setRepo(repo))}
+                kind={kind}
+                onKind={(kind) => look(() => setKind(kind))}
+                onEverything={() => look(showEverything)}
+              />
             )}
             {state && (
               <Button
@@ -1090,11 +1017,11 @@ export function App() {
                 variant="ghost"
                 size="sm"
                 data-shortcut="c"
-                className="gap-1.5 text-muted-foreground max-sm:hidden"
+                className="gap-1.5 text-muted-foreground max-sm:-mr-2"
                 onClick={() => openComposer()}
               >
-                <Plus className="size-3.5" aria-hidden="true" />
-                New
+                <Plus className="size-3.5 max-sm:size-5" aria-hidden="true" />
+                <span className="max-sm:sr-only">New</span>
                 <Kbd aria-hidden="true" className="pointer-coarse:hidden">
                   C
                 </Kbd>
@@ -1186,7 +1113,7 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
-        <BoardMotion known={known} scope={`${repoFilter} ${page}`} onMissed={showMissed}>
+        <BoardMotion known={known} scope={`${activeRepo} ${kind} ${page}`} onMissed={showMissed}>
           {page === "settings" && state ? (
             <SettingsPage
               state={state}
@@ -1215,44 +1142,13 @@ export function App() {
                 </Button>
               </EmptyContent>
             </Empty>
-          ) : page === "activity" ? (
-            <>
-              {searchField}
-              <StreamSection
-                key="activity"
-                full
-                onBack={closePage}
-                posts={filtered.stream}
-                activePostIds={NO_IDS}
-                repoFilter={activeRepo}
-                searchQuery={searchQuery}
-                news={news}
-                onRefresh={refreshFeed}
-                older={found.more}
-              />
-              <SearchStatus
-                {...searchStatus}
-                empty={filtered.stream.length === 0}
-                // Questions, tasks and threads are not activity
-                onEverything={
-                  nothingFound
-                    ? undefined
-                    : () => {
-                        flushSync(closePage);
-                        toTop(false);
-                      }
-                }
-              />
-            </>
           ) : (
           <>
             {searchField}
             {!hasSearch && (
             <div className="mb-2 select-none">
-              {/* The feed says what there is; this is for when it has nothing to ask */}
-              {quiet && (
-              <div className="mb-1 flex items-center gap-2">
-                {justCleared && (
+              {justCleared && (
+                <div data-motion="all-clear" className="mb-1 flex items-center gap-2">
                   <span
                     aria-hidden="true"
                     className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-success/15 text-success"
@@ -1268,15 +1164,12 @@ export function App() {
                       />
                     </svg>
                   </span>
-                )}
-                <p className="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-foreground">
-                  {justCleared ? "All clear" : "Nothing needs you"}
-                </p>
-              </div>
+                  <p className="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-foreground">All clear</p>
+                </div>
               )}
 
-              <p className="text-[13px] leading-5 text-muted-foreground tabular-nums">
-                {filtered.needsYou.length > 0 && `${formatCount(filtered.needsYou.length)} waiting on you, `}
+              <p data-motion="status" className="text-[13px] leading-5 text-muted-foreground tabular-nums">
+                {filtered.waiting > 0 && `${formatCount(filtered.waiting)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button
                     type="button"
@@ -1297,7 +1190,7 @@ export function App() {
                     />
                   </button>
                 ) : (
-                  filtered.needsYou.length > 0 ? "nothing running" : "Nothing running"
+                  filtered.waiting > 0 ? "nothing running" : "Nothing running"
                 )}
                 {filtered.failed > 0 && (
                   <>
@@ -1314,26 +1207,19 @@ export function App() {
               </p>
             </div>
             )}
-            <div className="mb-6">
             <NeedsYou
               items={filtered.needsYou}
+              tasks={filtered.tasks}
+              allTasks={hasSearch}
               multiHost={multiHost}
               defer={defer}
               send={send}
+              acting={hidden}
             />
             <UndeliveredAnswers
               posts={undelivered}
               onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
               onRefresh={() => void fetchState()}
-            />
-            <TodoSection
-              todos={filtered.todos}
-              repoFilter={activeRepo}
-              canDelegate={Boolean(state?.nodes.some((n) => n.online))}
-              onHandToAgent={(todo) => openComposer("t3", todo)}
-              defer={defer}
-              send={send}
-              acting={hidden}
             />
             <NowSection
               t3Threads={filtered.t3Threads}
@@ -1344,31 +1230,20 @@ export function App() {
               onRefresh={() => void fetchState()}
             />
             <StreamSection
-              key="finished"
-              posts={[...filtered.stream, ...olderNews].filter((p) => !undeliveredIds.has(p.id))}
-              activePostIds={activePostIds}
+              posts={filtered.stream.filter((p) => !undeliveredIds.has(p.id))}
+              kind={kind}
               repoFilter={activeRepo}
-              searchQuery={searchQuery}
-              news={news}
               onRefresh={refreshFeed}
-              older={found.more}
             />
-            <SearchStatus {...searchStatus} empty={Boolean(nothingFound)} />
-            </div>
-            {/* What the header and the tab bar don't have */}
-            <div className="-ml-2.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground sm:hidden"
-                onClick={() => openComposer()}
-              >
-                New
-              </Button>
-              <Button variant="ghost" size="sm" className="text-muted-foreground max-sm:hidden" onClick={() => openPage("activity")}>
-                Activity
-              </Button>
-            </div>
+            <FeedEnd
+              status={older.status}
+              view={older.key}
+              onLoad={older.load}
+              query={searchQuery.trim()}
+              narrowed={activeRepo !== null || kind !== null}
+              onEverything={() => look(showEverything)}
+              empty={Boolean(nothingFound)}
+            />
           </>
           )}
         </BoardMotion>
@@ -1383,10 +1258,7 @@ export function App() {
             open={composerOpen}
             onOpenChange={(next) => {
               setComposerOpen(next);
-              if (!next) {
-                setComposerMode(undefined);
-                setComposerHandoff(null);
-              }
+              if (!next) setComposerMode(undefined);
             }}
             nodes={state.nodes}
             hooks={state.hooks ?? []}
@@ -1394,7 +1266,6 @@ export function App() {
             hubHost={state.hubHost}
             initialMode={composerMode}
             defaultRepo={activeRepo}
-            handoff={composerHandoff}
             onCreated={() => void fetchState()}
           />
           <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

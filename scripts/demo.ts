@@ -56,7 +56,7 @@ const LONG_NOTE =
   "Handoff: the rate limiter now lives in `src/server/limits.ts`. Old middleware is gone, so call `limit()` directly. I left two TODOs where the burst window is hard-coded, and the tests cover the sliding window but not clock skew.\n\n- Next: wire into `/api/upload`\n- Then delete the legacy config";
 
 const history: DemoPost[] = [
-  { agent: "claude", repo: "storefront", state: "done", age: 11, message: "Merged PR #132. All checks green.", shots: [() => phoneShot("#f43f5e"), () => phoneShot("#f43f5e", 1)] },
+  { agent: "claude", repo: "storefront", state: "done", age: 11, message: "Saved cards are live. You can now pay in one tap, and remove a card from the account page.", shots: [() => phoneShot("#f43f5e"), () => phoneShot("#f43f5e", 1), () => desktopShot("#f43f5e"), () => phoneShot("#f43f5e", 2), () => desktopShot("#f43f5e", 1)] },
   { agent: "claude", repo: "storefront", state: "working", age: 21, message: "Review comments on PR #132 are fixed, waiting for checks" },
   { agent: "claude", repo: "storefront", state: "working", age: 52, message: "Starting the saved-cards page" },
   { agent: "codex", repo: "ops", state: "done", age: 33, message: "Scheduled production check: no change. Ledger updated." },
@@ -79,6 +79,7 @@ const history: DemoPost[] = [
   },
   { agent: "codex", repo: "mobile", state: "done", host: "laptop", age: 1500, message: "Finished the `bun test` run, see https://example.com/runs/481 for details" },
   { agent: "antigravity", repo: "storefront", state: "done", age: 1620, message: "Landing page copy pass is live.", shots: [() => desktopShot("#10b981", 1)] },
+  { agent: "codex", repo: "mobile", state: "done", age: 2200, message: "The new home screen is in the beta, in light and dark.", shots: [0, 1, 2, 3, 4, 5].map((i) => () => phoneShot("#0ea5e9", i)) },
   ...Array.from({ length: 12 }, (_, i): DemoPost => ({
     agent: ["claude", "codex", "antigravity"][i % 3]!,
     repo: ["api", "docs", "storefront", "mobile"][i % 4]!,
@@ -86,7 +87,7 @@ const history: DemoPost[] = [
     age: 3000 + i * 700,
     message: `Merged PR #${120 - i}. ${i % 2 ? "Follow-ups are in the issue." : "All checks green."}`,
   })),
-  // Older than what the board loads, so only a search finds them
+  // Older than what the board loads at first
   {
     agent: "claude",
     repo: "storefront",
@@ -110,28 +111,22 @@ const history: DemoPost[] = [
       `Moved invoice emails to the new template, part ${150 - i}.`,
       `Tidied up the error pages, batch ${150 - i}.`,
     ][Math.floor(i / 5) % 3]!,
+    ...(i % 13 === 4 && { shots: [() => desktopShot("#6366f1", i), () => desktopShot("#f59e0b", i), () => desktopShot("#10b981", i)] }),
   })),
 ];
 
 const todos: DemoPost[] = [
-  {
-    agent: "claude",
-    repo: "mobile",
-    state: "todo",
-    age: 18,
-    message: "Approve App Store privacy nutrition label",
-    details: "Confirm crash logs stay local and no third-party analytics SDK is bundled.",
-  },
+  // You asked, and its agent wrote back
   {
     agent: "ops-agent",
     repo: "ops",
     state: "todo",
-    age: 49,
-    message: "Review Q4 infra spend breakdown",
-    details: "Compare object storage egress vs CDN cache hit rate before renewing.",
+    age: 2900,
+    message: "Review the Q4 hosting bill before it renews",
+    details: "Compare what file storage costs with how much of it the CDN serves.",
     replies: [
-      { author: "you", message: "Is the CDN contract monthly or yearly?", human: true },
-      { author: "ops-agent", message: "Yearly, and it renews on the 14th." },
+      { author: "you", message: "Still needed?", human: true },
+      { author: "ops-agent", message: "Yes. It renews on the 14th, and the storage line has doubled since August." },
     ],
   },
   // A question saved for later
@@ -139,10 +134,36 @@ const todos: DemoPost[] = [
     agent: "antigravity",
     repo: "docs",
     state: "todo",
-    age: 160,
+    age: 1560,
     message: "Which domain should the new docs move to?",
     choices: ["docs.example.com", "example.com/docs", "Keep the old one"],
     recommended: "docs.example.com",
+  },
+  {
+    agent: "release-lead",
+    repo: "mobile",
+    state: "todo",
+    age: 310,
+    message: "Approve the App Store privacy label. It is filled in and only needs your signature.",
+    details: "Crash logs stay on the phone, and no analytics are bundled.",
+    shots: [() => phoneShot("#8b5cf6", 1)],
+  },
+  // You asked, and it hasn't answered yet
+  {
+    agent: "shop-lead",
+    repo: "storefront",
+    state: "todo",
+    age: 190,
+    message: "Send me the new product photos when you have them",
+    replies: [{ author: "you", message: "Still needed?", human: true }],
+  },
+  {
+    agent: "docs-lead",
+    repo: "docs",
+    state: "todo",
+    age: 49,
+    message: "Turn on two-factor sign-in for the docs account",
+    actionUrl: "https://example.com/settings/security",
   },
 ];
 
@@ -154,7 +175,7 @@ const idleThreads: DemoThread[] = [
 const scenarios: Scenario[] = [
   {
     name: "busy",
-    about: "questions, tasks, running threads, and updates",
+    about: "questions, tasks that can wait, running threads, and a long feed",
     posts: [
       {
         agent: "claude",
@@ -217,8 +238,8 @@ const scenarios: Scenario[] = [
   },
   {
     name: "calm",
-    about: "nothing needs you, tasks and agents working",
-    posts: [...todos, ...history],
+    about: "nothing waiting, agents working",
+    posts: history,
     threads: [
       { title: "Running full integration suite — 72/72 passing", age: 0, projectTitle: "api", provider: "claude", subagentCount: 3, latestMessage: "Verifying webhook delivery retries across all cases" },
       { title: "Updating tailnet setup guide", age: 2, projectTitle: "docs", provider: "antigravity", latestMessage: "Adding tsnet HTTPS examples and curl installer docs" },

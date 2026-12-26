@@ -89,20 +89,6 @@ export function handoffLabel(p: Pick<Post, "to" | "handoff">, full = false): str
   return `${by.toLowerCase() === p.to.toLowerCase() ? "" : `${who}, `}${label} ${ago(at)}`;
 }
 
-export function dayLabel(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return date.toLocaleDateString(undefined, {
-    weekday: days < 7 ? "long" : undefined,
-    month: days < 7 ? undefined : "short",
-    day: days < 7 ? undefined : "numeric",
-  });
-}
-
 const HOSTED_T3 = "https://app.t3.codes";
 
 // The T3 iPhone and Android apps claim app.t3.codes thread links, so on a phone a tap opens the app

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 import { containsPattern } from "../src/server/db";
-import { kindOf, POST_KINDS } from "../src/shared/kinds";
+import { kindOf, POST_KINDS, type PostKind } from "../src/shared/kinds";
+import { searchWords } from "../src/shared/search";
+import { STREAM_LIMIT } from "../src/shared/types";
 import type { BoardState, CreatePostInput, Post, T3Thread } from "../src/shared/types";
-import { narrows, withOlder } from "../src/web/search";
+import { endOf, fellOff, narrows, withOlder } from "../src/web/feed";
 
 interface Results {
   posts: Post[];
@@ -412,23 +414,42 @@ test("a restricted board's results say no more than its own feed", async () => {
   }
 });
 
-test("older results join the board's own posts once each, newest first, and the board's copy is kept", () => {
-  const post = (id: string, createdAt: string, message = id) => ({ id, createdAt, message }) as Post;
+const post = (id: string, createdAt: string, message = id) => ({ id, createdAt, message }) as Post;
+
+test("older posts join the board's own once each, newest first, and the board's copy is kept", () => {
   const stream = [post("d", "2026-01-04"), post("c", "2026-01-03", "live")];
   expect(withOlder(stream, [])).toBe(stream);
-  const joined = withOlder(stream, [post("c", "2026-01-03", "stale"), post("b", "2026-01-02"), post("a", "2026-01-01")]);
+  const joined = withOlder(stream, [post("c", "2026-01-03", "stale"), post("b", "2026-01-02")], [post("b", "2026-01-02"), post("a", "2026-01-01")]);
   expect(joined.map((p) => p.id)).toEqual(["d", "c", "b", "a"]);
   expect(joined[1]!.message).toBe("live");
 });
 
-test("what was found stays while a word gets longer, and goes when the search widens", () => {
-  const search = (words: string, repo: string | null = null) => ({ words: words.split(" "), repo });
-  expect(narrows(search("dep"), search("deploy"))).toBe(true);
-  expect(narrows(search("dep"), search("deploy friday"))).toBe(true);
-  expect(narrows(search("deploy"), search("deploy", "shop"))).toBe(true);
-  expect(narrows(search("deploy", "Shop"), search("deploys", "shop"))).toBe(true);
-  expect(narrows(search("deploy"), search("dep"))).toBe(false);
-  expect(narrows(search("deploy", "shop"), search("deploy"))).toBe(false);
-  expect(narrows(search("deploy", "shop"), search("deploy", "docs"))).toBe(false);
-  expect(narrows(search("deploy friday"), search("deploy"))).toBe(false);
+test("a post that drops off the end of the board stays in the feed you are reading", () => {
+  const at = (i: number) => post(`p${i}`, `2026-01-${String(i).padStart(2, "0")}`);
+  const before = [5, 4, 3, 2].map(at);
+  expect(fellOff(before, before)).toEqual([]);
+  expect(fellOff(before, [7, 6, 5, 4].map(at))!.map((p) => p.id)).toEqual(["p3", "p2"]);
+  // One that was taken off the board, rather than pushed off it
+  expect(fellOff(before, [5, 3, 2].map(at))).toEqual([]);
+  // The page slept through so many that there may be some in between
+  expect(fellOff(before, [20, 19, 18, 17].map(at))).toBeNull();
+  // With fewer than it can hold, the board has everything
+  expect(endOf(before)).toBeNull();
+  expect(endOf(Array.from({ length: STREAM_LIMIT }, () => at(9)))).toBe("2026-01-09,~");
+});
+
+test("what was found stays while a filter gets narrower, and goes when it widens", () => {
+  const look = (words: string, repo: string | null = null, kind: PostKind | null = null) => ({ words: searchWords(words), repo, kind });
+  expect(narrows(look(""), look("dep"))).toBe(true);
+  expect(narrows(look("dep"), look("deploy"))).toBe(true);
+  expect(narrows(look("dep"), look("deploy friday"))).toBe(true);
+  expect(narrows(look("deploy"), look("deploy", "shop", "done"))).toBe(true);
+  expect(narrows(look("deploy", "Shop"), look("deploys", "shop"))).toBe(true);
+  expect(narrows(look("deploy"), look("dep"))).toBe(false);
+  expect(narrows(look("deploy"), look(""))).toBe(false);
+  expect(narrows(look("deploy", "shop"), look("deploy"))).toBe(false);
+  expect(narrows(look("deploy", "shop"), look("deploy", "docs"))).toBe(false);
+  expect(narrows(look("", null, "done"), look(""))).toBe(false);
+  expect(narrows(look("", null, "done"), look("", null, "notes"))).toBe(false);
+  expect(narrows(look("deploy friday"), look("deploy"))).toBe(false);
 });

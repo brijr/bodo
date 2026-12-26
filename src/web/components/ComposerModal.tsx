@@ -1,8 +1,8 @@
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import React, { useEffect, useId, useMemo, useState } from "react";
-import type { AgentHookSummary, Post, T3NodeSummary, WorkState } from "../../shared/types";
-import { errorText, resolvePost, t3Action } from "../api";
+import type { AgentHookSummary, T3NodeSummary, WorkState } from "../../shared/types";
+import { errorText, t3Action } from "../api";
 import { parseErrorResponse, readStored, writeStored } from "../utils";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
@@ -26,7 +26,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Textarea } from "./ui/textarea";
 
-export type ComposerMode = "t3" | "task" | "note";
+export type ComposerMode = "t3" | "note";
 
 interface ComposerModalProps {
   open: boolean;
@@ -37,7 +37,6 @@ interface ComposerModalProps {
   hubHost: string;
   initialMode?: ComposerMode;
   defaultRepo?: string | null;
-  handoff?: Post | null;
   onCreated: () => void;
 }
 
@@ -78,15 +77,13 @@ export function ComposerModal({
   hubHost,
   initialMode,
   defaultRepo,
-  handoff,
   onCreated,
 }: ComposerModalProps) {
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
   const [mode, setMode] = useState<ComposerMode>(
-    initialMode ?? (onlineNodes.length > 0 && readStored(MODE_KEY) !== "note" ? "t3" : "task")
+    initialMode ?? (onlineNodes.length > 0 && readStored(MODE_KEY) !== "note" ? "t3" : "note")
   );
   const repoListId = useId();
-  const taskRepoListId = useId();
   const toListId = useId();
 
   const [host, setHost] = useState(() => {
@@ -99,10 +96,6 @@ export function ComposerModal({
   const [worktree, setWorktree] = useState("");
   const [prompt, setPrompt] = useState("");
 
-  const [taskMessage, setTaskMessage] = useState("");
-  const [taskDetails, setTaskDetails] = useState("");
-  const [taskRepo, setTaskRepo] = useState("");
-
   const [noteRepo, setNoteRepo] = useState("");
   const [noteTo, setNoteTo] = useState("");
   const [noteState, setNoteState] = useState<WorkState>("note");
@@ -114,35 +107,12 @@ export function ComposerModal({
   useEffect(() => {
     if (!open) return;
     setError("");
-    if (handoff) {
-      setMode(onlineNodes.length > 0 ? "t3" : "note");
-      const text = handoff.details ? `${handoff.message}\n\n${handoff.details}` : handoff.message;
-      setPrompt(text);
-      if (handoff.repo) {
-        const matchNode = onlineNodes.find((n) =>
-          n.projects.some((p) => p.title.toLowerCase() === handoff.repo!.toLowerCase())
-        );
-        if (matchNode) {
-          setHost(matchNode.host);
-          const matchProj = matchNode.projects.find(
-            (p) => p.title.toLowerCase() === handoff.repo!.toLowerCase()
-          );
-          if (matchProj) setProject(matchProj.id);
-        }
-      }
-      return;
-    }
-    if (initialMode) {
-      setMode(initialMode === "t3" && onlineNodes.length === 0 ? "task" : initialMode);
-    }
-    if (defaultRepo) {
-      setTaskRepo(defaultRepo);
-      setNoteRepo(defaultRepo);
-    }
-  }, [open, initialMode, handoff, defaultRepo, onlineNodes]);
+    if (initialMode) setMode(initialMode);
+    if (defaultRepo) setNoteRepo(defaultRepo);
+  }, [open, initialMode, defaultRepo]);
 
   useEffect(() => {
-    if (onlineNodes.length === 0 && mode === "t3") setMode("task");
+    if (onlineNodes.length === 0 && mode === "t3") setMode("note");
   }, [onlineNodes.length, mode]);
 
   useEffect(() => {
@@ -187,41 +157,8 @@ export function ComposerModal({
       writeStored(HOST_KEY, targetHost);
       writeStored(projectKey(targetHost), project);
       writeStored(MODE_KEY, "t3");
-      if (handoff) {
-        await resolvePost(handoff.id).catch(() => {});
-      }
       setPrompt("");
       setWorktree("");
-      onCreated();
-      onOpenChange(false);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitTask() {
-    if (!taskMessage.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await fetch("/api/posts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          agent: "you",
-          source: "human",
-          host: hubHost,
-          repo: taskRepo.trim() || null,
-          state: "todo",
-          message: taskMessage.trim(),
-          details: taskDetails.trim() || null,
-        }),
-      });
-      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not add task"));
-      setTaskMessage("");
-      setTaskDetails("");
       onCreated();
       onOpenChange(false);
     } catch (err) {
@@ -273,7 +210,7 @@ export function ComposerModal({
         }
       >
         <DialogHeader className="px-0 text-left">
-          <DialogTitle>{handoff ? "Hand task to agent" : "New"}</DialogTitle>
+          <DialogTitle>New</DialogTitle>
         </DialogHeader>
 
         <Tabs<ComposerMode>
@@ -287,7 +224,6 @@ export function ComposerModal({
         >
           <TabsList className="mb-2">
             {onlineNodes.length > 0 && <TabsTrigger value="t3">T3 thread</TabsTrigger>}
-            <TabsTrigger value="task">Task</TabsTrigger>
             <TabsTrigger value="note">Note</TabsTrigger>
           </TabsList>
 
@@ -401,78 +337,6 @@ export function ComposerModal({
                 >
                   <span data-show="idle">Start thread</span>
                   <span data-show="pending">Starting…</span>
-                </Button>
-              </DialogFooter>
-            </form>
-          </TabsContent>
-
-          <TabsContent value="task">
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitTask();
-              }}
-            >
-              <Field>
-                <FieldLabel>Task</FieldLabel>
-                <Input
-                  data-composer-focus=""
-                  placeholder="What do you need to do?"
-                  value={taskMessage}
-                  onChange={(e) => setTaskMessage(e.target.value)}
-                />
-              </Field>
-
-              <Field>
-                <FieldLabel>Details (optional)</FieldLabel>
-                <Textarea
-                  rows={3}
-                  placeholder="Notes, links, or text to copy later…"
-                  value={taskDetails}
-                  onChange={(e) => setTaskDetails(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void submitTask();
-                    }
-                  }}
-                />
-              </Field>
-
-              <Field>
-                <FieldLabel>Repo (optional)</FieldLabel>
-                <Input
-                  list={taskRepoListId}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="web, api, docs…"
-                  value={taskRepo}
-                  onChange={(e) => setTaskRepo(e.target.value)}
-                />
-                <datalist id={taskRepoListId}>
-                  {repos.map((r) => (
-                    <option key={r} value={r} />
-                  ))}
-                </datalist>
-              </Field>
-
-              {error && (
-                <p className="text-xs text-destructive" role="alert">
-                  {error}
-                </p>
-              )}
-
-              <DialogFooter className="items-center max-sm:items-stretch">
-                <SubmitHint />
-                <Button
-                  type="submit"
-                  data-pending={busy || undefined}
-                  disabled={busy || !taskMessage.trim()}
-                >
-                  <span data-show="idle">Add task</span>
-                  <span data-show="pending">Adding…</span>
                 </Button>
               </DialogFooter>
             </form>

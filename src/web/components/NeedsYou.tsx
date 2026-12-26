@@ -4,12 +4,15 @@ import { AlignLeft, ArrowUpRight, Clock, Ellipsis, MessageCircle } from "lucide-
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
+import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import type { NeedsYouItem } from "../../shared/types";
-import { answerItem, answerTarget, deferToTodo, dismissItem, errorText, resolvePost, setAlwaysYes, t3Action } from "../api";
+import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, resolvePost, sendAnswer, setAlwaysYes, t3Action } from "../api";
+import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
-import { useDrafts, useShiftGuard, type Defer, type SendTyped } from "../hooks";
+import { useDrafts, useShiftGuard, type Acting, type Defer, type SendTyped } from "../hooks";
 import {
   aboutWhat,
+  ago,
   alwaysLabel,
   answeredLabel,
   extractMessagesFromShow,
@@ -20,7 +23,7 @@ import {
   unreachableNote,
   type ThreadMessage,
 } from "../utils";
-import { AnswerBox, usePicked } from "./AnswerBox";
+import { AnswerBox, TaskAnswers, usePicked } from "./AnswerBox";
 import { CopyTextButton, Markdown, copyToClipboard, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
@@ -39,11 +42,21 @@ import {
 } from "./ui/dropdown-menu";
 
 interface NeedsYouProps {
+  /** What needs an answer now. */
   items: NeedsYouItem[];
+  /** What can wait, under it. */
+  tasks: Task[];
+  /** Show every task, as in a search. */
+  allTasks: boolean;
   multiHost: boolean;
   defer: Defer;
   send: SendTyped;
+  /** What is on its way to Bodo, or can still be undone. */
+  acting: ReadonlyMap<string, Acting>;
 }
+
+/** Tasks shown before the rest wait behind a button. */
+const FEW = 3;
 
 interface ThreadPeek {
   loading: boolean;
@@ -58,9 +71,12 @@ async function copy(text: string, done: string) {
   toast((await copyToClipboard(text)) ? done : "Could not copy");
 }
 
-const about = (item: NeedsYouItem) => aboutWhat(item.repo, plainText(item.message));
+const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
 
-export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
+/** Everything that waits on you, each on a card you answer it from. */
+export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, acting }: NeedsYouProps) {
+  const [unfolded, setUnfolded] = useState(false);
+  const shown: Card[] = [...items, ...(allTasks || unfolded ? tasks : tasks.slice(0, FEW))];
   const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
   /** What a T3 item said when you wrote back. It stays on the board until T3 has caught up. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
@@ -70,20 +86,50 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
   const [picked, toggle] = usePicked();
   const animateLayout = useAnimateLayout();
   const guard = useShiftGuard(
-    items.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
+    shown.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
   );
 
-  if (items.length === 0) return null;
+  if (shown.length === 0) return null;
+
+  // What you just wrote was in front of you too, though the board doesn't have it yet
+  const target = (item: Card, close = true) =>
+    item.kind === "post"
+      ? postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, close, [...acting.values()].map((a) => a.key))
+      : answerTarget(item);
 
   /** One-tap actions: gone at once, sent after the undo window. */
-  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: (key: string) => Promise<void>) {
+  function act(e: React.MouseEvent, item: Card, label: string, run: (key: string) => Promise<void>) {
     // detail is 0 for keyboard clicks, which target a known item
     if (e.detail > 0 && guard.justShifted()) return;
     guard.expect();
     defer(item.id, label, run, about(item));
   }
 
-  function sendDraft(item: NeedsYouItem) {
+  function answer(e: React.MouseEvent, item: Card, text: string) {
+    const to = target(item);
+    act(e, item, answeredLabel(text), (key) => sendAnswer(to, text, key));
+  }
+
+  /** Its card stays where it is, waiting for the agent. */
+  function ask(item: Task) {
+    if (item.notSent) {
+      nudge(item.postId).then(
+        () => toast("Asked again"),
+        (err) => toast.error("Not sent", { description: errorText(err) })
+      );
+      return;
+    }
+    const to = target(item, false);
+    defer(`ask:${item.id}`, answeredLabel(STILL_NEEDED, "Asked"), (key) => sendAnswer(to, STILL_NEEDED, key), about(item));
+  }
+
+  /** Moves a question down to what can wait. */
+  function later(item: Extract<Card, { kind: "post" }>) {
+    guard.expect();
+    defer(`later:${item.id}`, "Saved for later", () => deferToTodo(item.postId), about(item));
+  }
+
+  function sendDraft(item: Card) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
     guard.expect();
@@ -91,14 +137,14 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
       id: item.id,
       label: answeredLabel(text),
       about: about(item),
-      to: answerTarget(item),
+      to: target(item),
       text,
       draftKey: item.id,
       onSent: () => item.kind !== "post" && setSentTo((s) => ({ ...s, [item.id]: item.message })),
     });
   }
 
-  async function loadThreadPeek(item: Extract<NeedsYouItem, { kind: "post" }>) {
+  async function loadThreadPeek(item: Extract<Card, { kind: "post" }>) {
     if (!item.threadId) return;
     setThreadPeeks((p) => ({
       ...p,
@@ -126,13 +172,15 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
     }
   }
 
-  function toggleThreadPeek(item: Extract<NeedsYouItem, { kind: "post" }>) {
+  function toggleThreadPeek(item: Extract<Card, { kind: "post" }>) {
     const next = !openThreads[item.id];
     animateLayout(() => setOpenThreads((o) => ({ ...o, [item.id]: next })));
     if (next) void loadThreadPeek(item);
   }
 
-  function card(item: NeedsYouItem) {
+  function card(item: Card) {
+    const task = item.state === "todo" ? item : null;
+    const own = task?.actor.toLowerCase() === "you";
     const isBlocked = item.state === "blocked";
     const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
     const canPeekThread = item.kind === "post" && Boolean(item.threadId) && !isT3Approval;
@@ -145,14 +193,23 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
       item.kind !== "post" && item.title !== item.repo && item.title !== item.actor ? item.title : null;
     const detailsOpen = Boolean(openDetails[item.id]);
     const details = item.kind === "post" || item.kind === "t3-request" ? (item.details ?? null) : null;
-    const replies = item.kind === "post" ? item.replies : [];
+    const asking = acting.get(`ask:${item.id}`);
+    const said = task && lastWord({ agent: task.actor, replies: task.replies });
+    const asked =
+      task && asking && !task.replies.some((r) => r.id === `rep_${asking.key}`)
+        ? new Date(asking.at).toISOString()
+        : said?.message === STILL_NEEDED
+          ? said.createdAt
+          : null;
+    // The button says that you asked
+    const replies = item.kind !== "post" ? [] : task && choices.length === 0 ? item.replies.filter((r) => r.message !== STILL_NEEDED) : item.replies;
     const source = [
       multiHost && item.host,
       item.kind === "post" && item.title !== item.repo && item.title !== item.actor && item.title,
     ].filter(Boolean).join(", ");
     const multi = item.kind === "post" && item.multiSelect;
 
-    const canDefer = item.kind === "post";
+    const canDefer = item.kind === "post" && !task;
     const always =
       item.kind === "post" && item.alwaysKind && item.repo && item.recommended
         ? { repo: item.repo, kind: item.alwaysKind, answer: item.recommended }
@@ -162,9 +219,11 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
         ? null
         : item.askedAnyway
           ? `Asking you because ${item.askedAnyway}.`
-          : item.unreachable
-            ? unreachableNote("answer")
-            : null;
+          : task?.notSent && asked
+            ? `${task.actor} didn’t get your question.`
+            : item.unreachable
+              ? unreachableNote("answer")
+              : null;
     const rexBlock = item.kind === "post" ? item.rexBlock : null;
     const rexJump = item.kind === "post" && rexBlock ? rexJumpCommand(item) : null;
     const openT3Url = isT3Approval ? null : item.t3Url;
@@ -177,7 +236,7 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
     const threaded = detailsOpen || threadOpen || replies.length > 0;
     const canAnswer = choices.length > 0 || !isT3Approval;
     // With answers to tap, writing one is a tap away
-    const canReply = !isT3Approval && (choices.length === 0 || detailsOpen || Boolean(drafts[item.id]));
+    const canReply = !isT3Approval && !own && ((choices.length === 0 && !task) || detailsOpen || Boolean(drafts[item.id]));
     const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
     const answerBox = canAnswer && (
       <AnswerBox
@@ -186,14 +245,22 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
         multi={multi}
         chosen={picked[item.id]}
         onToggle={(c) => toggle(item.id, c)}
-        onAnswer={(e, answer) => act(e, item, answeredLabel(answer), (key) => answerItem(item, answer, key))}
+        onAnswer={(e, choice) => answer(e, item, choice)}
         note={note}
       >
+        {task && choices.length === 0 && (
+          <TaskAnswers
+            own={own}
+            asked={asked && !task.notSent ? ago(asked) : null}
+            onAnswer={(e, choice) => (own ? act(e, item, "Done", () => resolvePost(task.postId)) : answer(e, item, choice))}
+            onAsk={() => ask(task)}
+          />
+        )}
         {canReply && (
           <ReplyForm
             label={`Reply to ${item.actor}`}
             placeholder="Reply…"
-            quiet={choices.length > 0}
+            quiet={choices.length > 0 || Boolean(task)}
             // Its words line up with the answers above
             className="max-w-md pl-4"
             value={drafts[item.id] || ""}
@@ -206,7 +273,7 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
     );
     const actions = !detailsOpen && !isT3Approval && (!canReply || details || source) && (
           <div className="flex items-center gap-4">
-            {!canReply && (
+            {!canReply && !own && (
               <button
                 type="button"
                 data-toggle=""
@@ -233,7 +300,6 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
         );
     const cardBody = (
       <div
-        key={canDefer ? undefined : item.id}
         data-motion={`n:${item.id}`}
         data-nav-item=""
         tabIndex={-1}
@@ -255,9 +321,11 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
         <PostHeader
           name={item.repo ?? item.actor}
           status={
-            isBlocked
-              ? { label: "Blocked", tone: "danger" }
-              : { label: isT3Approval ? "Approval" : "Needs you", tone: "warn" }
+            task
+              ? { label: "No rush", tone: "neutral" }
+              : isBlocked
+                ? { label: "Blocked", tone: "danger" }
+                : { label: isT3Approval ? "Approval" : "Needs you", tone: "warn" }
           }
           time={timeAgo(item.createdAt)}
           note={item.kind === "post" && rexBlock && !item.rexConnected && "watcher offline"}
@@ -299,7 +367,7 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
                   <DropdownMenuItem
                     onClick={(e) =>
                       act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async (key) => {
-                        await answerItem(item, always.answer, key);
+                        await sendAnswer(target(item), always.answer, key);
                         await setAlwaysYes(always.repo, always.kind, true);
                       })
                     }
@@ -307,11 +375,11 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
                     {`Always yes to ${alwaysLabel(always.kind, always.repo)}`}
                   </DropdownMenuItem>
                 )}
-                {item.kind === "post" && (
-                  <DropdownMenuItem
-                    onClick={(e) => act(e, item, "Moved to your tasks", () => deferToTodo(item.postId))}
-                  >
-                    Move to your tasks
+                {item.kind === "post" && !task && <DropdownMenuItem onClick={() => later(item)}>Later</DropdownMenuItem>}
+                {/* The ones without choices have a button for it */}
+                {task && choices.length > 0 && (
+                  <DropdownMenuItem disabled={asked !== null && !task.notSent} onClick={() => ask(task)}>
+                    {STILL_NEEDED}
                   </DropdownMenuItem>
                 )}
                 {dismiss && (
@@ -459,19 +527,16 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
       </div>
     );
 
-    if (!canDefer) return cardBody;
+    if (item.kind !== "post") return cardBody;
     return (
       <SwipeCard
-        key={item.id}
         direction="left"
+        enabled={canDefer}
         actionLabel="Later"
         actionIcon={<Clock className="size-4" />}
         actionClassName="bg-muted text-foreground"
         radiusClassName="sm:rounded-lg"
-        onTrigger={() => {
-          guard.expect();
-          defer(item.id, "Moved to tasks", () => deferToTodo(item.postId), about(item));
-        }}
+        onTrigger={() => later(item)}
       >
         {cardBody}
       </SwipeCard>
@@ -479,13 +544,26 @@ export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
   }
 
   return (
-    <section className={cn("feed-part", listClass)} aria-label="Needs you">
-      {items.map((item, i) => (
+    <section className={cn("feed-part", listClass)} aria-label="Waiting on you">
+      {shown.map((item, i) => (
         <React.Fragment key={item.id}>
           {i > 0 && <RowDivider />}
           {card(item)}
         </React.Fragment>
       ))}
+      {!allTasks && tasks.length > FEW && (
+        <div data-motion="more-tasks">
+          <RowDivider />
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            onClick={() => animateLayout(() => setUnfolded(!unfolded))}
+            className="flex h-12 w-full items-center pl-15 text-[15px] text-muted-foreground outline-none transition-colors duration-(--duration-state) hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          >
+            {unfolded ? "Show fewer" : `Show ${tasks.length - FEW} more`}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
