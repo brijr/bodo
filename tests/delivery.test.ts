@@ -948,7 +948,7 @@ test("needs-you post pointing back to the T3 thread gets a self-contained card h
   }
 });
 
-test("human tasks (state='todo') stay silent, accept deferred questions, and notify T3 when checked off", async () => {
+test("human tasks (state='todo') stay silent, take questions saved for later, and tell T3 when one is done", async () => {
   const b = start();
   try {
     b.sync("studio", [b.thread("t-todo", { projectTitle: "ppt", runStatus: "running" })]);
@@ -969,7 +969,7 @@ test("human tasks (state='todo') stay silent, accept deferred questions, and not
     expect(b.hub.getState().needsYou).toHaveLength(0);
     expect(b.hub.getState().todos.map((t) => t.id)).toContain(personal.id);
 
-    // 2. Agent posts needs-you, then human defers it to tasks via /todo
+    // 2. Agent posts needs-you, then the human saves it for later via /todo
     const qId = await b.ask({
       agent: "claude",
       repo: "ppt",
@@ -986,7 +986,7 @@ test("human tasks (state='todo') stay silent, accept deferred questions, and not
     const todoRow = b.hub.getState().todos.find((t) => t.id === qId);
     expect(todoRow?.details).toContain("Sterile tech logins");
     expect(todoRow?.threadId).toBe("t-todo");
-    // Moving to tasks never sends a second alert
+    // Saving it for later never sends a second alert
     expect(alerts).toEqual([`post:${qId}`]);
 
     // Compact bodo_read omits HUMAN TASKS; full=true includes them
@@ -998,13 +998,14 @@ test("human tasks (state='todo') stay silent, accept deferred questions, and not
     expect(b.sent).toHaveLength(0);
     expect(b.hub.getState().todos.map((t) => t.id)).toEqual([qId]);
 
-    // 4. Completing agent's task from browser resolves it AND notifies the agent's T3 thread
-    await b.http("POST", `/api/posts/${qId}/resolve`, {}, { origin: b.base });
-    await Bun.sleep(20);
+    // 4. "Done" on an agent's card closes it AND tells the agent's T3 thread
+    await b.http("POST", `/api/posts/${qId}/replies`, { message: "Done", author: "you", source: "human", resolve: true }, { origin: b.base });
+    await Bun.sleep(GRACE * 3);
     expect(b.hub.getState().todos).toHaveLength(0);
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t-todo" });
-    expect(b.sent[0]!.message).toContain(`[Bodo task done for post:${qId}]`);
+    expect(b.sent[0]!.message).toContain(`[Bodo reply to post:${qId}]`);
+    expect(b.sent[0]!.message).toContain("They did it");
     expect(b.sent[0]!.message).toContain("Send the 14 lab questions to Jacklyn");
   } finally {
     b.stop();

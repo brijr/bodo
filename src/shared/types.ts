@@ -88,7 +88,7 @@ export interface Post extends RexContext {
   resolvedBy: string | null;
   /** Optional isolation scope (e.g. "cag") when created via a scoped listener. */
   scope?: string | null;
-  /** A question the human saved as a task. Answering it finishes the task. */
+  /** A question the human saved for later. */
   deferred?: boolean;
   /** Nothing can wake its agent with what the human writes here. On open tasks, added by the hub. */
   unreachable?: boolean;
@@ -125,6 +125,8 @@ export interface PostAnswer {
   postId: string;
   question: string;
   replies: Array<{ author: string; message: string }>;
+  /** On a task: what the human's last word on it means. */
+  meaning?: string;
 }
 
 export interface AgentPresence extends RexContext {
@@ -377,7 +379,7 @@ export interface BoardState {
   hubHost: string;
   /** What waits on the human, oldest first. */
   needsYou: NeedsYouItem[];
-  /** Open personal tasks (state="todo"), newest first. */
+  /** What can wait: open tasks (state="todo"), and questions the human saved for later. Newest first. */
   todos: Post[];
   now: {
     t3Threads: T3Thread[];

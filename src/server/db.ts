@@ -760,7 +760,7 @@ export class BoardDb {
              max(
                coalesce((SELECT max(r.created_at) FROM replies r
                          WHERE r.post_id = p.id AND lower(r.author) <> lower(p.agent)), ''),
-               CASE WHEN p.state IN ('needs-you', 'blocked') THEN coalesce(p.resolved_at, '') ELSE '' END
+               CASE WHEN p.state IN ('needs-you', 'blocked', 'todo') THEN coalesce(p.resolved_at, '') ELSE '' END
              ) > (SELECT max(q.created_at) FROM posts q
                   WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo AND q.rex_block IS p.rex_block)
              OR (
@@ -1226,16 +1226,19 @@ export class BoardDb {
     );
   }
 
-  /** Moves an open question/blocker onto the human's task list without buzzing. */
+  /** Saves an open question or blocker for later, without buzzing. One that was closed meanwhile stays closed. */
   convertToTodo(postId: string): Post | null {
     const res = this.db
       .query(
-        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL,
+        `UPDATE posts SET state = 'todo',
            deferred_at = CASE WHEN state = 'todo' THEN deferred_at ELSE ?2 END
-         WHERE id = ?1 AND state IN ('needs-you', 'blocked', 'todo')`
+         WHERE id = ?1 AND state IN ('needs-you', 'blocked', 'todo') AND resolved_at IS NULL`
       )
       .run(postId, new Date().toISOString());
-    if (res.changes === 0) return null;
+    if (res.changes === 0) {
+      const post = this.getPost(postId);
+      return post?.resolvedAt ? post : null;
+    }
     // It may have read what was written on it while it was still an open question
     this.settlePickup([postId]);
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
@@ -1358,7 +1361,8 @@ export class BoardDb {
         .run(input.postId);
       // A saved question is over once it is answered. Any other task stays until the human finishes it
       if (input.resolve ?? existing.deferred) this.resolvePost(input.postId, author);
-    } else if (input.resolve === true && existing.handoff) {
+    } else if (input.resolve === true && (existing.handoff || (existing.state === "todo" && author.toLowerCase() === existing.agent.toLowerCase()))) {
+      // Whoever left a task can also call it off
       this.resolvePost(input.postId, author);
     }
 

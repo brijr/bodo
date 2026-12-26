@@ -18,10 +18,10 @@ import type {
   T3NodeSyncPayload,
 } from "../shared/types";
 import { normalizeHookEvents } from "./db";
-import type { BoardHub } from "./hub";
+import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
-import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
+import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import {
@@ -255,18 +255,7 @@ export async function handleApiRequest(
 
     const lines: string[] = [`Bodo inbox for ${target} (${effectiveBoardUrl}):`];
     if (answered.length > 0) {
-      lines.push("", `ANSWERS (${answered.length}):`);
-      for (const p of answered) {
-        lines.push(`- You asked: ${p.message} [post:${p.id}]`);
-        const others = p.replies.filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase());
-        for (const r of others.slice(-3)) {
-          const who = r.source === "human" || r.source === "cli" ? "human" : r.source;
-          lines.push(`    ↳ ${r.author} (${who}, ${r.createdAt}): ${r.message}`);
-        }
-        if (others.length === 0) {
-          lines.push(`    ↳ Closed without a reply.`);
-        }
-      }
+      lines.push("", `ANSWERS (${answered.length}):`, ...formatAnswers(answered));
     }
     if (handoffs.length > 0) {
       lines.push("", `HANDOFFS (${handoffs.length}):`);
@@ -565,6 +554,7 @@ export async function handleApiRequest(
         replies: p.replies
           .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
           .map((r) => ({ author: r.author, message: r.message })),
+        meaning: taskStatus(p)[0],
       };
     });
     return json({ ...post, ...extra, answers }, 201);
@@ -667,7 +657,7 @@ export async function handleApiRequest(
     }
     const browser = !scope && writtenInBrowser(req);
     const body = await readJson<{ author?: unknown }>(req);
-    const post = hub.resolvePost(postId, browser ? "you" : agentName(body?.author), browser);
+    const post = hub.resolvePost(postId, browser ? "you" : agentName(body?.author));
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

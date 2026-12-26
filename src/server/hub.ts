@@ -1,6 +1,7 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
+import { DONE, lastWord, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
@@ -82,20 +83,34 @@ const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
 /** How an agent is told what was written on its post. A task it left isn't a question it asked, unless it was one. */
 function replyWords(post: Post): { did: string; about: string; reply: string } {
-  return post.state === "todo" && !post.deferred
-    ? { did: "wrote back on the task you left them", about: "Your task", reply: "Reply" }
-    : { did: "answered your question", about: "You asked", reply: "Answer" };
+  if (post.state !== "todo") return { did: "answered your question", about: "You asked", reply: "Answer" };
+  if (!post.deferred) return { did: "wrote back on the task you left them", about: "Your task", reply: "Reply" };
+  return post.resolvedAt
+    ? { did: "answered your question", about: "You asked", reply: "Answer" }
+    : { did: "wrote back on your question", about: "You asked", reply: "Reply" };
 }
 
-/** Where a task stands after a reply, since only some replies finish one. */
-function taskStatus(post: Post): string[] {
-  if (post.state !== "todo" || post.deferred) return [];
-  return [
-    post.resolvedAt
-      ? "They finished the task with this."
-      : `The task is still open on their list. If this needs an answer, write back on the same post: bodo_reply(post_id="${post.id}", message="…", author="${post.agent}").`,
-  ];
+/** What the human's last word on a task means for its agent, beyond the words themselves. */
+export function taskStatus(post: Post): string[] {
+  const said = lastWord(post)?.message;
+  if (post.state !== "todo" || !said) return [];
+  const reply = `bodo_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
+  if (post.resolvedAt) {
+    if (said === DONE) return ["They did it, so this is finished."];
+    if (said === YOU_DO_IT) return ["They want you to do it yourself. That is their OK for what it says and nothing more. It is closed now."];
+    return post.deferred ? [] : ["The task is closed with this. If you still need something from them, ask again."];
+  }
+  if (said === STILL_NEEDED) {
+    return [
+      `They want to know whether this is still needed. If it isn't, close it: bodo_reply(post_id="${post.id}", action="resolve", author="${post.agent}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
+    ];
+  }
+  return [`It is still open on their board. If this needs an answer, write back on the same post: ${reply}.`];
 }
+
+/** The human said they did it, which agents can ask to hear about on its own. */
+const isTaskDone = (post: Post) =>
+  post.state === "todo" && post.resolvedAt !== null && lastWord(post)?.message === DONE;
 
 /** The human's own words back to them, short enough for a message on a phone. */
 function quote(text: string): string {
@@ -1056,7 +1071,7 @@ export class BoardHub {
         ...(byHuman(res.reply) ? taskStatus(res.post) : []),
       ].join("\n\n");
       this.emitAgentEvent({
-        event: "reply",
+        event: byHuman(res.reply) && isTaskDone(res.post) ? "todo_done" : "reply",
         agent: res.post.agent,
         postId: res.post.id,
         createdAt: res.reply.createdAt,
@@ -1076,65 +1091,11 @@ export class BoardHub {
     this.broadcastStateAndAlerts();
   }
 
-  resolvePost(postId: string, by: string | null = null, notify = false): Post | null {
+  resolvePost(postId: string, by: string | null = null): Post | null {
     const post = this.db.resolvePost(postId, by);
     if (!post) return null;
     this.emit({ type: "resolved", data: post });
     this.broadcastStateAndAlerts();
-    if (
-      notify &&
-      by === "you" &&
-      post.state === "todo" &&
-      post.agent.toLowerCase() !== "you"
-    ) {
-      const text = [
-        `[Bodo task done for post:${post.id}] The human checked off your task on Bodo.`,
-        `Task: ${post.message}`,
-        `Completed at ${post.resolvedAt}.`,
-      ].join("\n\n");
-      this.emitAgentEvent({
-        event: "todo_done",
-        agent: post.agent,
-        postId: post.id,
-        createdAt: post.resolvedAt ?? new Date().toISOString(),
-        text,
-        post,
-      });
-      const host = post.threadId ? this.nudgeHost(post, this.db.listT3Nodes()) : null;
-      if (host && post.threadId) {
-        void this.runT3Action({
-          action: "send",
-          host,
-          threadId: post.threadId,
-          message: text,
-        }).catch(() => {});
-      } else {
-        const callback = this.db.getPostCallback(post.id);
-        const hook = callback ? null : this.db.getAgentHook(post.agent);
-        const target = callback
-          ? { url: callback.url, secret: callback.secret, hookAgent: null as string | null }
-          : hook && hook.events.includes("todo_done")
-            ? { url: hook.url, secret: hook.secret, hookAgent: hook.agent }
-            : null;
-        if (target) {
-          const payload: WebhookPayload = {
-            event: "todo_done",
-            boardUrl: this.boardUrl,
-            agent: post.agent,
-            text,
-            post: summarizePost(post),
-          };
-          void sendWebhook({ url: target.url, secret: target.secret, payload })
-            .then((res) => {
-              if (target.hookAgent) {
-                this.db.recordHookDelivery(target.hookAgent, res.status, res.ok ? null : (res.error ?? "Failed"));
-                this.broadcastStateAndAlerts();
-              }
-            })
-            .catch(() => {});
-        }
-      }
-    }
     return post;
   }
 
@@ -1223,13 +1184,16 @@ export class BoardHub {
     if (this.rex.connected(post)) return { kind: "rex" };
     const host = this.nudgeHost(post, nodes);
     if (host && post.threadId) return { kind: "t3", host, threadId: post.threadId };
+    const done = isTaskDone(post);
     const callback = this.db.getPostCallback(post.id);
-    if (callback) return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null, event: "reply" };
+    if (callback) {
+      return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null, event: done ? "todo_done" : "reply" };
+    }
     // An agent-wide hook can belong to another pane.
     if (post.rexBlock) return null;
     const hook = this.db.getAgentHook(post.agent);
     // One that only wants to hear about finished tasks still gets the reply that finished one
-    const event = (["reply", "todo_done"] as const).find(
+    const event = (done ? (["todo_done", "reply"] as const) : (["reply", "todo_done"] as const)).find(
       (e) => hook?.events.includes(e) && (e === "reply" || (post.state === "todo" && post.resolvedAt))
     );
     if (hook && event) return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent, event };

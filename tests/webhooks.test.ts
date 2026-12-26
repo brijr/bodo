@@ -271,7 +271,7 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
     expect(handoffHits[0]!.body.post.id).toBe(handoffPost.id);
     expect(handoffHits[0]!.body.text).toContain("Prep Monday calendar summary");
 
-    // 4. Checking off a todo from the browser wakes the agent with todo_done
+    // 4. "Done" on a task wakes the agent with todo_done
     const todoPost = (await (
       await hub.req("POST", "/api/posts", {
         agent: "studio-manager",
@@ -280,11 +280,12 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
         message: "Sign vendor W9",
       })
     ).json()) as Post;
-    await hub.req("POST", `/api/posts/${todoPost.id}/resolve`, {}, { origin: hub.base });
-    await Bun.sleep(40);
+    await hub.req("POST", `/api/posts/${todoPost.id}/replies`, { message: "Done", author: "you", source: "human", resolve: true }, { origin: hub.base });
+    await Bun.sleep(GRACE * 2.5);
     const todoHits = receiver.received.filter((r) => r.body.event === "todo_done");
     expect(todoHits).toHaveLength(1);
     expect(todoHits[0]!.body.post.id).toBe(todoPost.id);
+    expect(todoHits[0]!.body.text).toContain("They did it");
   } finally {
     receiver.stop();
     hub.stop();

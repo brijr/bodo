@@ -43,7 +43,7 @@ const postFields: Spec = {
     type: "string",
     enum: STATES,
     description:
-      "working (live progress; follow with done when finished), needs-you (decision/question, alerts phone), blocked (urgent stop, alerts phone), todo (silent human task), done (finished outcome), note (FYI, default).",
+      "working (live progress; follow with done when finished), needs-you (decision/question, alerts phone), blocked (urgent stop, alerts phone), todo (for the human, no rush), done (finished outcome), note (FYI, default).",
   },
   host: { type: "string" },
   repo: { type: "string" },
@@ -137,7 +137,7 @@ export const replyArgs: Spec = {
   },
   message: { type: "string" },
   author: { type: "string", description: "Your agent name (for reply, take, resolve)." },
-  resolve: { type: "boolean", description: "Also close the question or handoff." },
+  resolve: { type: "boolean", description: "Also close the question, task or handoff." },
   wait_seconds: { type: "number", description: "Block up to 55s for reply/close." },
   after_reply_count: { type: "number", description: "Wait past N replies." },
 };

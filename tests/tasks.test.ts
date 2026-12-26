@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
+import { lastWord, STILL_NEEDED } from "../src/shared/tasks";
 import type { Post, T3ActionRequest } from "../src/shared/types";
 import { isUndelivered } from "../src/web/fold";
 
@@ -56,19 +57,18 @@ test("writing on a task reaches its agent and leaves the task open, until a repl
   expect(b.sent[0]).toMatchObject({ action: "send", threadId: "t1" });
   expect(b.sent[0]!.message).toStartWith(`[Bodo reply to post:${id}] The human wrote back on the task you left them on Bodo.`);
   expect(b.sent[0]!.message).toContain("Reply: Which order is this for?");
-  expect(b.sent[0]!.message).toContain("still open on their list");
+  expect(b.sent[0]!.message).toContain("still open on their board");
 
-  // The agent writes back, and can't close what is the human's to finish
-  await b.mcp("bodo_reply", { post_id: id, message: "Order 1042", author: "claude", resolve: true });
+  await b.mcp("bodo_reply", { post_id: id, message: "Order 1042", author: "claude" });
   expect(b.hub.getState().todos[0]!.replies.at(-1)!.message).toBe("Order 1042");
 
   await b.reply(id, "1 Main Street", { resolve: true });
   expect(b.hub.getState().todos).toHaveLength(0);
   await Bun.sleep(GRACE * 3);
-  // One message with the words in it, and none that it was checked off
+  // One message with the words in it
   expect(b.sent).toHaveLength(2);
   expect(b.sent[1]!.message).toContain("Reply: 1 Main Street");
-  expect(b.sent[1]!.message).toContain("They finished the task with this.");
+  expect(b.sent[1]!.message).toContain("The task is closed with this.");
   expect(b.sent[1]!.message).not.toContain("Which order");
 });
 
@@ -303,4 +303,118 @@ test("what couldn't be delivered reaches the board however old the post is, for 
   b.t3.ok = true;
   await b.send(`/api/posts/${task}/nudge`);
   expect(lists().undelivered).toEqual([]);
+});
+
+test("an agent is told what each answer on its task means", async () => {
+  const b = start();
+  const closed = async (message: string, extra: Partial<Post> = {}) => {
+    const id = b.make(extra);
+    await b.reply(id, message, { resolve: true });
+    await Bun.sleep(GRACE * 3);
+    expect(b.post(id).resolvedAt).toBeTruthy();
+    expect(b.hub.getState().todos).toHaveLength(0);
+    return b.sent.at(-1)!.message!;
+  };
+  expect(await closed("Done")).toMatch(/Reply: Done[^]*They did it, so this is finished\./);
+  expect(await closed("You do it")).toMatch(/Reply: You do it[^]*do it yourself\. That is their OK for what it says and nothing more/);
+  expect(await closed("Use the blue one")).toMatch(/Reply: Use the blue one[^]*closed with this/);
+  // One of the choices the agent gave says enough
+  const picked = await closed("Friday", { choices: ["Friday", "Monday"] });
+  expect(picked).toContain("Answer: Friday");
+  expect(picked).not.toContain("closed with this");
+
+  // The same when it reads it instead, or posts something else
+  const id = b.make({ agent: "standalone", threadId: null });
+  await b.reply(id, "You do it", { resolve: true });
+  const res = await b.send("/api/posts", { agent: "standalone", host: "studio", repo: "shop", message: "Moving on" }, {});
+  expect(((await res.json()) as any).answers).toMatchObject([{ postId: id, replies: [{ message: "You do it" }], meaning: expect.stringContaining("do it yourself") }]);
+  expect(await b.mcp("bodo_reply", { post_id: id, author: "standalone" })).toContain("do it yourself");
+  const later = b.make({ agent: "standalone", threadId: null });
+  await b.reply(later, "Done", { resolve: true });
+  expect(await b.mcp("bodo_read", { for: "standalone", repo: "shop" })).toContain("They did it");
+});
+
+test("asking whether a task is still needed wakes its agent, which closes it or writes back", async () => {
+  const b = start();
+  const [stale, current] = [b.make(), b.make({ state: "needs-you", message: "Which plan?" })];
+  await b.send(`/api/posts/${current}/todo`);
+  for (const id of [stale, current]) {
+    await b.reply(id, "Still needed?");
+    await Bun.sleep(GRACE * 3);
+    const told = b.sent.at(-1)!.message!;
+    expect(told).toContain("wrote back on");
+    expect(told).toContain("whether this is still needed");
+    expect(told).toContain(`bodo_reply(post_id="${id}", action="resolve"`);
+    expect(b.post(id).resolvedAt).toBeNull();
+    expect(lastWord(b.post(id))?.message).toBe(STILL_NEEDED);
+  }
+  expect(b.sent).toHaveLength(2);
+
+  await b.mcp("bodo_reply", { post_id: stale, action: "resolve", author: "claude" });
+  expect(b.post(stale)).toMatchObject({ resolvedBy: "claude" });
+  await b.mcp("bodo_reply", { post_id: current, message: "Yes, the trial ends on Friday", author: "claude" });
+  expect(b.hub.getState().todos.map((p) => p.id)).toEqual([current]);
+  // It has answered, so it can be asked again
+  expect(lastWord(b.post(current))).toBeNull();
+});
+
+test("an agent can call off its own task as it writes back, and nobody else's", async () => {
+  const b = start();
+  const [mine, theirs] = [b.make(), b.make()];
+  await b.mcp("bodo_reply", { post_id: mine, message: "Found it myself", author: "claude", resolve: true });
+  expect(b.post(mine)).toMatchObject({ resolvedBy: "claude", resolvedAt: expect.any(String) });
+  await b.mcp("bodo_reply", { post_id: theirs, message: "Looks done to me", author: "codex", resolve: true });
+  expect(b.post(theirs).resolvedAt).toBeNull();
+});
+
+test("an agent hears that its task was dismissed when it checks in", async () => {
+  const b = start();
+  const id = b.make({ agent: "standalone", threadId: null });
+  await Bun.sleep(2);
+  await b.send(`/api/posts/${id}/resolve`);
+  const read = await b.mcp("bodo_read", { for: "standalone", repo: "shop" });
+  expect(read).toContain("The human closed it without replying.");
+  expect(b.sent).toHaveLength(0);
+});
+
+test("saving a question for later that was answered meanwhile leaves it answered", async () => {
+  const b = start();
+  const id = b.make({ state: "needs-you", message: "Which plan?" });
+  await b.reply(id, "Large", { resolve: true });
+  const before = b.post(id);
+  expect((await b.send(`/api/posts/${id}/todo`)).status).toBe(200);
+  expect(b.post(id)).toEqual(before);
+  expect(b.hub.getState().todos).toHaveLength(0);
+});
+
+test("an agent is reminded of its own open tasks, briefly, and only when it has any", async () => {
+  const b = start();
+  const read = (agent: string) => b.mcp("bodo_read", { for: agent, repo: "shop" });
+  const post = (agent: string) => b.mcp("bodo_post", { agent, host: "studio", repo: "shop", message: "The cart is quicker" });
+  const http = async (agent: string) =>
+    (await (await b.send("/api/posts", { agent, host: "studio", repo: "shop", message: "The cart is quicker" }, {})).json()) as { hints?: string[] };
+  expect(await read("shop-lead")).not.toContain("OPEN TASKS");
+  expect(await post("shop-lead")).not.toContain("still has");
+
+  const first = b.make({ agent: "shop-lead", message: "Sign the form" });
+  expect(await post("shop-lead")).toContain(`The human still has this task from you: "Sign the form" [post:${first}]`);
+  for (let i = 2; i <= 7; i++) (b.make({ agent: "shop-lead", message: `Errand ${i}` }), await Bun.sleep(2));
+  b.make({ agent: "docs-lead", message: "Somebody else's" });
+  await b.reply(first, "Still needed?");
+
+  const own = (await read("shop-lead")).split("YOUR OPEN TASKS")[1]!.split("\n\n")[0]!;
+  expect(own).toContain("(7)");
+  expect(own).toContain("Close any that is no longer needed");
+  expect(own.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(6);
+  expect(own).toMatch(/- .*Sign the form.*They asked if this is still needed\.\n- .*Errand 2/);
+  expect(own).toContain("- and 2 newer");
+  expect(own).not.toContain("Somebody else's");
+
+  const { hints } = await http("shop-lead");
+  expect(hints!.join(" ")).toContain("The human still has 7 tasks from you");
+  expect(hints!.join(" ")).toContain("and more. Close any that is no longer needed with POST /api/posts/ID/resolve");
+
+  // Nobody knows whose a task is when many post under the same name
+  b.make({ agent: "claude" });
+  expect(await read("claude")).not.toContain("OPEN TASKS");
 });
