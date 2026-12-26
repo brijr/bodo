@@ -9,6 +9,13 @@ import { PostHeader, avatarClass, avatarColumn, postGrid } from "./Post";
 export const replyInThread = "mt-px -ml-2.5 w-[calc(100%+0.625rem)] pl-2.5";
 
 export function AgentAvatar({ agent, provider }: { agent: string; provider?: string }) {
+  if (agent === "you") {
+    return (
+      <span className={cn(avatarClass, "bg-foreground text-background")}>
+        <User aria-hidden="true" className="size-4.5" />
+      </span>
+    );
+  }
   return (
     <span className={cn(avatarClass, "bg-foreground/[0.07] text-foreground")}>
       <AgentIcon agent={agent} provider={provider} className="size-4.5" />
@@ -110,17 +117,7 @@ export function ThreadPost({
   children: React.ReactNode;
 }) {
   return (
-    <Entry
-      avatar={
-        you ? (
-          <span className={cn(avatarClass, "bg-foreground text-background")}>
-            <User aria-hidden="true" className="size-4.5" />
-          </span>
-        ) : (
-          <AgentAvatar agent={name ?? ""} provider={provider} />
-        )
-      }
-    >
+    <Entry avatar={<AgentAvatar agent={you ? "you" : (name ?? "")} provider={provider} />}>
       {name && <PostHeader name={name} time={time} note={note} />}
       {children}
     </Entry>

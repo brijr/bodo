@@ -43,7 +43,7 @@ interface PostHeaderProps {
 export function PostHeader({ name, status, time, note, className, children }: PostHeaderProps) {
   return (
     <div className={cn("mb-1 flex items-center gap-1.5 text-[15px] leading-[21px] text-muted-foreground select-none", className)}>
-      <span className="min-w-0 truncate font-semibold text-foreground">{name}</span>
+      <span className="min-w-0 truncate font-semibold text-foreground">{name === "you" ? "You" : name}</span>
       {status && <span className={cn("shrink-0", toneClass[status.tone])}>{status.label}</span>}
       {time && <span className="shrink-0 tabular-nums">{time}</span>}
       {/* The name is cut short last */}
