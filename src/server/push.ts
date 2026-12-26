@@ -3,6 +3,7 @@
  * RFC 8291 (encryption) and RFC 8292 (VAPID) on WebCrypto; only the phone can
  * read a message, not the push service that carries it.
  */
+import { alertText } from "../shared/alert";
 import type { NeedsYouItem } from "../shared/types";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
 
@@ -18,6 +19,8 @@ export interface PushMessage {
   body: string;
   /** The Needs You item to open. */
   item?: string;
+  /** How many questions wait, for the number on the app's icon. */
+  count?: number;
 }
 
 // Says nothing about whose board this is
@@ -81,19 +84,6 @@ export async function encryptPush(
   return concat(header, serverPublic, new Uint8Array(sealed));
 }
 
-/** Notification text is seen on a lock screen, so it says where, not what. */
-export function pushMessageFor(item: NeedsYouItem): PushMessage {
-  const what =
-    item.kind === "post" && item.state === "blocked"
-      ? "Blocked"
-      : item.kind === "t3-request" && item.requestKind !== "waiting"
-        ? "Approval"
-        : "Needs you";
-  const topic = item.title !== item.repo && item.title !== item.actor ? item.title : null;
-  const body = [item.repo, topic ?? item.actor].filter(Boolean).join(" · ");
-  return { title: `Bodo · ${what}`, body: body.slice(0, 200), item: item.id };
-}
-
 export class PushSender {
   private allow: (endpoint: URL) => boolean;
   private contact: string;
@@ -130,7 +120,11 @@ export class PushSender {
 
   /** Returns why the subscription can't be used, or null when it was saved. */
   subscribe(input: unknown): string | null {
-    const { endpoint, keys } = (input ?? {}) as { endpoint?: unknown; keys?: Record<string, unknown> };
+    const { endpoint, keys, showQuestion } = (input ?? {}) as {
+      endpoint?: unknown;
+      keys?: Record<string, unknown>;
+      showQuestion?: unknown;
+    };
     if (typeof endpoint !== "string" || endpoint.length > 2048 || !this.allowed(endpoint)) {
       return "`endpoint` must be a browser push service.";
     }
@@ -138,7 +132,12 @@ export class PushSender {
     if (typeof p256dh !== "string" || typeof auth !== "string") return "`keys` is required.";
     const point = unb64url(p256dh);
     if (point.length !== 65 || point[0] !== 4 || unb64url(auth).length !== 16) return "`keys` is invalid.";
-    this.db.savePushSubscription({ endpoint, p256dh, auth });
+    this.db.savePushSubscription({
+      endpoint,
+      p256dh,
+      auth,
+      ...(typeof showQuestion === "boolean" && { showQuestion }),
+    });
     return null;
   }
 
@@ -153,9 +152,13 @@ export class PushSender {
     return this.send(sub, { title: "Bodo", body: "Alerts work on this device." }, "test");
   }
 
-  async alert(item: NeedsYouItem): Promise<void> {
-    const message = pushMessageFor(item);
-    await Promise.all(this.db.listPushSubscriptions().map((sub) => this.send(sub, message, item.id)));
+  /** `count` is every question that waits, this one included. */
+  async alert(item: NeedsYouItem, count: number): Promise<void> {
+    await Promise.all(
+      this.db
+        .listPushSubscriptions()
+        .map((sub) => this.send(sub, { ...alertText(item, sub.showQuestion), item: item.id, count }, item.id))
+    );
   }
 
   private allowed(endpoint: string): boolean {

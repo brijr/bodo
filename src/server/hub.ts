@@ -1817,7 +1817,7 @@ export class BoardHub {
     for (const item of state.needsYou) {
       if (!this.shouldAlert(item)) continue;
       this.emit({ type: "needs_you", data: item });
-      void this.push?.alert(item);
+      void this.push?.alert(item, state.needsYou.length);
       if (this.notifyMacos && process.platform === "darwin") {
         this.sendMacosNotification(item);
       }

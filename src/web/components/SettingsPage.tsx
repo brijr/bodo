@@ -27,6 +27,8 @@ interface SettingsPageProps {
   /** Alerts reach this device while Bodo is closed. */
   pushOn: boolean;
   onTestAlert: () => void;
+  showsQuestion: boolean;
+  onToggleQuestion: (on: boolean) => void;
 }
 
 function CodeSnippet({ title, code }: { title: string; code: string }) {
@@ -108,6 +110,8 @@ export function SettingsPage({
   onToggleAlerts,
   pushOn,
   onTestAlert,
+  showsQuestion,
+  onToggleQuestion,
 }: SettingsPageProps) {
   const boardUrl = (
     state.boardUrl.startsWith("http://127.0.0.1") ? window.location.origin : state.boardUrl
@@ -159,6 +163,21 @@ export function SettingsPage({
             </Button>
           )}
         </SettingSwitch>
+        {alertsEnabled && (
+          <SettingSwitch
+            title="Show the question in notifications"
+            hint={
+              showsQuestion
+                ? "Anyone who sees your lock screen can read it."
+                : "They only say which project and topic it is about."
+            }
+            checked={showsQuestion}
+            onChange={(on) => {
+              haptic("light");
+              onToggleQuestion(on);
+            }}
+          />
+        )}
         <SettingRow title="Appearance" control={<ThemePicker />} />
         <SettingRow
           title="Keyboard shortcuts"

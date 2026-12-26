@@ -7,10 +7,11 @@ import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
 import { tasksFrom, type Card } from "./cards";
 import { useOlderPosts, withOlder } from "./feed";
+import { alertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
-import { answerTarget } from "./api";
+import { answerTarget, errorText } from "./api";
 import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -40,7 +41,15 @@ import {
   EmptyTitle,
 } from "./components/ui/empty";
 import { ToastRegion } from "./components/ui/toast";
-import { disablePush, enablePush, needsInstall, pushSupported, testPush } from "./push";
+import {
+  disablePush,
+  enablePush,
+  needsInstall,
+  pushSupported,
+  setShowsQuestion,
+  showsQuestion,
+  testPush,
+} from "./push";
 import {
   useBoardHotkeys,
   useBoardPage,
@@ -133,6 +142,7 @@ export function App() {
 
   // This device gets alerts from the server, so the page must not repeat them
   const [pushOn, setPushOn] = useState(false);
+  const [questionInAlerts, setQuestionInAlerts] = useState(showsQuestion);
   const pageAlerts = useRef(false);
   pageAlerts.current = alertsEnabled && !pushOn;
   // The question a tapped alert asked to open
@@ -257,13 +267,8 @@ export function App() {
             typeof Notification !== "undefined" &&
             Notification.permission === "granted"
           ) {
-            new Notification(
-              `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs you"}`,
-              {
-                body: `${[item.repo, item.actor].filter(Boolean).join(" · ")} — ${item.message}`,
-                tag: item.id,
-              }
-            );
+            const { title, body } = alertText(item, showsQuestion());
+            new Notification(title, { body, tag: item.id });
           }
         } catch {
           // Ignore
@@ -415,6 +420,21 @@ export function App() {
       setPushOn(true);
     } catch {
       setAlertsHint("On while Bodo is open. This browser couldn't set up alerts for when it's closed.");
+    }
+  }
+
+  async function toggleQuestion(on: boolean) {
+    const set = (next: boolean) => {
+      setQuestionInAlerts(next);
+      setShowsQuestion(next);
+    };
+    set(on);
+    if (!pushOn) return;
+    try {
+      await enablePush();
+    } catch (err) {
+      set(!on);
+      toast.error("That didn't change", { description: errorText(err) });
     }
   }
 
@@ -1157,6 +1177,8 @@ export function App() {
               alertsHint={alertsHint}
               onToggleAlerts={() => void toggleAlerts()}
               pushOn={pushOn}
+              showsQuestion={questionInAlerts}
+              onToggleQuestion={(on) => void toggleQuestion(on)}
               onTestAlert={() => void sendTestAlert()}
             />
           ) : isBrandNewEmpty ? (

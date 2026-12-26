@@ -59,7 +59,7 @@ test("push encryption matches the RFC 8291 example", async () => {
   );
 });
 
-test("a question reaches subscribed devices, encrypted and without its message", async () => {
+test("a question reaches subscribed devices, encrypted, with what each wants to show", async () => {
   const got: Array<{ headers: Headers; body: Uint8Array<ArrayBuffer> }> = [];
   let status = 201;
   const service = Bun.serve({
@@ -107,7 +107,7 @@ test("a question reaches subscribed devices, encrypted and without its message",
     expect(running.db.listPushSubscriptions()).toHaveLength(1);
 
     // Working alerts nobody
-    const post = { agent: "claude", host: "mbp", repo: "shop", message: "A secret plan" };
+    const post = { agent: "claude", host: "mbp", repo: "shop", message: "Ship the **secret** plan?", choices: ["Yes", "No"] };
     await call("POST", "/api/posts", { ...post, state: "working" });
     const asked = (await (
       await call("POST", "/api/posts", { ...post, state: "needs-you", topic: "Release" })
@@ -118,10 +118,12 @@ test("a question reaches subscribed devices, encrypted and without its message",
     expect(headers.get("content-encoding")).toBe("aes128gcm");
     expect(Number(headers.get("ttl"))).toBeGreaterThan(0);
     expect(Buffer.from(body).toString("latin1")).not.toContain("shop");
+    expect(Buffer.from(body).toString("latin1")).not.toContain("secret");
     expect(JSON.parse(await decrypt(body, keys, auth))).toEqual({
-      title: "Bodo · Needs you",
-      body: "shop · Release",
+      title: "shop: claude",
+      body: "Ship the secret plan?\nYes / No",
       item: `post:${asked.id}`,
+      count: 1,
     });
 
     // Signed by the key the browser subscribed with, and naming nobody
@@ -193,6 +195,114 @@ test("a question reaches subscribed devices, encrypted and without its message",
     const kept = running.db.listPushSubscriptions().map((x) => x.endpoint);
     expect(kept).toHaveLength(20);
     expect(kept).not.toContain(`${origin}/0`);
+  } finally {
+    running.stop();
+    service.stop(true);
+  }
+});
+
+test("each device chooses whether alerts show the question, and gets the number that wait", async () => {
+  const got: Array<{ path: string; body: Uint8Array<ArrayBuffer> }> = [];
+  const service = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      got.push({ path: new URL(req.url).pathname, body: new Uint8Array(await req.arrayBuffer()) });
+      return new Response(null, { status: 201 });
+    },
+  });
+  const origin = `http://127.0.0.1:${service.port}`;
+  const running = startBoardServer({
+    port: 0,
+    dbPath: ":memory:",
+    hubHost: "studio",
+    push: { allow: (u) => u.origin === origin },
+  });
+  const post = (path: string, body: unknown) =>
+    fetch(`http://127.0.0.1:${running.server.port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  try {
+    const keys = (await crypto.subtle.generateKey(ecdh, true, ["deriveBits"])) as CryptoKeyPair;
+    const auth = crypto.getRandomValues(new Uint8Array(16));
+    const p256dh = text(await crypto.subtle.exportKey("raw", keys.publicKey));
+    const subscribe = (name: string, extra: object = {}) =>
+      post("/api/push/subscription", { endpoint: `${origin}/${name}`, keys: { p256dh, auth: text(auth) }, ...extra });
+    const ask = async (message: string) => {
+      const before = got.length;
+      const { id } = (await (
+        await post("/api/posts", { agent: "claude", host: "mbp", repo: "shop", topic: message, message, state: "needs-you" })
+      ).json()) as { id: string };
+      for (let i = 0; i < 100 && got.length < before + 2; i++) await Bun.sleep(10);
+      const sent = new Map<string, { title: string; body: string; count: number }>();
+      for (const { path, body } of got.slice(before)) sent.set(path, JSON.parse(await decrypt(body, keys, auth)));
+      return { id, sent };
+    };
+
+    await subscribe("phone");
+    await subscribe("shared", { showQuestion: false });
+    const first = await ask("First?");
+    expect(first.sent.get("/phone")).toMatchObject({ title: "shop: claude", body: "First?", count: 1 });
+    expect(first.sent.get("/shared")).toMatchObject({ title: "Bodo · Needs you", body: "shop · First?", count: 1 });
+
+    // A page from before the switch existed subscribes again without a word about it
+    await subscribe("shared");
+    const second = await ask("Second?");
+    expect(second.sent.get("/shared")).toMatchObject({ title: "Bodo · Needs you", count: 2 });
+
+    // One answered elsewhere sends nothing by itself, and the next alert has it taken off
+    const before = got.length;
+    await post(`/api/posts/${first.id}/replies`, { author: "human", message: "Yes", resolve: true });
+    await subscribe("shared", { showQuestion: true });
+    const third = await ask("Third?");
+    expect(got.length).toBe(before + 2);
+    expect(third.sent.get("/shared")).toMatchObject({ title: "shop: claude", body: "Third?", count: 2 });
+  } finally {
+    running.stop();
+    service.stop(true);
+  }
+});
+
+test("a scoped board's question alerts like any other, and scoped boards can't subscribe", async () => {
+  const got: Uint8Array<ArrayBuffer>[] = [];
+  const service = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      got.push(new Uint8Array(await req.arrayBuffer()));
+      return new Response(null, { status: 201 });
+    },
+  });
+  const origin = `http://127.0.0.1:${service.port}`;
+  const running = startBoardServer({
+    port: 0,
+    dbPath: ":memory:",
+    hubHost: "studio",
+    push: { allow: (u) => u.origin === origin },
+    scopedListeners: [{ name: "team", port: 0, repos: ["shop"], hosts: ["mbp"] }],
+  });
+  try {
+    const keys = (await crypto.subtle.generateKey(ecdh, true, ["deriveBits"])) as CryptoKeyPair;
+    const auth = crypto.getRandomValues(new Uint8Array(16));
+    const p256dh = text(await crypto.subtle.exportKey("raw", keys.publicKey));
+    const sub = { endpoint: `${origin}/phone`, keys: { p256dh, auth: text(auth) } };
+    const scoped = `http://127.0.0.1:${running.scoped[0]!.server.port}`;
+    const send = (base: string, path: string, body: unknown) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await send(scoped, "/api/push/subscription", sub)).status).toBe(403);
+    expect(running.db.listPushSubscriptions()).toHaveLength(0);
+    await send(`http://127.0.0.1:${running.server.port}`, "/api/push/subscription", sub);
+
+    const asked = { agent: "helper", host: "mbp", repo: "shop", message: "Publish?", state: "needs-you" };
+    expect((await send(scoped, "/api/posts", asked)).ok).toBe(true);
+    for (let i = 0; i < 100 && got.length < 1; i++) await Bun.sleep(10);
+    expect(JSON.parse(await decrypt(got[0]!, keys, auth))).toMatchObject({ title: "shop: helper", body: "Publish?" });
   } finally {
     running.stop();
     service.stop(true);

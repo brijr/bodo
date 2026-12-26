@@ -38,6 +38,23 @@ async function subscription(): Promise<PushSubscription | null> {
   return (await reg?.pushManager.getSubscription()) ?? null;
 }
 
+const SHOW_QUESTION = "bodo:alert-question";
+
+/** Whether alerts on this device say what is asked, not only where. */
+export function showsQuestion(): boolean {
+  try {
+    return localStorage.getItem(SHOW_QUESTION) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setShowsQuestion(on: boolean): void {
+  try {
+    localStorage.setItem(SHOW_QUESTION, on ? "1" : "0");
+  } catch {}
+}
+
 /** Subscribes this device, or confirms that it still is. */
 export async function enablePush(): Promise<void> {
   await navigator.serviceWorker.register("/sw.js");
@@ -54,7 +71,7 @@ export async function enablePush(): Promise<void> {
   }
   sub ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   const { endpoint, keys } = sub.toJSON();
-  await send("POST", "/api/push/subscription", { endpoint, keys });
+  await send("POST", "/api/push/subscription", { endpoint, keys, showQuestion: showsQuestion() });
 }
 
 export async function disablePush(): Promise<void> {

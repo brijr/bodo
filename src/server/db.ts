@@ -30,6 +30,8 @@ export interface PushSubscriptionKeys {
   endpoint: string;
   p256dh: string;
   auth: string;
+  /** Whether this device's alerts say what is asked. Left as it was when not given. */
+  showQuestion?: boolean;
 }
 
 export interface PushLogEntry {
@@ -347,6 +349,7 @@ export class BoardDb {
       // Nobody recorded who saw these answers; '' means unknown
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
+      `ALTER TABLE push_subscriptions ADD COLUMN show_question INTEGER NOT NULL DEFAULT 1;`,
       `ALTER TABLE posts ADD COLUMN taken_by TEXT;`,
       `ALTER TABLE posts ADD COLUMN woken_at TEXT;`,
       `ALTER TABLE posts ADD COLUMN deferred_at TEXT;`,
@@ -1625,19 +1628,22 @@ export class BoardDb {
   }
 
   listPushSubscriptions(): PushSubscriptionKeys[] {
-    return this.db
-      .query(`SELECT endpoint, p256dh, auth FROM push_subscriptions`)
-      .all() as PushSubscriptionKeys[];
+    const rows = this.db
+      .query(`SELECT endpoint, p256dh, auth, show_question FROM push_subscriptions`)
+      .all() as Array<PushSubscriptionKeys & { show_question: number }>;
+    return rows.map(({ show_question, ...sub }) => ({ ...sub, showQuestion: show_question === 1 }));
   }
 
   savePushSubscription(sub: PushSubscriptionKeys, keep = 20): void {
     this.db
       .query(
-        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?1, ?2, ?3, ?4)
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question)
+         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1))
          ON CONFLICT(endpoint) DO UPDATE SET
-           p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at`
+           p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at,
+           show_question = coalesce(?5, show_question)`
       )
-      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString());
+      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null);
     this.db
       .query(
         `DELETE FROM push_subscriptions WHERE rowid NOT IN

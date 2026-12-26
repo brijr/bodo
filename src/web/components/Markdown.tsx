@@ -1,9 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { cn } from "cn";
+import { plainText } from "../../shared/plain";
 import { copyToClipboard, t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Button } from "./ui/button";
+
+export { plainText };
 
 export function CopyTextButton({
   text,
@@ -247,20 +250,6 @@ export function Markdown({ text, className }: { text: string; className?: string
       })}
     </div>
   );
-}
-
-/** One line of plain text for dense rows: the same message without its markup. */
-export function plainText(text: string): string {
-  return text
-    .replace(/```[^\n]*\n?/g, " ")
-    .replace(/!\[[^\]\n]*\](?:\([^\s)]*\))?/g, "")
-    .replace(/!\[[^\]\n]*$/g, "")
-    .replace(/\[Attached image[^\]]*\]/gi, "")
-    .replace(/\[([^\]\n]+)\]\((?:https?|t3-thread|t3code):\/\/[^\s)]+\)/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 interface ClampedMarkdownProps {
