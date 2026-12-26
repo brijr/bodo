@@ -23,7 +23,7 @@ export interface Pulse {
 const KINDS: Array<{ id: PostKind; label: string }> = [
   { id: "done", label: "Finished" },
   { id: "answered", label: "Answered" },
-  { id: "progress", label: "In progress" },
+  { id: "progress", label: "Progress" },
   { id: "notes", label: "Notes" },
 ];
 
