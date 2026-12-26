@@ -152,7 +152,7 @@
   --warning-surface: oklch(0.23 0.025 75);
   --destructive-surface: oklch(0.23 0.03 25);
   --row-hover: oklch(0.2 0 0);
-  --card-under: oklch(0.18 0 0);
+  --card-under: oklch(0.24 0 0);
   --thread-line: oklch(0.335 0 0);
 }
 
@@ -288,12 +288,12 @@
   background: color-mix(in oklab, var(--card-under) calc(var(--depth) * 50%), var(--card));
 }
 
-/* Never past the sides of its card, or in the edge that shows under the one on top */
+/* Never over the line round its card, or in the edge that shows under the one on top */
 .stack-body {
   --aside: calc(var(--depth) * var(--stack-step));
   position: relative;
   transform: translateY(var(--aside));
-  clip-path: inset(0 var(--aside) calc(max(0px, var(--stack-grow)) + var(--aside)) round var(--radius-2xl));
+  clip-path: inset(0 calc(var(--aside) + var(--border-hairline)) calc(max(0px, var(--stack-grow)) + var(--aside)) round var(--radius-2xl));
 }
 
 .bodo-wordmark-en,
