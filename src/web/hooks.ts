@@ -7,11 +7,34 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, sendAnswer, type AnswerTarget } from "./api";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
+import {
+  AWAY_MS,
+  Looking,
+  cameIn,
+  compact,
+  isFinished,
+  isNew,
+  isUnseen,
+  keepOlder,
+  markSeen,
+  mergeSeen,
+  mostlyVisible,
+  openSeen,
+  reachesBack,
+  readSeen,
+  stampGone,
+  stampLeft,
+  writeSeen,
+  type Seen,
+} from "./seen";
+import { browserStorage } from "./stateCache";
+import type { BoardState, Post } from "../shared/types";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -631,76 +654,154 @@ export function useDrafts(storageKey: string) {
   return [useSyncExternalStore(store.subscribe, store.read), store.set] as const;
 }
 
-const LAST_SEEN_KEY = "bodo:lastSeenAt";
-const NEW_SINCE_KEY = "bodo:newSince";
-const AWAY_THRESHOLD_MS = 60_000;
+/** How often a list checks which of its rows are on screen. */
+const LOOK_EVERY_MS = 250;
+const RETRY_OLDER_MS = 30_000;
 
 /**
- * Tracks when the user last looked at the board, so it can show what finished since.
- * A reload is not a new look. The first visit starts from now.
+ * What finished while you were not looking. A post stays new until its row has been on screen or
+ * was opened, and you have then been away for a minute.
+ *
+ * Takes the board's latest posts, or null while they are only the ones saved from last time.
  */
-export function useLastSeen() {
-  const [seenBefore, setSeenBefore] = useState<number>(() => {
-    const now = Date.now();
-    try {
-      const read = (key: string) => Number(localStorage.getItem(key)) || 0;
-      const last = read(LAST_SEEN_KEY);
-      if (last > 0) return now - last < AWAY_THRESHOLD_MS ? read(NEW_SINCE_KEY) || last : last;
-      localStorage.setItem(LAST_SEEN_KEY, String(now));
-    } catch {
-      // Ignore storage errors
-    }
-    return now;
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(NEW_SINCE_KEY, String(seenBefore));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [seenBefore]);
+export function useSeen(stream: Post[] | null) {
+  const [storage] = useState(browserStorage);
+  const [opened] = useState(() => openSeen(storage, Date.now()));
+  const [seen, setSeen] = useState(opened.seen);
+  const [left, setLeft] = useState(opened.left);
+  /** What finished unseen and is no longer among the latest posts. */
+  const [older, setOlder] = useState<Post[]>([]);
 
-  const hiddenAtRef = useRef<number | null>(null);
-
-  const stampNow = useCallback(() => {
-    const now = Date.now();
-    try {
-      localStorage.setItem(LAST_SEEN_KEY, String(now));
-    } catch {
-      // Ignore storage errors
-    }
-    return now;
-  }, []);
-
-  const markSeen = useCallback(() => {
-    const now = stampNow();
-    setSeenBefore(now);
-  }, [stampNow]);
+  const now = useRef(seen);
+  const update = useCallback(
+    (change: (seen: Seen) => Seen) => {
+      const next = change(now.current);
+      if (next === now.current) return;
+      now.current = writeSeen(storage, next);
+      setSeen(now.current);
+    },
+    [storage]
+  );
 
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAtRef.current = stampNow();
-      } else if (hiddenAtRef.current !== null) {
-        const leftAt = hiddenAtRef.current;
-        hiddenAtRef.current = null;
-        if (Date.now() - leftAt >= AWAY_THRESHOLD_MS) {
-          setSeenBefore(leftAt);
-        }
-      }
+    writeSeen(storage, now.current);
+    stampGone(storage, left);
+  }, [storage, left]);
+
+  useEffect(() => {
+    let leftAt: number | null = null;
+    const onLeave = () => {
+      leftAt = Date.now();
+      stampLeft(storage, leftAt);
     };
-    const onHide = () => {
-      hiddenAtRef.current = stampNow();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") return onLeave();
+      if (leftAt !== null && Date.now() - leftAt >= AWAY_MS) setLeft(leftAt);
+      leftAt = null;
+      // Another tab may have shown you more
+      update((seen) => {
+        const stored = readSeen(storage);
+        return stored ? mergeSeen(seen, stored) : seen;
+      });
     };
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pagehide", onLeave);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pagehide", onLeave);
     };
-  }, [stampNow]);
+  }, [storage, update]);
 
-  return { seenBefore, markSeen };
+  const latest = useRef({ stream, left });
+  /** Whether `older` has everything the stream no longer does. */
+  const complete = useRef(false);
+  const askedAt = useRef(-Infinity);
+  const fetchOlder = useCallback(async () => {
+    if (performance.now() - askedAt.current < RETRY_OLDER_MS) return;
+    askedAt.current = performance.now();
+    try {
+      const since = new Date(now.current.since).toISOString();
+      const res = await fetch(`/api/state?limit=200&since=${encodeURIComponent(since)}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const found = ((await res.json()) as BoardState).stream;
+      const { stream, left } = latest.current;
+      const shown = new Set(stream?.map((p) => p.id));
+      complete.current = true;
+      setOlder(found.filter((p) => isFinished(p) && !shown.has(p.id) && isNew(now.current, p, left)));
+    } catch {
+      // Tried again with a later update
+    }
+  }, []);
+
+  useEffect(() => {
+    const before = latest.current.stream ?? [];
+    latest.current = { stream, left };
+    if (!stream) return;
+    const kept = complete.current || reachesBack(now.current, stream) ? keepOlder(older, before, stream) : null;
+    complete.current = kept !== null;
+    if (!kept) return void fetchOlder();
+    const news = kept.filter((p) => isNew(now.current, p, left));
+    if (kept !== older || news.length !== older.length) setOlder(news);
+    update((seen) => compact(seen, [...stream, ...news], left));
+    // What is older only changes here, and what is seen matters the next time the board changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream, left, fetchOlder, update]);
+
+  return {
+    isNew: (p: Post) => isNew(seen, p, left),
+    isUnseen: (p: Post) => isUnseen(seen, p),
+    markSeen: useCallback((posts: Post[]) => update((seen) => markSeen(seen, posts, Date.now())), [update]),
+    /** Counts everything as seen and gone, these posts and any there are besides. */
+    clear: (shown: Post[]) =>
+      update(({ since }) => ({
+        since: Math.max(since, ...[...shown, ...older, ...(stream ?? [])].map(cameIn)),
+        posts: {},
+      })),
+    /** Fetches the older ones again, for something you wrote on one. */
+    refreshOlder: () => {
+      if (older.length === 0) return;
+      askedAt.current = -Infinity;
+      void fetchOlder();
+    },
+    /** Finished and not seen, from before the latest posts. */
+    older,
+    /** Changes with each new look at the board. */
+    look: left,
+  };
+}
+
+export type News = ReturnType<typeof useSeen>;
+
+/** Reports rows once they have been in front of you for a second. `rows` are the ones still to see, by motion id. */
+export function useLooking<T>(list: RefObject<HTMLElement | null>, rows: Map<string, T>, onSeen: (seen: T[]) => void) {
+  const latest = useRef({ rows, onSeen });
+  latest.current = { rows, onSeen };
+  const idle = rows.size === 0;
+  useEffect(() => {
+    if (idle) return;
+    const looking = new Looking();
+    const timer = setInterval(() => {
+      const { rows, onSeen } = latest.current;
+      const seen = looking.step(performance.now(), onScreen(list.current, rows));
+      if (seen.length > 0) onSeen(seen.map((id) => rows.get(id)!));
+    }, LOOK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [idle, list]);
+}
+
+/** Which of these rows you can see: not behind a page or dialog, nor under the header or the tab bar. */
+function onScreen(list: HTMLElement | null, rows: Map<string, unknown>): string[] {
+  if (!list || document.visibilityState !== "visible") return [];
+  if (document.querySelector('[data-post-page], [role="dialog"]')) return [];
+  const edge = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+  const tabs = edge(".bodo-tabs");
+  const view = {
+    top: edge(".bodo-header")?.bottom ?? 0,
+    bottom: Math.min(tabs?.height ? tabs.top : innerHeight, visualViewport ? visualViewport.offsetTop + visualViewport.height : innerHeight),
+  };
+  return [...list.querySelectorAll<HTMLElement>("[data-motion]")]
+    .filter((el) => rows.has(el.dataset.motion!) && mostlyVisible(el.getBoundingClientRect(), view))
+    .map((el) => el.dataset.motion!);
 }
 
 /** What can take the board's place. */

@@ -47,9 +47,9 @@ import {
   useBoardPage,
   useDrafts,
   useKeyboardInset,
-  useLastSeen,
   useNewestFirst,
   usePullToRefresh,
+  useSeen,
   useStableOrder,
   useUndoableActions,
 } from "./hooks";
@@ -476,7 +476,8 @@ export function App() {
   // Remembered on this device, like a draft
   const [clearedAnswers, setClearedAnswer] = useDrafts("bodo:cleared-answers");
 
-  const { seenBefore, markSeen } = useLastSeen();
+  // The state saved from last time is cut short, so it can't say what there is
+  const news = useSeen(state && state !== initialCachedState ? state.stream : null);
 
   const repoPulse = useMemo(() => {
     const map = new Map<string, { waiting: number; running: number; failed: number }>();
@@ -838,6 +839,9 @@ export function App() {
     (p) => isUndelivered(p) && !isCleared(p)
   );
   const hasSearch = searchQuery.trim().length > 0;
+  const olderNews = news.older.filter(
+    (p) => !hasSearch && (!activeRepo || p.repo?.toLowerCase() === activeRepo.toLowerCase())
+  );
   const isBrandNewEmpty =
     filtered &&
     !activeRepo &&
@@ -1182,7 +1186,7 @@ export function App() {
                 activePostIds={NO_IDS}
                 repoFilter={activeRepo}
                 searchQuery={searchQuery}
-                seenBefore={seenBefore}
+                news={news}
                 onRefresh={() => void fetchState()}
               />
             </>
@@ -1290,14 +1294,15 @@ export function App() {
             />
             <StreamSection
               key="finished"
-              posts={filtered.stream.filter((p) => !undelivered.includes(p))}
+              posts={[...filtered.stream.filter((p) => !undelivered.includes(p)), ...olderNews]}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
               searchQuery={searchQuery}
-              seenBefore={seenBefore}
-              onMarkSeen={markSeen}
-              onShowAll={() => openPage("activity")}
-              onRefresh={() => void fetchState()}
+              news={news}
+              onRefresh={() => {
+                void fetchState();
+                news.refreshOlder();
+              }}
             />
             </div>
             {/* What the header and the tab bar don't have */}
