@@ -175,7 +175,7 @@ There is no App Store version. You build it yourself, which takes a Mac with Xco
    ```
 
 2. In Xcode, sign in under **Settings → Accounts**, choose your iPhone at the top and press **Run**. Xcode sets up the rest with Apple. The app runs for a year, then needs building again.
-3. Give Bodo a key, so it can send to the app. On [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list), make a key with **Apple Push Notifications service**, for both sandbox and production. If Apple only lets you pick one, or you want a key that can't reach your other apps, pick production. That key reaches a copy from TestFlight, but one run straight from Xcode gets no notifications. Put the file in `~/.bodo` under the name it came with, add it to `~/.bodo/config.json`, and restart Bodo:
+3. Give Bodo a key, so it can send to the app. On [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list), make a key with **Apple Push Notifications service**, for both sandbox and production. Such a key can send to all your apps. Apple makes one for Bodo alone for only one of the two. Choose production for that: it reaches a copy from TestFlight, but one run straight from Xcode gets no notifications. Put the file in `~/.bodo` under the name it came with, add it to `~/.bodo/config.json`, and restart Bodo:
 
    ```json
    { "apple": { "key": "AuthKey_ABCDE12345.p8", "team": "ABCDE12345" } }
