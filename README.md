@@ -41,6 +41,8 @@ On iPhone, Bodo uses a solid header when opened from the Home Screen. If you add
 
 Bodo opens from a copy saved on your device, with the board as you last saw it, and catches up behind it. Until it has, the top says how old the board is. A new version is saved the same way: it opens by itself if you have only just opened Bodo, and otherwise waits for you to tap **Reload** when **Update ready** appears.
 
+Answers you give without a connection wait on your device and go out by themselves once there is one, also after you close Bodo, for up to 12 hours. Until then you can undo them. If the question has closed or been answered elsewhere by then, yours is not sent and Bodo tells you so.
+
 ---
 
 ## Quick start

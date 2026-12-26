@@ -9,11 +9,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { toast } from "@ui-sdk/react/toast";
-import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget } from "./api";
-import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
+import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
+import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
+import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
-import { copyToClipboard, oldestFirst } from "./utils";
+import { answeredLabel, copyToClipboard, oldestFirst } from "./utils";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -111,6 +112,10 @@ async function copyWords(words: string) {
   if (!copied) throw new Error("Could not copy");
 }
 
+/** Not worth saying that an answer waits for a connection that is back this soon. */
+const TELL_AFTER_MS = { connected: 3000, not: 400 };
+const RETRY_MS = 20_000;
+
 /**
  * Hides an item right away, then performs its action after a short undo
  * window. The delivery timer is separate from the toast's, which pauses when
@@ -118,8 +123,14 @@ async function copyWords(words: string) {
  *
  * An answer is kept on this device until Bodo has it. If the page closes
  * first, the next one sends it, under the same key so it can't arrive twice.
+ * One that can't be sent is in `waiting`, and goes out once `connected` or
+ * something else suggests that it can.
  */
-export function useUndoableActions(onSettled: () => void, onUndone?: (id: string, byKey: boolean) => void) {
+export function useUndoableActions(
+  onSettled: () => void,
+  onUndone?: (id: string, byKey: boolean) => void,
+  connected?: boolean
+) {
   const [acting, setActing] = useState<ReadonlyMap<string, Acting>>(() => new Map());
   const pending = useRef(new Map<string, PendingAction>());
   const [outbox] = useState(() => createOutbox());
@@ -127,6 +138,8 @@ export function useUndoableActions(onSettled: () => void, onUndone?: (id: string
   settledRef.current = onSettled;
   const undoneRef = useRef(onUndone);
   undoneRef.current = onUndone;
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
 
   const start = useCallback((id: string, action: Acting) => {
     setActing((prev) => new Map(prev).set(id, action));
@@ -140,46 +153,92 @@ export function useUndoableActions(onSettled: () => void, onUndone?: (id: string
       return next;
     });
   }, []);
-
-  /** It is no longer on its way, and what you typed goes back where you typed it. */
-  const restore = useCallback(
-    (answer: Outgoing | undefined) => {
-      if (!answer || !outbox.remove(answer.key) || !answer.draftKey) return;
-      const drafts = draftStore(ANSWER_DRAFTS);
-      drafts.set(answer.draftKey, putBack(answer.text, drafts.read()[answer.draftKey]));
+  const settle = useCallback(
+    (id: string, key: string) => {
+      settledRef.current();
+      setTimeout(() => stop(id, key), SETTLE_MS);
     },
-    [outbox]
+    [stop]
   );
+
+  /** What you typed goes back where you typed it. */
+  const giveBack = useCallback((answer: Outgoing) => {
+    if (!answer.draftKey) return;
+    const drafts = draftStore(ANSWER_DRAFTS);
+    drafts.set(answer.draftKey, putBack(answer.text, drafts.read()[answer.draftKey]));
+  }, []);
+
+  const failed = useCallback((about: string, why: string, words?: string | false, typed = true) => {
+    toast.error("Not sent", {
+      description: createElement(
+        "span",
+        null,
+        about && oneLine(about),
+        why,
+        words && createElement("span", { className: "mt-1 line-clamp-4 whitespace-pre-wrap wrap-anywhere text-foreground" }, words)
+      ),
+      duration: words ? Infinity : 10_000,
+      action: words && typed ? { label: "Copy", onAction: () => copyWords(words) } : undefined,
+    });
+  }, []);
+
+  const became = useCallback(
+    (answer: Outgoing, outcome: Outcome) => {
+      const { id, key, about, text, draftKey, waiting } = answer;
+      if (outcome === "sent") return settle(id, key);
+      if (outcome === "arrived") {
+        settledRef.current();
+        toast(`${answeredLabel(text, "").trim()} had already been sent`, { description: about && oneLine(about) });
+        return;
+      }
+      if (typeof outcome === "string") return;
+      // Turned down, most likely because the board has moved on
+      giveBack(answer);
+      stop(id, key);
+      settledRef.current();
+      // The card it goes back to may be gone, so the message holds on to what you wrote. What you
+      // tapped a while ago it only reminds you of
+      failed(about, outcome.refused, draftKey ? text : waiting && `You answered “${text}”.`, Boolean(draftKey));
+    },
+    [failed, giveBack, settle, stop]
+  );
+
+  const [waiting, setWaiting] = useState<Outgoing[]>([]);
+  const [queue] = useState(() => {
+    const queue: AnswerQueue = createAnswerQueue({
+      outbox,
+      onChange: () => setWaiting(queue.waiting()),
+      onOutcome: (answer, outcome) => becameRef.current(answer, outcome),
+      onSent: (sent) =>
+        sent.length === 1
+          ? toast(answeredLabel(sent[0]!.text, "Sent"), { description: sent[0]!.about && oneLine(sent[0]!.about) })
+          : toast(`${sent.length} answers sent`),
+    });
+    return queue;
+  });
+  const becameRef = useRef(became);
+  becameRef.current = became;
 
   const deliver = useCallback(
     async (id: string, { key, about, run, answer }: Pick<PendingAction, "key" | "about" | "run" | "answer">) => {
+      if (answer) {
+        const on = connectedRef.current;
+        const tellAfter = on === undefined ? undefined : on ? TELL_AFTER_MS.connected : TELL_AFTER_MS.not;
+        const outcome = await queue.deliver(answer, tellAfter);
+        if (outcome === "sent") await run(key);
+        became(answer, outcome);
+        return;
+      }
       try {
         await run(key);
-        if (answer) outbox.remove(key);
-        settledRef.current();
-        setTimeout(() => stop(id, key), SETTLE_MS);
+        settle(id, key);
       } catch (err) {
-        restore(answer);
         stop(id, key);
-        // Turned down, most likely because the board has moved on
-        const refused = !(err instanceof Unreachable);
-        if (refused) settledRef.current();
-        // The card it goes back to may be gone, so the message holds on to what you wrote
-        const words = refused && answer?.draftKey && answer.text;
-        toast.error("Not sent", {
-          description: createElement(
-            "span",
-            null,
-            about && oneLine(about),
-            errorText(err),
-            words && createElement("span", { className: "mt-1 line-clamp-4 whitespace-pre-wrap wrap-anywhere text-foreground" }, words)
-          ),
-          duration: words ? Infinity : 10_000,
-          action: words ? { label: "Copy", onAction: () => copyWords(words) } : undefined,
-        });
+        if (!(err instanceof Unreachable)) settledRef.current();
+        failed(about, errorText(err));
       }
     },
-    [outbox, restore, stop]
+    [became, failed, queue, settle, stop]
   );
 
   const commit = useCallback(
@@ -194,21 +253,38 @@ export function useUndoableActions(onSettled: () => void, onUndone?: (id: string
     [deliver]
   );
 
+  /** Takes back an answer that waits for a connection. */
+  const undoWaiting = useCallback(
+    (key: string, byKey = false) => {
+      const answer = queue.undo(key);
+      if (!answer) return;
+      haptic("light");
+      giveBack(answer);
+      stop(answer.id, key);
+      undoneRef.current?.(answer.id, byKey);
+    },
+    [giveBack, queue, stop]
+  );
+
   const undo = useCallback(
     (id?: string) => {
       const target = id ?? [...pending.current.keys()].at(-1);
       const action = target ? pending.current.get(target) : undefined;
-      if (!target || !action) return;
+      if (!target || !action) {
+        const last = id ? undefined : queue.waiting().at(-1);
+        if (last) undoWaiting(last.key, true);
+        return;
+      }
       haptic("light");
       pending.current.delete(target);
       clearTimeout(action.timer);
       toast.dismiss(action.toastId);
-      restore(action.answer);
+      if (action.answer && outbox.remove(action.answer.key)) giveBack(action.answer);
       stop(target, action.key);
       // Without one it is the key for whatever was last
       undoneRef.current?.(target, id === undefined);
     },
-    [restore, stop]
+    [giveBack, outbox, queue, stop, undoWaiting]
   );
 
   const begin = useCallback(
@@ -238,35 +314,66 @@ export function useUndoableActions(onSettled: () => void, onUndone?: (id: string
   const send: Send = useCallback(
     ({ id, label, about, to, text, draftKey, onSent }) => {
       if (pending.current.has(id)) return;
+      queue.replace(id);
       const key = newSendKey();
       const answer: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
       outbox.add(answer);
       if (draftKey) draftStore(ANSWER_DRAFTS).set(draftKey, "");
-      const run = async () => {
-        await sendAnswer(to, text, key);
-        onSent?.();
-      };
-      begin(id, { key, label, about, run, answer });
+      begin(id, { key, label, about, run: async () => onSent?.(), answer });
     },
-    [begin, outbox]
+    [begin, outbox, queue]
   );
 
   // Left from a page that closed before it heard back
   useEffect(() => {
-    const timers = outbox.all().map((answer) => {
-      const { id, key, text, about, to, at } = answer;
-      // After an hour it is only looked up, and nobody is waiting for it to go
-      const late = isStale(at, Date.now());
+    const left = outbox.all().filter((o) => !o.undone);
+    const timers = left.flatMap((answer) => {
+      const { id, key, about, at } = answer;
+      // After this long it is only looked up, and nobody is waiting for it to go
+      const late = isStale(at, Date.now(), KEEP_MS);
       if (!late) start(id, { key, at });
+      // Those go with the others that wait
+      if (answer.waiting) return [];
       const resume = () => {
         // Sent or undone in another tab meanwhile
         if (!outbox.all().some((o) => o.key === key)) return stop(id, key);
-        void deliver(id, { key, about, answer, run: () => sendAnswer(to, text, key) });
+        void deliver(id, { key, about, answer, run: async () => {} });
       };
       return setTimeout(resume, late ? 0 : Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()));
     });
+    setWaiting(queue.waiting());
+    void queue.flush();
     return () => timers.forEach(clearTimeout);
-  }, [deliver, outbox, start, stop]);
+  }, [deliver, outbox, queue, start, stop]);
+
+  // Whatever suggests that there is a connection again
+  useEffect(() => {
+    if (connected) queue.reconnected();
+  }, [connected, queue]);
+  const anyWaiting = waiting.length > 0;
+  useEffect(() => {
+    const retry = () => document.visibilityState === "visible" && void queue.flush();
+    // Another tab sent one, or took it back
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== OUTBOX_KEY) return;
+      setWaiting(queue.waiting());
+      settledRef.current();
+      const left = new Set(outbox.all().flatMap((o) => (o.undone ? [] : o.key)));
+      for (const { id, key } of waitingRef.current) if (!left.has(key)) setTimeout(() => stop(id, key), SETTLE_MS);
+    };
+    window.addEventListener("online", queue.reconnected);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", retry);
+    const timer = anyWaiting ? setInterval(retry, RETRY_MS) : undefined;
+    return () => {
+      window.removeEventListener("online", queue.reconnected);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", retry);
+      clearInterval(timer);
+    };
+  }, [anyWaiting, outbox, queue, stop]);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
 
   // A hidden page can be frozen before the timer fires (phones especially).
   useEffect(() => {
@@ -282,7 +389,7 @@ export function useUndoableActions(onSettled: () => void, onUndone?: (id: string
     };
   }, [commit]);
 
-  return { acting, defer, send, undo };
+  return { acting, defer, send, undo, waiting, undoWaiting };
 }
 
 /**

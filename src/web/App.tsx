@@ -31,6 +31,7 @@ import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
 import { TabBar, type Tab } from "./components/TabBar";
+import { WaitingAnswers } from "./components/WaitingAnswers";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import {
@@ -358,13 +359,14 @@ export function App() {
 
   const cardsRef = useRef<CardsHandle>(null);
   const singleTaps = useSingleTaps();
-  const { acting: hidden, defer, send, undo } = useUndoableActions(
+  const { acting: hidden, defer, send, undo, waiting, undoWaiting } = useUndoableActions(
     () => void fetchState(),
     (id, byKey) => {
       // The toast goes at once, with a card's answers maybe right under it
       singleTaps();
       cardsRef.current?.undone(id.replace(/^later:/, ""), byKey);
-    }
+    },
+    connected
   );
 
   const openComposer = useCallback((mode?: ComposerMode) => {
@@ -1283,6 +1285,7 @@ export function App() {
               </p>
             </div>
             )}
+            <WaitingAnswers answers={waiting} connected={connected} onUndo={undoWaiting} />
             <NeedsYou
               ref={cardsRef}
               items={filtered.needsYou}

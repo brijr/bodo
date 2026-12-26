@@ -4,7 +4,7 @@ import { renderToString } from "react-dom/server";
 import { toast } from "@ui-sdk/react/toast";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
 import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
-import { ANSWER_DRAFTS, createOutbox } from "../src/web/drafts";
+import { ANSWER_DRAFTS, createOutbox, draftStore } from "../src/web/drafts";
 import { useUndoableActions } from "../src/web/hooks";
 
 const HOUR = 3_600_000;
@@ -113,11 +113,35 @@ test("words Bodo turned down stay in the message until you copy or close it", as
   expect(refused.duration).toBe(Infinity);
   await refused.action!.onAction!(undefined, {} as never);
   expect(copied).toBe("Only after\nthe backup");
+});
 
-  // Without a connection the card is still there, with the words back in it
-  const offline = await send();
-  expect(renderToString(offline.description as ReactElement)).not.toContain("backup");
-  expect(offline.action).toBeUndefined();
+test("without a connection an answer is not called unsent: it is kept, words and all, until it can go or is taken back", async () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  const soon = setTimeout;
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
+  const errors = spyOn(toast, "error").mockImplementation(() => "");
+  spies.push(errors, { mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
+  let actions!: ReturnType<typeof useUndoableActions>;
+  renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
+  const words = "Only after\nthe backup";
+  actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: words, draftKey: "post:p1" });
+  await Bun.sleep(50);
+
+  expect(errors).not.toHaveBeenCalled();
+  const [left] = createOutbox(storage).all();
+  expect(left).toMatchObject({ id: "post:p1", text: words, about: "shop: Ship it?", to, waiting: true });
+  // They are in one place at a time
+  expect(draftStore(ANSWER_DRAFTS).read()["post:p1"]).toBeUndefined();
+
+  answers = [{ sent: false }];
+  actions.undoWaiting(left!.key);
+  await Bun.sleep(50);
+  expect(draftStore(ANSWER_DRAFTS).read()["post:p1"]).toBe(words);
+  expect(createOutbox(storage).all()).toEqual([]);
+  expect(asked.at(-1)!.path).toBe(`/api/sent/${left!.key}`);
+  draftStore(ANSWER_DRAFTS).set("post:p1", "");
 });
 
 test("a tapped answer is kept too, so a page that closes early leaves it for the next one", async () => {

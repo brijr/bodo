@@ -66,6 +66,10 @@ export interface Outgoing {
   /** The draft it goes back to, if it was typed. */
   draftKey?: string;
   at: number;
+  /** It couldn't be sent yet, and the board says so. */
+  waiting?: true;
+  /** Taken back while it waited, and only kept to learn whether it had arrived. */
+  undone?: true;
 }
 
 export const OUTBOX_KEY = "bodo:outbox";
@@ -73,11 +77,13 @@ export const OUTBOX_KEY = "bodo:outbox";
 const RESEND_MS = 60 * 60_000;
 
 /** Whether something sent `at` that time is too old to send again without asking. */
-export const isStale = (at: number, now: number) => Math.abs(now - at) > RESEND_MS;
+export const isStale = (at: number, now: number, limit = RESEND_MS) => Math.abs(now - at) > limit;
 
 export interface Outbox {
   all(): Outgoing[];
   add(entry: Outgoing): void;
+  /** Whether it was still there to change. */
+  update(key: string, change: Partial<Pick<Outgoing, "waiting" | "undone">>): boolean;
   /** Whether it was still there, so what is undone in one tab is not sent by another. */
   remove(key: string): boolean;
 }
@@ -105,6 +111,12 @@ export function createOutbox(storage: StorageLike | null = browserStorage()): Ou
   return {
     all,
     add: (entry) => save([...all(), entry]),
+    update(key, change) {
+      const entries = all();
+      if (!entries.some((o) => o.key === key)) return false;
+      save(entries.map((o) => (o.key === key ? { ...o, ...change } : o)));
+      return true;
+    },
     remove(key) {
       const entries = all();
       const left = entries.filter((o) => o.key !== key);
