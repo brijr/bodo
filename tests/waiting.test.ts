@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { closingSentences, pointsToThread, refersToBodo, splitQuestion, waitingPhrase } from "../src/server/waiting";
+import { closingAsk, closingSentences, pointsToThread, refersToBodo, splitQuestion, waitingPhrase } from "../src/server/waiting";
 import { snippet } from "../src/t3/reader";
 import { extractMessagesFromShow, latestAssistantMessage } from "../src/web/utils";
 
@@ -105,6 +105,57 @@ test("splitQuestion keeps short asks whole and splits long reports into question
   const choiceSplit = splitQuestion(withTrailingChoices);
   expect(choiceSplit.summary).toBe("Which option do you want?\n1. Ship now\n2. Hold until Monday");
   expect(choiceSplit.details).toContain("Finished auditing all 5 services");
+});
+
+const REPORT = [
+  "The importer now retries on its own, and the nightly run went through twice without help.",
+  "",
+  "- **Ready for review:** the exporter change from yesterday, which another team has.",
+  "- The staging copy needs your approval step removed, so I removed it.",
+  "- The settings page says it is still waiting for approval, which is only old wording.",
+  "",
+].join("\n");
+
+test("a stopped thread asks something only when its closing words do", () => {
+  // The phrases are all in the report, and none in how it ends
+  for (const end of [
+    "Everything is merged and the site is healthy. The next check is tomorrow morning.",
+    "I'll look at the exporter again once its own tests have finished.",
+  ]) {
+    const full = `${REPORT}\n${end}`;
+    expect(waitingPhrase(full)).not.toBeNull();
+    expect(closingAsk(full, null)).toBeNull();
+  }
+
+  // What the card shows is what counts, so the card is the same as before
+  for (const end of [
+    "Want me to merge the exporter change too?",
+    "Should I turn the old importer off? It has not run since Monday.",
+    "Which one first?\n1. The exporter\n2. The settings page",
+    "Should I go ahead with the exporter?\n- Yes, merge it\n- No, leave it open",
+    "Does the new wording look right?\n[Preview](https://example.com/preview)",
+    "Waiting for your review.",
+    "The exporter is your call.",
+  ]) {
+    const full = `${REPORT}\n${end}`;
+    expect(closingAsk(full, null)).toEqual({ summary: end, details: REPORT.trim() });
+  }
+});
+
+test("a stopped thread's closing words are read the same way in one long paragraph and in a cut-down message", () => {
+  const work = "I moved the importer to the new queue and checked every step of the nightly run by hand. ".repeat(5);
+  const asks = closingAsk(`${work}Waiting for your review.`, null);
+  expect(asks?.summary).toEndWith("Waiting for your review.");
+  expect(closingAsk(`Ready for your review was the old label. ${work}It is live.`, null)).toBeNull();
+
+  // An older relay sends only the start and the end
+  expect(closingAsk(null, "The nightly run is fixed and … Want me to merge it?")?.summary).toBe("…Want me to merge it?");
+  expect(closingAsk(null, "Want me to say what changed? It was … Merged, and the site is healthy.")).toBeNull();
+  expect(closingAsk(null, "Moved it to the … Waiting for your review.")).not.toBeNull();
+
+  // Short enough to be shown whole, so all of it counts
+  expect(closingAsk("Want me to merge it? The checks pass.", null)?.summary).toBe("Want me to merge it? The checks pass.");
+  expect(closingAsk(null, null)).toBeNull();
 });
 
 test("refersToBodo identifies messages that point at a Bodo post", () => {

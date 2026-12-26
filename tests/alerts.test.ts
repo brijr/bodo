@@ -629,6 +629,39 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     }
   });
 
+  test("a stopped thread that asks nothing in its closing words makes no card and no alert", () => {
+    const running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+    try {
+      const alerts: string[] = [];
+      running.hub.subscribe((e) => {
+        if (e.type === "needs_you") alerts.push((e.data as NeedsYouItem).id);
+      });
+      const report = [
+        "The importer is on the new queue, and both nightly runs went through without help.",
+        "The exporter change is ready for review by the other team, and nothing here depends on it.",
+        "I also cleaned up the old labels, so the settings page no longer says it is waiting for approval.",
+        "The dashboard shows the last ten runs, with how long each one took and what it picked up.",
+      ].join("\n");
+      const stopped = (id: string, end: string) =>
+        makeThread(id, {
+          runStatus: "completed",
+          latestMessage: end,
+          latestMessageFull: `${report}\n\n${end}`,
+          latestMessageId: `m-${id}`,
+          latestMessageAt: new Date().toISOString(),
+        });
+      syncThreads(running.hub, [
+        stopped("reports", "Everything is live and the site is healthy."),
+        stopped("asks", "Want me to turn the old importer off?"),
+      ]);
+
+      expect(running.hub.getState().needsYou.map((i) => i.kind === "t3-request" && i.threadId)).toEqual(["asks"]);
+      expect(alerts).toEqual(["t3stop:studio:asks:m-asks"]);
+    } finally {
+      running.stop();
+    }
+  });
+
   test("t3stop does not create choiceless cards for negated phrases or messages referencing Bodo", () => {
     const db = new BoardDb(":memory:");
     const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });

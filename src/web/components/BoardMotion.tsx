@@ -68,6 +68,10 @@ function measure(el: HTMLElement): Box {
 
 const onScreen = (top: number, height: number) => top + height > -80 && top < innerHeight + 80;
 
+/** Where the page stops being readable: a phone's tab bar covers the end of it. */
+export const pageBottom = () =>
+  innerHeight - (document.querySelector(".bodo-tabs")?.getBoundingClientRect().height ?? 0);
+
 /** The rows that kept their order. The rest would cross them, so they fade across instead. */
 function keptOrder(before: string[], after: string[]): Set<string> {
   const rank = new Map(after.map((id, i) => [id, i]));
@@ -179,7 +183,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       const box = after.get(id);
       if (document.hidden) this.unseen.add(id);
       else highlight(box?.el);
-      const visible = !covered && box && box.top >= -4 && box.top + Math.min(box.height, 48) <= innerHeight;
+      const visible = !covered && box && box.top >= -4 && box.top + Math.min(box.height, 48) <= pageBottom();
       if (!visible) missed.push(id);
     }
     if (missed.length > 0) this.props.onMissed(missed);

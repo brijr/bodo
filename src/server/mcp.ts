@@ -268,7 +268,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}, scope?
   }
 
   if (state.needsYou.length > 0) {
-    lines.push(`\nNEEDS YOU (waiting on the human, ${state.needsYou.length}):`);
+    lines.push(`\nNEEDS YOU (waiting on the human, ${state.needsYou.length}${state.needsYou.length > 1 ? ", oldest first" : ""}):`);
     for (const item of state.needsYou) {
       const where = [item.repo, item.branch, item.host].filter(Boolean).join(" · ");
       const idRef =

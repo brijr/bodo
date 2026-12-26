@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import { searchWords } from "../shared/search";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
@@ -31,7 +32,7 @@ import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
-import { closingSentences, refersToBodo, splitQuestion, waitingPhrase } from "./waiting";
+import { closingAsk, refersToBodo, splitQuestion } from "./waiting";
 import {
   sendWebhook,
   summarizePost,
@@ -330,19 +331,16 @@ export class BoardHub {
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
-            !refersToBodo((t.latestMessageFull || t.latestMessage)!) &&
-            waitingPhrase((t.latestMessageFull || t.latestMessage)!)
+            !refersToBodo((t.latestMessageFull || t.latestMessage)!)
           ) {
             const stopId = stopAlertId(t);
-            if (dismissedItems.has(stopId)) {
-              // Human already dismissed this stop card
+            const ask = closingAsk(t.latestMessageFull, t.latestMessage);
+            if (!ask || dismissedItems.has(stopId)) {
+              // It asked nothing, or the human already dismissed this stop card
             } else if (this.isHumanActiveThread(t, nowMs)) {
               sawGracedStop = true;
             } else {
               // The agent ended its turn on a question in T3 and never asked on the board.
-              const split = t.latestMessageFull
-                ? splitQuestion(t.latestMessageFull)
-                : { summary: closingSentences(t.latestMessage!), details: null };
               needsYou.push({
                 id: stopId,
                 kind: "t3-request",
@@ -352,8 +350,8 @@ export class BoardHub {
                 actor: `T3/${t.provider}`,
                 state: "needs-you",
                 title: t.title,
-                message: split.summary,
-                details: split.details,
+                message: ask.summary,
+                details: ask.details,
                 createdAt: t.latestMessageAt || t.updatedAt,
                 threadId: t.id,
                 t3Url: t.t3Url,
@@ -406,15 +404,11 @@ export class BoardHub {
     const providers = new Map(
       storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const))
     );
-    const withDestination = <T extends Pick<Post, "threadId" | "agent" | "host" | "rexBlock">>(x: T): T => {
-      if (x.rexBlock) return { ...x, rexConnected: this.rex.connected(x) };
-      const provider = x.threadId ? providers.get(x.threadId) : undefined;
-      return provider ? { ...x, provider } : x;
-    };
+    const withDestination = this.destinations(storedNodes);
 
     const waitedFor = (postId: string) =>
       this.waiters.has(postId) || nowMs - (this.lastWaited.get(postId) ?? 0) < 60_000;
-    for (const p of attentionPosts) {
+    for (const p of attentionPosts.toReversed()) {
       const always = scope ? null : this.alwaysKindOf(p);
       const alwaysOn = Boolean(always && this.hasAlwaysYes(p.repo!, always));
       needsYou.push({
@@ -446,7 +440,8 @@ export class BoardHub {
       });
     }
 
-    needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    // Whoever has waited longest is first, and a new question goes to the end
+    needsYou.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
     const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
     const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
@@ -491,39 +486,28 @@ export class BoardHub {
       return false;
     });
 
-    const withDelivery = (p: Post): Post =>
-      p.pickup === "waiting" && !p.nudgedAt
-        ? {
-            ...p,
-            canNudge: this.replyDeliveryTarget(p, storedNodes) !== null,
-            deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
-          }
-        : p;
-
-    const stream = this.db
-      .listPosts({
+    const stream = this.asStream(
+      this.db.listPosts({
         limit: filter?.limit ?? STREAM_LIMIT,
         repo: filter?.repo,
         host: filter?.host,
         since: filter?.since,
         policy,
-      })
-      .map(withDestination)
-      .map(withDelivery);
+      }),
+      storedNodes
+    );
 
-    const todos = this.db
-      .listOpenTodos(policy)
-      .filter((p) => {
-        if (filter?.host && p.host !== filter.host) return false;
-        if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
-        return true;
-      })
-      .map((p) => ({
-        ...withDelivery(withDestination(p)),
-        t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
-        unreachable:
-          (p.agent.toLowerCase() !== "you" && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
-      }));
+    const openTodos = this.db.listOpenTodos(policy).filter((p) => {
+      if (filter?.host && p.host !== filter.host) return false;
+      if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
+      return true;
+    });
+    const todos = this.asStream(openTodos, storedNodes).map((p) => ({
+      ...p,
+      t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
+      unreachable:
+        (p.agent.toLowerCase() !== "you" && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
+    }));
 
     if (!filter && !scope) this.hasGracedStop = sawGracedStop;
 
@@ -542,6 +526,42 @@ export class BoardHub {
       nodes,
       ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: { agentsWake: this.agentsWake() } }),
     };
+  }
+
+  /** Adds which agent runs a post's thread, or whether its Rex pane is connected. */
+  private destinations(nodes: StoredT3Node[]) {
+    const providers = new Map(nodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const)));
+    return <T extends Pick<Post, "threadId" | "agent" | "host" | "rexBlock">>(x: T): T => {
+      if (x.rexBlock) return { ...x, rexConnected: this.rex.connected(x) };
+      const provider = x.threadId ? providers.get(x.threadId) : undefined;
+      return provider ? { ...x, provider } : x;
+    };
+  }
+
+  /** Posts as the board shows them, with whether your answer is still on its way and can be sent again. */
+  private asStream(posts: Post[], nodes: StoredT3Node[]): Post[] {
+    return posts.map(this.destinations(nodes)).map((p) =>
+      p.pickup === "waiting" && !p.nudgedAt
+        ? {
+            ...p,
+            canNudge: this.replyDeliveryTarget(p, nodes) !== null,
+            deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
+          }
+        : p
+    );
+  }
+
+  /** Every post with all the words of `q` in it, not only those recent enough to be in the state. */
+  search(
+    { q, ...opts }: { q: string; repo?: string; limit?: number; cursor?: string },
+    scope?: ScopeContext
+  ): { posts: Post[]; next: string | null } {
+    const policy = scope?.policy;
+    const words = searchWords(q);
+    if (words.length === 0) return { posts: [], next: null };
+    const { posts, next } = this.db.searchPosts({ ...opts, words, policy });
+    const nodes = this.db.listT3Nodes().filter((n) => !policy || policy.allowsNode(n));
+    return { posts: this.asStream(posts, nodes), next };
   }
 
   findActiveOverlaps(

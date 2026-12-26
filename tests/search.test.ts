@@ -1,0 +1,282 @@
+import { expect, test } from "bun:test";
+import { startBoardServer } from "../src/server";
+import { containsPattern } from "../src/server/db";
+import type { BoardState, CreatePostInput, Post } from "../src/shared/types";
+import { narrows, withOlder } from "../src/web/search";
+
+interface Results {
+  posts: Post[];
+  next: string | null;
+}
+
+function start() {
+  const running = startBoardServer({
+    port: 0,
+    hostname: "127.0.0.1",
+    dbPath: ":memory:",
+    hubHost: "studio",
+    scopedListeners: [{ name: "work", port: 0, hostname: "127.0.0.1", hosts: ["laptop"], repos: ["shop"] }],
+  });
+  const { hub } = running;
+  const base = `http://127.0.0.1:${running.server.port}`;
+  const work = `http://127.0.0.1:${running.scoped[0]!.server.port}`;
+  let minute = 0;
+  return {
+    ...running,
+    hub,
+    base,
+    work,
+    /** Each is a minute newer than the one before. */
+    post(input: Partial<CreatePostInput> & { message: string }): Post {
+      const post = hub.createPost({ agent: "claude", host: "studio", repo: "shop", state: "done", ...input });
+      const at = new Date(Date.UTC(2026, 0, 1, 0, minute++)).toISOString();
+      hub.db.db.query("UPDATE posts SET created_at = ? WHERE id = ?").run(at, post.id);
+      return { ...post, createdAt: at };
+    },
+    async search(params: Record<string, string>, at = base): Promise<Results> {
+      const res = await fetch(`${at}/api/search?${new URLSearchParams(params)}`);
+      expect(res.status).toBe(200);
+      return (await res.json()) as Results;
+    },
+  };
+}
+
+const messages = (r: Results) => r.posts.map((p) => p.message);
+
+test("search reaches posts the board no longer loads, in the shape the board gives them", async () => {
+  const b = start();
+  try {
+    const old = b.post({ message: "Moved the invoices to the new template", threadId: "t-old" });
+    b.hub.createReply({ postId: old.id, author: "you", message: "Lovely", source: "human" });
+    for (let i = 0; i < 70; i++) b.post({ message: `Nightly run ${i} went through` });
+    b.hub.syncT3Node({
+      host: "studio",
+      t3Url: null,
+      relayUrl: null,
+      projects: [],
+      workflowQuestions: [],
+      threads: [
+        {
+          id: "t-old", host: "studio", t3Url: null, projectId: "p", projectTitle: "shop", title: "Invoices", provider: "codex",
+          branch: null, worktreePath: null, isSubagent: false, parentThreadId: null, runStatus: "idle", latestMessage: null,
+          updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [],
+        },
+      ],
+    });
+
+    const state = (await (await fetch(`${b.base}/api/state`)).json()) as BoardState;
+    expect(state.stream.some((p) => p.id === old.id)).toBe(false);
+    const { posts, next } = await b.search({ q: "invoices" });
+    expect(next).toBeNull();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ id: old.id, provider: "codex", replies: [{ message: "Lovely" }] });
+
+    // One on the board is the same either way
+    const newest = (await b.search({ q: "nightly 69" })).posts;
+    expect(newest).toEqual(state.stream.filter((p) => p.id === newest[0]!.id));
+  } finally {
+    b.stop();
+  }
+});
+
+test("every word has to be somewhere in the post, in any field and any case", async () => {
+  const b = start();
+  try {
+    const post = b.post({
+      agent: "Shop-Lead",
+      repo: "storefront",
+      branch: "feat/gift-cards",
+      topic: "Launch week",
+      message: "Gift cards are live",
+      details: "Checked on three phones",
+      actionUrl: "https://example.com/preview/881",
+      rexBlock: "block-0123456789abcdef",
+      rexSession: "evening",
+    });
+    b.hub.createReply({ postId: post.id, author: "Reviewer", message: "Refunds work too", source: "mcp" });
+    b.post({ message: "Something else" });
+
+    for (const q of [
+      "GIFT", "phones", "storefront", "shop-lead", "launch", "feat/gift", "preview/881", "89ABC", "evening", "reviewer", "refunds",
+      // Out of order, and spread over the message, the details and a reply
+      "refunds phones   cards live",
+    ]) {
+      expect((await b.search({ q })).posts.map((p) => p.id)).toEqual([post.id]);
+    }
+    expect((await b.search({ q: "gift refunds missing" })).posts).toEqual([]);
+    // The end of one field and the start of the next aren't one word
+    expect((await b.search({ q: "livechecked" })).posts).toEqual([]);
+
+    expect((await b.search({ q: "gift", repo: "Storefront" })).posts).toHaveLength(1);
+    expect((await b.search({ q: "gift", repo: "example/storefront" })).posts).toHaveLength(1);
+    expect((await b.search({ q: "gift", repo: "shop" })).posts).toEqual([]);
+  } finally {
+    b.stop();
+  }
+});
+
+test("signs that mean something to a database are only characters", async () => {
+  const b = start();
+  try {
+    const odd = [
+      "Usage is at 100% now",
+      "Renamed user_id everywhere",
+      "Path is C:\\temp\\new",
+      "Star * and [brackets] and why?",
+      "It's \"quoted\"; DROP TABLE posts --",
+      "Le café et l'Été",
+      "Плитка готова",
+    ];
+    for (const message of odd) b.post({ message });
+    b.post({ message: "Usage is at 1000 now, userXid, a plain one" });
+
+    const only = async (q: string, message: string) => expect(messages(await b.search({ q }))).toEqual([message]);
+    await only("100%", odd[0]!);
+    await only("user_id", odd[1]!);
+    await only("temp\\new", odd[2]!);
+    await only("*", odd[3]!);
+    await only("[brackets]", odd[3]!);
+    await only("why?", odd[3]!);
+    await only("posts --", odd[4]!);
+    await only("it's", odd[4]!);
+    // Capitals in any alphabet, like the filter in the browser
+    await only("CAFÉ été", odd[5]!);
+    await only("ПЛИТКА", odd[6]!);
+    for (const q of ["_", "%", "\\", "?"]) expect((await b.search({ q })).posts).toHaveLength(1);
+    expect(containsPattern("a%_\\?")).toBe("*[aA]%_\\[?]*");
+  } finally {
+    b.stop();
+  }
+});
+
+test("results come newest first, a page at a time, and nothing is given twice or left out", async () => {
+  const b = start();
+  try {
+    const all = Array.from({ length: 23 }, (_, i) => b.post({ message: `Backup ${i}` }));
+    // Several in the same moment, across the end of a page
+    b.hub.db.db.query("UPDATE posts SET created_at = ? WHERE message IN ('Backup 11', 'Backup 12', 'Backup 13', 'Backup 14')").run(all[12]!.createdAt);
+
+    const seen: Post[] = [];
+    let cursor: string | null = null;
+    const sizes: number[] = [];
+    do {
+      const page: Results = await b.search({ q: "backup", limit: "10", ...(cursor && { cursor }) });
+      sizes.push(page.posts.length);
+      seen.push(...page.posts);
+      cursor = page.next;
+      // One that comes in meanwhile moves nothing
+      b.post({ message: `Backup made while paging, ${sizes.length}` });
+    } while (cursor);
+    expect(sizes).toEqual([10, 10, 3]);
+    expect(new Set(seen.map((p) => p.id))).toEqual(new Set(all.map((p) => p.id)));
+    expect(seen.map((p) => p.createdAt)).toEqual(seen.map((p) => p.createdAt).toSorted().reverse());
+
+    // Exactly full, with none after it
+    expect((await b.search({ q: "backup", limit: "26" })).next).toBeNull();
+    expect((await b.search({ q: "backup", limit: "25" })).next).not.toBeNull();
+    for (const limit of ["0", "-5", "nonsense", "100000", "2.5"]) {
+      expect((await b.search({ q: "backup", limit })).posts.length).toBeGreaterThan(0);
+    }
+  } finally {
+    b.stop();
+  }
+});
+
+test("a search that makes no sense is refused with a reason", async () => {
+  const b = start();
+  try {
+    for (const params of ["", "q=", "q=%20%20", `q=${"a".repeat(501)}`, "q=a&cursor=nonsense"]) {
+      const res = await fetch(`${b.base}/api/search?${params}`);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBeTruthy();
+    }
+    expect((await fetch(`${b.base}/api/search?q=a`, { method: "POST" })).status).not.toBe(200);
+  } finally {
+    b.stop();
+  }
+});
+
+test("a restricted board can't find a post it may not see: not by its words, its replies, how many there are, or paging", async () => {
+  const b = start();
+  try {
+    const mine = Array.from({ length: 4 }, (_, i) => b.post({ host: "laptop", message: `Shared words ${i}` }));
+    b.hub.createReply({ postId: mine[1]!.id, author: "helper", message: "Only on the second", source: "mcp" });
+    const look = async (params: Record<string, string>) => b.search(params, b.work);
+    const queries: Array<Record<string, string>> = [
+      { q: "shared" },
+      { q: "shared", limit: "2" },
+      { q: "shared", limit: "4" },
+      { q: "shared", repo: "shop" },
+      { q: "second" },
+      { q: "hush" },
+      { q: "hush", repo: "diary" },
+      { q: "laptop" },
+    ];
+    const before = [];
+    for (const q of queries) before.push(await look(q));
+    expect(before[0]!.posts).toHaveLength(4);
+    expect(before[0]!.next).toBeNull();
+    const second = await look({ q: "shared", limit: "2", cursor: before[1]!.next! });
+    expect(messages(second)).toEqual(["Shared words 1", "Shared words 0"]);
+
+    // Every way a post can be outside: another machine, another project, another board's own, or no machine it knows
+    const outside = [
+      b.post({ host: "studio", message: "Shared hush from another machine" }),
+      b.post({ host: "laptop", repo: "diary", message: "Shared hush from another project" }),
+      b.post({ host: "laptop", scope: "other", message: "Shared hush from another board" }),
+      b.post({ host: "laptop.elsewhere-but-not", repo: "diary", message: "Shared hush, second" }),
+      b.post({ host: "", message: "Shared hush from nowhere" }),
+    ];
+    for (const p of outside) {
+      b.hub.createReply({ postId: p.id, author: "hush", message: "Shared hush only on the second reply", source: "human" });
+    }
+    // Some in between and at the very same moment, where a count or a cursor would give them away
+    b.hub.db.db.query("UPDATE posts SET created_at = ? WHERE id = ?").run(mine[1]!.createdAt, outside[0]!.id);
+    b.hub.db.db.query("UPDATE posts SET created_at = ? WHERE id = ?").run(mine[2]!.createdAt, outside[1]!.id);
+
+    // Not one character of any answer is different
+    for (const [i, q] of queries.entries()) expect(await look(q)).toEqual(before[i]!);
+    expect(await look({ q: "shared", limit: "2", cursor: before[1]!.next! })).toEqual(second);
+
+    // Naming one in a cursor is the same as naming one that doesn't exist
+    for (const p of outside) {
+      const cursor = (id: string) => ({ q: "shared", cursor: `${mine[2]!.createdAt},${id}` });
+      expect(await look(cursor(p.id))).toEqual(await look(cursor(p.id.slice(0, -1) + (p.id.endsWith("0") ? "1" : "0"))));
+    }
+
+    // The human's own board finds them all
+    expect((await b.search({ q: "hush" })).posts).toHaveLength(outside.length);
+
+    // And one posted on the restricted board is found there
+    const res = await fetch(`${b.work}/api/posts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: "helper", host: "laptop", repo: "shop", message: "Written here" }),
+    });
+    expect(res.status).toBe(201);
+    expect(messages(await look({ q: "written" }))).toEqual(["Written here"]);
+  } finally {
+    b.stop();
+  }
+});
+
+test("older results join the board's own posts once each, newest first, and the board's copy is kept", () => {
+  const post = (id: string, createdAt: string, message = id) => ({ id, createdAt, message }) as Post;
+  const stream = [post("d", "2026-01-04"), post("c", "2026-01-03", "live")];
+  expect(withOlder(stream, [])).toBe(stream);
+  const joined = withOlder(stream, [post("c", "2026-01-03", "stale"), post("b", "2026-01-02"), post("a", "2026-01-01")]);
+  expect(joined.map((p) => p.id)).toEqual(["d", "c", "b", "a"]);
+  expect(joined[1]!.message).toBe("live");
+});
+
+test("what was found stays while a word gets longer, and goes when the search widens", () => {
+  const search = (words: string, repo: string | null = null) => ({ words: words.split(" "), repo });
+  expect(narrows(search("dep"), search("deploy"))).toBe(true);
+  expect(narrows(search("dep"), search("deploy friday"))).toBe(true);
+  expect(narrows(search("deploy"), search("deploy", "shop"))).toBe(true);
+  expect(narrows(search("deploy", "Shop"), search("deploys", "shop"))).toBe(true);
+  expect(narrows(search("deploy"), search("dep"))).toBe(false);
+  expect(narrows(search("deploy", "shop"), search("deploy"))).toBe(false);
+  expect(narrows(search("deploy", "shop"), search("deploy", "docs"))).toBe(false);
+  expect(narrows(search("deploy friday"), search("deploy"))).toBe(false);
+});
