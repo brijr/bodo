@@ -1,0 +1,4 @@
+// A name for your copy of the app, which nobody else in the App Store has
+BODO_BUNDLE_ID = com.yourname.bodo
+// The 10 characters under "Membership details" on developer.apple.com/account
+BODO_TEAM = ABCDE12345

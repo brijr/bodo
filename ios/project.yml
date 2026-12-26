@@ -1,0 +1,94 @@
+# Makes Bodo.xcodeproj: run `xcodegen` in this folder.
+name: Bodo
+options:
+  deploymentTarget:
+    iOS: "27.0"
+configFiles:
+  Debug: Bodo.xcconfig
+  Release: Bodo.xcconfig
+settings:
+  SWIFT_VERSION: "6.0"
+  SWIFT_APPROACHABLE_CONCURRENCY: YES
+  TARGETED_DEVICE_FAMILY: "1"
+  MARKETING_VERSION: "1.0"
+  CURRENT_PROJECT_VERSION: "1"
+  SWIFT_EMIT_LOC_STRINGS: NO
+
+targets:
+  Bodo:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: Notifications
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID)
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: Generated/App.plist
+      properties:
+        CFBundleDisplayName: Bodo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BodoGroup: group.$(BODO_BUNDLE_ID)
+        UILaunchScreen:
+          UIColorName: Background
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Wakes the app for a question, and when one closes somewhere else
+        UIBackgroundModes: [remote-notification]
+        CFBundleURLTypes:
+          - CFBundleURLName: $(BODO_BUNDLE_ID)
+            CFBundleURLSchemes: [bodo]
+        NSPhotoLibraryAddUsageDescription: Saves a picture from the board when you ask it to.
+        NSLocalNetworkUsageDescription: Finds your Bodo when it is on this network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          # Tailscale scrambles these itself, and a board without a certificate only has http
+          NSExceptionDomains:
+            ts.net: { NSIncludesSubdomains: true, NSExceptionAllowsInsecureHTTPLoads: true }
+    entitlements:
+      path: Generated/App.entitlements
+      properties:
+        aps-environment: development
+        com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
+
+  # Unscrambles a notification before it shows
+  Notifications:
+    type: app-extension
+    platform: iOS
+    sources: [Notifications, Shared]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).notifications
+    info:
+      path: Generated/Notifications.plist
+      properties:
+        CFBundleDisplayName: Bodo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BodoGroup: group.$(BODO_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: Generated/Notifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
+
+  BodoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+      - Shared
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).tests
+      GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Bodo:
+    build:
+      targets: { Bodo: all, BodoTests: [test] }
+    test:
+      targets: [BodoTests]
