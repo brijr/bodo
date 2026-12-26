@@ -16,6 +16,8 @@ const { values: flags } = parseArgs({
   options: {
     port: { type: "string", default: "4400" },
     host: { type: "string", default: "127.0.0.1" },
+    // The app as it is released, which phones keep and open without the network
+    release: { type: "boolean", default: false },
   },
 });
 
@@ -482,7 +484,8 @@ const RELOAD = `<script>
 async function build(): Promise<void> {
   const started = performance.now();
   try {
-    await buildWeb(webDir, { dev: true });
+    await buildWeb(webDir, { dev: !flags.release });
+    if (flags.release) return;
     const index = Bun.file(path.join(webDir, "index.html"));
     await Bun.write(index, (await index.text()).replace("</body>", `${RELOAD}</body>`));
     await Bun.write(path.join(webDir, "build.json"), String(Date.now()));
@@ -512,7 +515,7 @@ async function rebuild() {
 }
 
 let timer: Timer | undefined;
-for (const dir of ["src/web", "src/shared"]) {
+for (const dir of flags.release ? [] : ["src/web", "src/shared"]) {
   watch(path.join(root, dir), { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(() => void rebuild(), 60);
@@ -523,4 +526,4 @@ console.log("\nDemo boards (fake data, reset on restart):");
 scenarios.forEach((s, i) => {
   console.log(`  ${startScenario(s, Number(flags.port) + i)}  ${s.name}: ${s.about}`);
 });
-console.log("\nEdit src/web and save; the page reloads itself. Ctrl+C stops.\n");
+console.log(flags.release ? "\nCtrl+C stops.\n" : "\nEdit src/web and save; the page reloads itself. Ctrl+C stops.\n");
