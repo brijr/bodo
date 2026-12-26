@@ -26,6 +26,13 @@ export interface AppleAnswer {
   reason: string | null;
 }
 
+/**
+ * Apple won't take the key on this server, which says nothing about the phone. Its 403s are all about the key,
+ * and several of them fit one that is only for its other server. A signature that is too old is no such sign.
+ */
+export const refusesKey = ({ status, reason }: AppleAnswer): boolean =>
+  (status === 403 && reason !== "ExpiredProviderToken") || reason === "TopicDisallowed";
+
 export const PRODUCTION = "https://api.push.apple.com";
 export const SANDBOX = "https://api.sandbox.push.apple.com";
 /** What Apple accepts for one notification. */

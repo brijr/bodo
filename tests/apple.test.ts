@@ -314,6 +314,74 @@ test("the right one of Apple's servers is found and remembered, and a phone neit
   expect(b.running.db.listPushSubscriptions()).toHaveLength(0);
 });
 
+/** Ways in which Apple turns down a key without a word about the phone. */
+const KEY_REFUSED: Array<[number, string]> = [
+  [403, "BadEnvironmentKeyIdInToken"],
+  [403, "InvalidProviderToken"],
+  [403, "Forbidden"],
+  [400, "TopicDisallowed"],
+];
+
+test("with a key for one server, a phone that server doesn't know is dropped", async () => {
+  for (const refused of KEY_REFUSED) {
+    const b = await board(({ server }) => (server === "production" ? [400, "BadDeviceToken"] : refused));
+    await b.register();
+    expect((await b.call("POST", "/api/push/test", { endpoint: PHONE })).status).toBe(409);
+    expect(b.sent.map((s) => s.server)).toEqual(["production", "sandbox"]);
+    expect(b.running.db.listPushSubscriptions()).toHaveLength(0);
+  }
+});
+
+test("with a key for one server, a phone that works stays, and so does what is known about it", async () => {
+  let keyFor = "production";
+  let phoneAt = "production";
+  const b = await board(({ server }) =>
+    keyFor !== "both" && server !== keyFor ? [403, "BadEnvironmentKeyIdInToken"] : server === phoneAt ? [200] : [400, "BadDeviceToken"]
+  );
+  const testAlert = async () => {
+    b.sent.length = 0;
+    const { status } = await b.call("POST", "/api/push/test", { endpoint: PHONE });
+    return [status, ...b.sent.map((s) => s.server)];
+  };
+  await b.register();
+  expect(await testAlert()).toEqual([200, "production"]);
+  expect(await testAlert()).toEqual([200, "production"]);
+
+  // One from Xcode, known to work, when the key is changed for one that can't reach it
+  phoneAt = "sandbox";
+  keyFor = "both";
+  expect(await testAlert()).toEqual([200, "production", "sandbox"]);
+  keyFor = "production";
+  expect(await testAlert()).toEqual([409, "sandbox"]);
+  expect(b.running.db.listPushSubscriptions()).toMatchObject([{ endpoint: PHONE, sandbox: true }]);
+  keyFor = "sandbox";
+  expect(await testAlert()).toEqual([200, "sandbox"]);
+});
+
+test("nobody is dropped over a key that Apple turns down, or when it can't say", async () => {
+  let production: [number, string?] = [200];
+  let sandbox: [number, string?] = [200];
+  const b = await board(({ server }) => (server === "production" ? production : sandbox));
+  await b.register();
+  const kept = async (reason: string) => {
+    const { body } = await b.call("POST", "/api/push/test", { endpoint: PHONE });
+    expect(body.error).toContain(reason);
+    expect(b.running.db.listPushSubscriptions()).toMatchObject([{ endpoint: PHONE, sandbox: false }]);
+  };
+  for (const refused of [...KEY_REFUSED, [403, "ExpiredProviderToken"] as [number, string]]) {
+    production = sandbox = refused;
+    await kept(refused[1]);
+  }
+  // The other server may still know the phone
+  production = [400, "BadDeviceToken"];
+  for (const unsure of [[403, "ExpiredProviderToken"], [429, "TooManyProviderTokenUpdates"], [503, "ServiceUnavailable"]] as Array<[number, string]>) {
+    sandbox = unsure;
+    await kept(unsure[1]);
+  }
+  production = [200];
+  expect((await b.call("POST", "/api/push/test", { endpoint: PHONE })).status).toBe(200);
+});
+
 test("an app that was removed is forgotten, and a refusal says why", async () => {
   let answer: [number, string?] = [403, "InvalidProviderToken"];
   const b = await board(() => answer);

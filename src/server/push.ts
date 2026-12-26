@@ -6,7 +6,7 @@
  */
 import { alertAnswers, alertText, type AlertAnswers } from "../shared/alert";
 import type { NeedsYouItem } from "../shared/types";
-import { type AppleKey, ApplePush, MAX_PAYLOAD, PRODUCTION, SANDBOX, signedToken } from "./apple";
+import { type AppleKey, ApplePush, MAX_PAYLOAD, PRODUCTION, refusesKey, SANDBOX, signedToken } from "./apple";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
 
 export interface PushOptions {
@@ -339,10 +339,9 @@ export class PushSender {
     // Which of Apple's servers knows a phone depends on how the app got on it, and only they can say
     if (heard.reason === "BadDeviceToken") {
       const other = await send(!sub.sandbox);
-      if (other.reason !== "BadDeviceToken") {
-        heard = other;
-        if (other.status === 200) this.db.setPushSandbox(sub.endpoint, !sub.sandbox);
-      }
+      // A key can be for one of them only, and then the first answer counts
+      if (!refusesKey(other)) heard = other;
+      if (other.status === 200) this.db.setPushSandbox(sub.endpoint, !sub.sandbox);
     }
     const gone = heard.status === 410 || ["BadDeviceToken", "DeviceTokenNotForTopic"].includes(heard.reason ?? "");
     return { status: heard.status, detail: heard.reason ?? "", gone };
