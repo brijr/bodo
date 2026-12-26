@@ -128,7 +128,7 @@ What you write to a busy T3 agent is the next thing it does once it finishes. To
 
 **What this allows.** T3 has no smaller permission for this, so Bodo gets the control over T3 that you have: reading, starting, messaging and stopping threads, and changing settings. Bodo only uses it to move what you typed on the board into the turn that is running. Messages from agents, handoffs and **Always yes** answers still wait their turn.
 
-**What it never does.** It doesn't restart or stop an agent. Your message is put in line the usual way first, and then moved. When the agent can't read along, waits for an approval, or anything is unclear, it stays in line. So it can't arrive twice either.
+**What it never does.** It doesn't restart or stop an agent. Your message is put in line the usual way first, and then moved. When the agent can't read along, waits for an approval, or anything is unclear, it stays in line. So the same message is never in both places. If the turn it went into fails before T3 knows the agent read it, Bodo sends it again. If somebody stops that turn, Bodo leaves sending it again to you.
 
 **Where it is kept.** Each machine keeps its own approval in `~/.bodo/t3-signin.json`, which only your user account can read. It never goes to the hub, another machine, the database or its backups. Anything that runs as you on that machine can read the file, as it can T3's own. Bodo has no login, so it tells you from an agent by whether a request comes from a browser, which an agent that sets out to could imitate.
 
