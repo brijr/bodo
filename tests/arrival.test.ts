@@ -897,3 +897,39 @@ test("T3 that can't put it into the turn gets it the normal way", async () => {
     expect((await Bun.file(path.join(dir, "args")).text()).trim().split("\n")).toEqual(["thread", "send", "--base-dir", dir, "--json", "t1", "Yes"]);
   }
 });
+
+test("an answer a phone kept without a connection, and sent more than once, reaches its agent once", async () => {
+  const b = start();
+  b.sync([b.thread("t1")]);
+  const id = await b.ask();
+  const send = (seen: object) =>
+    b.http("POST", `/api/posts/${id}/replies`, { message: "Yes", author: "you", source: "human", resolve: true, key: "kept0000offline1", seen }, { origin: b.base });
+
+  // The first one got through, but the phone never heard so
+  await Promise.all([send({ replies: [], open: true }), send({ replies: [], open: true })]);
+  await b.until(() => b.sent.length === 1);
+  await send({ replies: [], open: true });
+  await Bun.sleep(GRACE * 4);
+  expect(b.said()).toEqual(["Yes"]);
+  expect(b.post(id).replies.map((r) => r.message)).toEqual(["Yes"]);
+
+  // Asked later on, Bodo knows that it has it
+  expect((await b.http("GET", "/api/sent/kept0000offline1")).json).toEqual({ sent: true });
+});
+
+test("one that T3 turns down at first is sent again by Bodo, not by the phone", async () => {
+  const b = start();
+  b.sync([b.thread("t1")]);
+  const id = await b.ask();
+  b.t3.next = REFUSED;
+  const send = () =>
+    b.http("POST", `/api/posts/${id}/replies`, { message: "Yes", author: "you", source: "human", resolve: true, key: "kept0000offline2", seen: { replies: [], open: true } }, { origin: b.base });
+  await send();
+  await b.until(() => b.sent.length === 1);
+  b.t3.next = WORKING;
+  await send();
+  await b.until(() => b.sent.length === 2);
+  await Bun.sleep(GRACE * 4);
+  expect(b.said()).toEqual(["Yes", "Yes"]);
+  expect(b.post(id).replies).toHaveLength(1);
+});
