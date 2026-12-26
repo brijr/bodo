@@ -52,6 +52,20 @@ const webFile = (name: string, body: Uint8Array<ArrayBuffer>): WebFile => ({
   packed: {},
 });
 
+/** The page with everything it needs inside, or null when it isn't what it used to be. */
+export function onePage(index: string, css: string, js: string): string | null {
+  const style = /<link rel="stylesheet" href="\/styles\.css[^>]*>/;
+  const script = /<script type="module" src="\/main\.js[^>]*><\/script>/;
+  if (!style.test(index) || !script.test(index)) return null;
+  // Neither may look like the end of its own tag
+  return index
+    .replace(style, () => `<style>${css.replace(/<\/(?=style)/gi, "<\\/")}</style>`)
+    .replace(script, () => `<script type="module">${js.replace(/<(?=\/script|!--)/gi, "\\x3C")}</script>`);
+}
+
+/** What the iPhone app keeps to open at once and without the network. It has no service worker to do that. */
+const APP_PAGE = "/app.html";
+
 export class WebFiles {
   private current: Release | null = null;
   /** Kept for pages that were halfway through loading when a new one came. */
@@ -74,6 +88,7 @@ export class WebFiles {
       }
     }
     if (!type) return null;
+    if (name === APP_PAGE) return this.sendAppPage(req);
 
     // Everything a page asks for says which release it belongs to
     const version = this.current && url.searchParams.get("v");
@@ -92,6 +107,20 @@ export class WebFiles {
     const onDisk = path.join(this.dir, name);
     if (!onDisk.startsWith(this.dir + path.sep) || !existsSync(onDisk)) return null;
     return new Response(Bun.file(onDisk), { headers: headersFor(name, type) });
+  }
+
+  private sendAppPage(req: Request): Response | null {
+    const { files } = this.current ?? {};
+    let page = files?.get(APP_PAGE);
+    if (!page) {
+      const text = (name: string) =>
+        files ? Buffer.from(files.get(name)!.body).toString() : readFileSync(path.join(this.dir, name), "utf8");
+      const html = onePage(text("/index.html"), text("/styles.css"), text("/main.js"));
+      if (html === null) return null;
+      page = webFile(APP_PAGE, new TextEncoder().encode(html));
+      files?.set(APP_PAGE, page);
+    }
+    return this.send(req, page, MIME[".html"]!, false);
   }
 
   private send(req: Request, file: WebFile, type: string, versioned: boolean): Response {

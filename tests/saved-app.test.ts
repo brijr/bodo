@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stampRelease } from "../scripts/build-web";
-import { WebFiles } from "../src/server/web";
+import { onePage, WebFiles } from "../src/server/web";
 import { startWorker } from "./service-worker";
 
 const ICONS = ["favicon.svg", "favicon.ico", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"];
@@ -110,6 +110,39 @@ describe("a release is served whole", () => {
       rmSync(`${dir}-secret.json`);
     }
   });
+});
+
+test("the iPhone app gets everything in one page, and only again when it has changed", async () => {
+  const page = async (name: string) => {
+    await build(name, false);
+    const link = `<link rel="stylesheet" href="/styles.css?v=BODO_BUILD_ID" />`;
+    const script = `<script type="module" src="/main.js?v=BODO_BUILD_ID" onerror="x()"></script>`;
+    await writeFile(path.join(dir, "index.html"), `<html>${link}<body>${script}</body></html>`);
+    return stampRelease(dir);
+  };
+  const first = await page("one");
+  const web = new WebFiles(dir);
+  const res = get(web, "/app.html")!;
+  const html = await res.text();
+  expect(html).toContain(`const build = "${first}"`);
+  expect(html).toContain("<style>/* one */</style>");
+  expect(html).not.toContain("src=");
+  const again = (tag: string) => get(web, "/app.html", { "if-none-match": tag })!.status;
+  expect(again(res.headers.get("etag")!)).toBe(304);
+  await page("two");
+  expect(again(res.headers.get("etag")!)).toBe(200);
+
+  // Nothing inside ends it early, and `$&` in a script stays that
+  const tricky = onePage(
+    `<link rel="stylesheet" href="/styles.css" /><script type="module" src="/main.js"></script>`,
+    "a::after{content:'</style>'}",
+    "x('</script><!--<script>', '$&')"
+  )!;
+  expect(tricky.match(/<\/style>/g)).toHaveLength(1);
+  expect(tricky.match(/<\/script>/g)).toHaveLength(1);
+  expect(tricky).not.toContain("<!--");
+  expect(tricky).toContain("'$&'");
+  expect(onePage("<html></html>", "", "")).toBeNull();
 });
 
 // ------------------------------------------------------------- on the phone
