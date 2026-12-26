@@ -211,6 +211,7 @@ const scenarios: Scenario[] = [
         state: "needs-you",
         topic: "Rollout order",
         age: 14,
+        threadId: "t1",
         message: "Roll the new sign-in out to everyone today, or 10% first? I'd start at 10%.",
         shots: [() => phoneShot("#8b5cf6")],
         details: "What changes:\n\n- Passkeys become the default on iOS 17 and later\n- Existing sessions stay signed in\n- `AUTH_V2` can be switched off without a release\n\nAt 10% we would see about 4,000 sign-ins a day, which is enough to catch a failure rate above 0.5%.",

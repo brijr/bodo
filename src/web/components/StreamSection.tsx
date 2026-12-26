@@ -103,20 +103,20 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
       else animateLayout(change);
     };
     const said = [p, ...(partsBy.get(p.id) ?? [])].flatMap((s) => s.replies).findLast((r) => r.source === "human");
-    const when = new Date(p.createdAt).toLocaleString([], {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    const meta = [
-      handoffLabel(p, true),
-      p.topic,
-      p.branch,
-      p.host,
-      when,
-      p.touches.length > 0 && `changing ${p.touches.join(", ")}`,
-    ];
+    // Only once it is open, since the feed can be long and dates are slow to write
+    const meta = (open || asPage) && (
+      <Meta
+        parts={[
+          label,
+          handoffLabel(p, true),
+          p.topic,
+          p.branch,
+          p.host,
+          new Date(p.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+          p.touches.length > 0 && `changing ${p.touches.join(", ")}`,
+        ]}
+      />
+    );
 
     const posts = (
       <>
@@ -176,7 +176,7 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
     return {
       posts,
       name,
-      meta: <Meta parts={[label, ...meta]} />,
+      meta,
       replyForm,
       row: (
         <FeedRow
@@ -193,7 +193,7 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
           answer={said ? { text: said.message, always: said.author === ALWAYS_AUTHOR } : null}
           open={inPlace}
           onOpenChange={onOpenChange}
-          meta={<Meta parts={[label, ...meta]} />}
+          meta={meta}
         >
           {inPlace && (
             <Thread>

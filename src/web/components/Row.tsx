@@ -11,7 +11,7 @@ import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 export const listClass = "-mx-3";
 
 export const rowClass =
-  "relative scroll-my-4 bg-background sm:rounded-lg transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:active:bg-(--row-hover)";
+  "relative scroll-mb-4 bg-background sm:rounded-lg transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:active:bg-(--row-hover)";
 
 /**
  * As wide as the page: edge to edge on a phone. It takes a whole pixel however thin it is drawn,

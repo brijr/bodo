@@ -53,6 +53,8 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
         naming: "[name].[ext]",
         define: {
           __BODO_BUILD__: JSON.stringify(buildId),
+          // React's own build for real use is several times faster, which a long feed needs
+          "process.env.NODE_ENV": JSON.stringify(opts.dev ? "development" : "production"),
         },
       });
       if (!result.success) throw new Error(result.logs.map(String).join("\n"));

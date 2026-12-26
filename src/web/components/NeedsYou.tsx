@@ -191,7 +191,6 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
     // A post's title is its topic, a short code name for agents; a T3 item's names the thread
     const threadTitle =
       item.kind !== "post" && item.title !== item.repo && item.title !== item.actor ? item.title : null;
-    const detailsOpen = Boolean(openDetails[item.id]);
     const details = item.kind === "post" || item.kind === "t3-request" ? (item.details ?? null) : null;
     const asking = acting.get(`ask:${item.id}`);
     const said = task && lastWord({ agent: task.actor, replies: task.replies });
@@ -207,6 +206,8 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
       multiHost && item.host,
       item.kind === "post" && item.title !== item.repo && item.title !== item.actor && item.title,
     ].filter(Boolean).join(", ");
+    const open = Boolean(openDetails[item.id]);
+    const detailsOpen = open && Boolean(details || source);
     const multi = item.kind === "post" && item.multiSelect;
 
     const canDefer = item.kind === "post" && !task;
@@ -236,7 +237,7 @@ export function NeedsYou({ items, tasks, allTasks, multiHost, defer, send, actin
     const threaded = detailsOpen || threadOpen || replies.length > 0;
     const canAnswer = choices.length > 0 || !isT3Approval;
     // With answers to tap, writing one is a tap away
-    const canReply = !isT3Approval && !own && ((choices.length === 0 && !task) || detailsOpen || Boolean(drafts[item.id]));
+    const canReply = !isT3Approval && !own && ((choices.length === 0 && !task) || open || Boolean(drafts[item.id]));
     const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
     const answerBox = canAnswer && (
       <AnswerBox
