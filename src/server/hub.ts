@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import { searchWords } from "../shared/search";
 import type {
   AgentEvent,
   BoardState,
@@ -383,11 +384,7 @@ export class BoardHub {
     const providers = new Map(
       storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const))
     );
-    const withDestination = <T extends Pick<Post, "threadId" | "agent" | "host" | "rexBlock">>(x: T): T => {
-      if (x.rexBlock) return { ...x, rexConnected: this.rex.connected(x) };
-      const provider = x.threadId ? providers.get(x.threadId) : undefined;
-      return provider ? { ...x, provider } : x;
-    };
+    const withDestination = this.destinations(storedNodes);
 
     for (const p of attentionPosts.toReversed()) {
       const always = scope ? null : this.alwaysKindOf(p);
@@ -468,24 +465,16 @@ export class BoardHub {
       return false;
     });
 
-    const stream = this.db
-      .listPosts({
+    const stream = this.asStream(
+      this.db.listPosts({
         limit: filter?.limit ?? 60,
         repo: filter?.repo,
         host: filter?.host,
         since: filter?.since,
         policy,
-      })
-      .map(withDestination)
-      .map((p) =>
-        p.pickup === "waiting" && !p.nudgedAt
-          ? {
-              ...p,
-              canNudge: this.replyDeliveryTarget(p, storedNodes) !== null,
-              deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
-            }
-          : p
-      );
+      }),
+      storedNodes
+    );
 
     const todos = this.db
       .listOpenTodos(policy)
@@ -516,6 +505,42 @@ export class BoardHub {
       nodes,
       ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: { agentsWake: this.agentsWake() } }),
     };
+  }
+
+  /** Adds which agent runs a post's thread, or whether its Rex pane is connected. */
+  private destinations(nodes: StoredT3Node[]) {
+    const providers = new Map(nodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const)));
+    return <T extends Pick<Post, "threadId" | "agent" | "host" | "rexBlock">>(x: T): T => {
+      if (x.rexBlock) return { ...x, rexConnected: this.rex.connected(x) };
+      const provider = x.threadId ? providers.get(x.threadId) : undefined;
+      return provider ? { ...x, provider } : x;
+    };
+  }
+
+  /** Posts as the feed shows them. */
+  private asStream(posts: Post[], nodes: StoredT3Node[]): Post[] {
+    return posts.map(this.destinations(nodes)).map((p) =>
+      p.pickup === "waiting" && !p.nudgedAt
+        ? {
+            ...p,
+            canNudge: this.replyDeliveryTarget(p, nodes) !== null,
+            deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
+          }
+        : p
+    );
+  }
+
+  /** Every post with all the words of `q` in it, not only those recent enough to be in the state. */
+  search(
+    { q, ...opts }: { q: string; repo?: string; limit?: number; cursor?: string },
+    scope?: ScopeContext
+  ): { posts: Post[]; next: string | null } {
+    const policy = scope?.policy;
+    const words = searchWords(q);
+    if (words.length === 0) return { posts: [], next: null };
+    const { posts, next } = this.db.searchPosts({ ...opts, words, policy });
+    const nodes = this.db.listT3Nodes().filter((n) => !policy || policy.allowsNode(n));
+    return { posts: this.asStream(posts, nodes), next };
   }
 
   findActiveOverlaps(

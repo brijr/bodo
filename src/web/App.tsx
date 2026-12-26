@@ -5,6 +5,8 @@ import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered } from "./fold";
+import { usePostSearch, withOlder } from "./search";
+import { MAX_SEARCH, searchWords } from "../shared/search";
 import { answerItem } from "./api";
 import { formatCount, isActiveT3Status, isFailedT3Status, truncate } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
@@ -18,6 +20,7 @@ import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
 import { BEHIND_PAGE } from "./components/PostPage";
+import { SearchStatus } from "./components/SearchStatus";
 import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
@@ -118,6 +121,7 @@ export function App() {
   useEffect(() => setAlertsHint(""), [page]);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
+  const foundRef = useRef<((repliedTo: string) => void) | null>(null);
   const updatePromptedRef = useRef(false);
   const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
     const raw = new URLSearchParams(location.search).get("compose");
@@ -246,6 +250,9 @@ export function App() {
           // Ignore
         }
       });
+
+      // The state leaves out older posts, so one that a search found has to be told
+      next.addEventListener("reply", (ev) => foundRef.current?.(JSON.parse((ev as MessageEvent).data).postId));
 
       next.addEventListener("needs_you", (ev) => {
         try {
@@ -527,6 +534,12 @@ export function App() {
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
+  // Activity filters what the board has
+  const found = usePostSearch(page ? "" : searchQuery, activeRepo);
+  foundRef.current = (repliedTo) => {
+    if (found.posts.some((p) => p.id === repliedTo)) void found.refresh();
+  };
+
   const projectIcons = useMemo(() => {
     const icons = new Map<string, NonNullable<T3Project["icon"]>>();
     for (const n of state?.nodes ?? []) {
@@ -549,7 +562,7 @@ export function App() {
     const matchRepo = (r: string | null) =>
       !activeRepo || (r !== null && r.toLowerCase() === activeRepo.toLowerCase());
 
-    const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = searchWords(searchQuery);
     const matchText = (...fields: Array<string | null | undefined>) => {
       if (tokens.length === 0) return true;
       const hay = fields.filter(Boolean).join(" ").toLowerCase();
@@ -605,7 +618,7 @@ export function App() {
         )
     );
 
-    const stream = state.stream.filter(
+    const stream = withOlder(state.stream, found.posts).filter(
       (p) =>
         matchRepo(p.repo) &&
         !needsYouPostIds.has(p.id) &&
@@ -631,7 +644,7 @@ export function App() {
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
     return { needsYou, todos, t3Threads, agents, stream, working, failed };
-  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, searchQuery]);
+  }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, searchQuery, found.posts]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -829,7 +842,10 @@ export function App() {
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
   }, [pendingItem, openNeedsYou]);
 
-  const undelivered = (filtered?.stream ?? []).filter((p) => isUndelivered(p) && !clearedAnswers[p.id]);
+  // Not one that a search dug up, which would push down what you are reading
+  const undelivered = (filtered?.stream ?? []).filter(
+    (p) => isUndelivered(p) && !clearedAnswers[p.id] && state?.stream.includes(p)
+  );
   const hasSearch = searchQuery.trim().length > 0;
   const isBrandNewEmpty =
     filtered &&
@@ -886,6 +902,7 @@ export function App() {
         type="search"
         aria-label="Search"
         placeholder="Search posts, tasks and agents"
+        maxLength={MAX_SEARCH}
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -1182,9 +1199,6 @@ export function App() {
           ) : (
           <>
             {searchField}
-            {nothingFound && (
-              <p className="text-[15px] text-muted-foreground">No matches for “{searchQuery.trim()}”.</p>
-            )}
             {!hasSearch && (
             <div className="mb-2 select-none">
               {/* The feed says what there is; this is for when it has nothing to ask */}
@@ -1288,7 +1302,22 @@ export function App() {
               seenBefore={seenBefore}
               onMarkSeen={markSeen}
               onShowAll={() => openPage("activity")}
-              onRefresh={() => void fetchState()}
+              onRefresh={() => {
+                void fetchState();
+                void found.refresh();
+              }}
+              older={found.more}
+            />
+            <SearchStatus
+              status={found.status}
+              query={searchQuery.trim()}
+              repo={activeRepo}
+              empty={Boolean(nothingFound)}
+              onRetry={found.retry}
+              onAllProjects={() => {
+                flushSync(() => setRepoFilter(ALL_REPOS));
+                toTop(false);
+              }}
             />
             </div>
             {/* What the header and the tab bar don't have */}

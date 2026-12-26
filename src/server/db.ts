@@ -94,6 +94,26 @@ function scopePostSql(
   };
 }
 
+/** Everything about a post that a search looks in, one field to a line. The browser's filter reads the same ones. */
+const SEARCHED = ["message", "details", "repo", "agent", "topic", "branch", "action_url", "rex_block", "rex_session"]
+  .map((col) => `coalesce(posts.${col}, '')`)
+  .join(` || char(10) || `);
+
+/**
+ * A pattern for text with `word` somewhere in it, in capitals or not. GLOB rather than LIKE, which
+ * only knows the capitals of English and gives % and _ a meaning. In brackets, every character is itself.
+ */
+export function containsPattern(word: string): string {
+  const letter = (c: string) => {
+    const forms = new Set([c, c.toLowerCase(), c.toUpperCase()].filter((f) => [...f].length === 1));
+    return forms.size > 1 || "*?[".includes(c) ? `[${[...forms].join("")}]` : c;
+  };
+  return `*${[...word].map(letter).join("")}*`;
+}
+
+/** Where a search left off: the last post it returned. Says nothing the caller hasn't been given. */
+const searchCursor = (p: Post) => `${p.createdAt},${p.id}`;
+
 /** Something left for an agent to take on. A post in any other state is about its own author's work. */
 const IS_HANDOFF = `(state = 'note' AND to_target IS NOT NULL)`;
 /** A handoff nobody finishes closes by itself after this long. */
@@ -920,6 +940,49 @@ export class BoardDb {
     const repliesByPost = this.listRepliesForPosts(ids);
     const posts = rows.map((r) => this.mapPost(r, repliesByPost.get(String(r.id)) || []));
     return opts?.policy ? posts.filter((p) => opts.policy!.allowsPost(p)) : posts;
+  }
+
+  /**
+   * Every stored post with all of `words` in it or in its replies, newest first. `next` picks up
+   * after the last one, and is null when there are no more.
+   */
+  searchPosts(opts: {
+    words: string[];
+    repo?: string;
+    limit?: number;
+    cursor?: string;
+    policy?: ScopePolicy;
+  }): { posts: Post[]; next: string | null } {
+    const limit = Math.min(Math.max(Math.trunc(opts.limit || 60), 1), 100);
+    const clauses: string[] = [];
+    const params: string[] = [];
+    for (const word of opts.words) {
+      const pattern = containsPattern(word);
+      clauses.push(
+        `(${SEARCHED} GLOB ? OR EXISTS (
+           SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.author || char(10) || r.message GLOB ?))`
+      );
+      params.push(pattern, pattern);
+    }
+    if (opts.repo) {
+      clauses.push(`lower(repo) = lower(?)`);
+      params.push(normalizeRepo(opts.repo) ?? opts.repo);
+    }
+    if (opts.cursor) {
+      const at = opts.cursor.indexOf(",");
+      clauses.push(`(created_at, id) < (?, ?)`);
+      params.push(opts.cursor.slice(0, at), opts.cursor.slice(at + 1));
+    }
+    // One more than asked for, to know whether there are any
+    const found = this.queryPosts(
+      clauses.length ? clauses.join(" AND ") : "1",
+      params,
+      `created_at DESC, id DESC`,
+      limit + 1,
+      opts.policy
+    );
+    const posts = found.slice(0, limit);
+    return { posts, next: found.length > limit ? searchCursor(posts.at(-1)!) : null };
   }
 
   /**

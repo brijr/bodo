@@ -35,6 +35,8 @@ interface StreamSectionProps {
   seenBefore: number;
   onMarkSeen?: () => void;
   onRefresh: () => void;
+  /** A search has more on the server than are in `posts`. */
+  older?: { loading: boolean; load: () => void } | null;
 }
 
 /** New ones shown before the rest wait on the activity page. */
@@ -72,6 +74,7 @@ export function StreamSection({
   seenBefore,
   onMarkSeen,
   onRefresh,
+  older,
 }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const phone = useIsPhone();
@@ -358,15 +361,19 @@ export function StreamSection({
               </div>
             </div>
           ))}
-          {full && rows.length > visible && (
+          {full && (rows.length > visible || older) && (
             <Button
               variant="ghost"
               size="sm"
               data-motion="more-updates"
-              className="mt-1 -ml-2.5 flex text-muted-foreground"
-              onClick={() => animateLayout(() => setVisible((v) => v + PAGE))}
+              className={cn("mt-1 flex text-muted-foreground", asked ? "-ml-2.5" : "ml-[49px]")}
+              disabled={older?.loading}
+              onClick={() => {
+                if (rows.length < visible + PAGE) older?.load();
+                animateLayout(() => setVisible((v) => v + PAGE));
+              }}
             >
-              Show older
+              {older?.loading ? "Loading…" : "Show older"}
             </Button>
           )}
           {!full && (

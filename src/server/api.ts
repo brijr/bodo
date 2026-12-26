@@ -1,5 +1,6 @@
 import { ALWAYS_AUTHOR, ALWAYS_KINDS } from "../shared/always";
 import { validRexBlock } from "../shared/rex";
+import { MAX_SEARCH } from "../shared/search";
 import type {
   AgentEvent,
   CreatePostInput,
@@ -159,6 +160,17 @@ export async function handleApiRequest(
     const limitParam = url.searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
     return json(hub.getState({ repo, host, limit, since }, scope));
+  }
+
+  // The state has only the newest posts; this looks through all of them
+  if (pathname === "/api/search" && req.method === "GET") {
+    const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
+    const query = q("q");
+    if (!query) return badRequest("Query param `q` is required, e.g. /api/search?q=webhook+retry");
+    if (query.length > MAX_SEARCH) return badRequest(`\`q\` can be up to ${MAX_SEARCH} characters.`);
+    const cursor = q("cursor");
+    if (cursor && !/^[^,]+,[^,]+$/.test(cursor)) return badRequest("`cursor` must be the `next` of an earlier search.");
+    return json(hub.search({ q: query, repo: q("repo"), limit: Number(q("limit")) || undefined, cursor }, scope));
   }
 
   // The same plain-text summary MCP agents get from bodo_read

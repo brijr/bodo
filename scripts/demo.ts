@@ -86,6 +86,31 @@ const history: DemoPost[] = [
     age: 3000 + i * 700,
     message: `Merged PR #${120 - i}. ${i % 2 ? "Follow-ups are in the issue." : "All checks green."}`,
   })),
+  // Older than what the board loads, so only a search finds them
+  {
+    agent: "claude",
+    repo: "storefront",
+    state: "needs-you",
+    age: 76_000,
+    message: "Should gift cards expire after a year, or never?",
+    details: "Some places don't allow them to expire at all, so never is the simplest rule to keep to everywhere.",
+    choices: ["After a year", "Never"],
+    shots: [() => phoneShot("#0ea5e9"), () => desktopShot("#0ea5e9")],
+    replies: [{ author: "you", message: "Never", human: true }],
+    answered: 75_990,
+    pickedUp: true,
+  },
+  ...Array.from({ length: 150 }, (_, i): DemoPost => ({
+    agent: ["claude", "codex", "antigravity"][i % 3]!,
+    repo: ["api", "docs", "storefront", "mobile", "ops"][i % 5]!,
+    state: i % 4 === 1 ? "note" : "done",
+    age: 30_000 + i * 300,
+    message: [
+      `Rotated the backup keys and checked restore ${150 - i}.`,
+      `Moved invoice emails to the new template, part ${150 - i}.`,
+      `Tidied up the error pages, batch ${150 - i}.`,
+    ][Math.floor(i / 5) % 3]!,
+  })),
 ];
 
 const todos: DemoPost[] = [
