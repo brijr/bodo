@@ -75,9 +75,6 @@ const canAnswerInBanner = (
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
 const isCard = (motionId: string) => motionId.startsWith("n:");
-/** The row, or the stack that has the card somewhere under the top one. */
-const placeOf = (motionId: string) =>
-  rowFor(motionId) ?? (isCard(motionId) ? document.querySelector<HTMLElement>("[data-stack]") : null);
 
 export function App() {
   const initialCachedState = useMemo(() => readCachedState(), []);
@@ -755,6 +752,12 @@ export function App() {
     const { top } = row.getBoundingClientRect();
     return top >= 0 && top + 48 <= pageBottom();
   };
+  /** The row, or the stack that has the card somewhere under the top one. */
+  const placeOf = (id: string) =>
+    rowFor(id) ??
+    ([...(filtered?.needsYou ?? []), ...(filtered?.tasks ?? [])].some((i) => `n:${i.id}` === id)
+      ? document.querySelector<HTMLElement>("[data-stack]")
+      : null);
   // An agent's post can be in view while its row is not
   const inView = (id: string) => visible(rowFor(id)) || visible(rowFor(`p:${postFor.get(id)}`));
   // Came in above where you had scrolled to
@@ -788,14 +791,16 @@ export function App() {
   // Once you get to the row yourself, there is nothing left to announce
   const inViewRef = useRef(inView);
   inViewRef.current = inView;
-  const gotTo = (id: string) => inViewRef.current(id) || !placeOf(id) || visible(placeOf(id));
+  // Or it has gone since
+  const gotToRef = useRef(inView);
+  gotToRef.current = (id) => inView(id) || !placeOf(id) || visible(placeOf(id));
   const hasNews = banners.length > 0 || newIds.length > 0;
   useEffect(() => {
     if (!hasNews) return;
     const drop = (gone: (id: string) => boolean) => (prev: string[]) => (prev.some(gone) ? prev.filter((id) => !gone(id)) : prev);
     const timer = setInterval(() => {
       setBannerIds(drop((id) => inViewRef.current(id)));
-      setNewIds(drop(gotTo));
+      setNewIds(drop((id) => gotToRef.current(id)));
     }, 400);
     return () => clearInterval(timer);
   }, [hasNews]);
