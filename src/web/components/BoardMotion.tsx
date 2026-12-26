@@ -23,6 +23,8 @@ interface Box {
   opacity: number;
   /** How an open row looked, since closing it empties the element itself. */
   copy?: HTMLElement;
+  /** The stack of cards, which is one row whichever card is on top. */
+  stack: boolean;
 }
 
 interface Snapshot {
@@ -32,7 +34,7 @@ interface Snapshot {
 
 const MOVE_MS = 380;
 const EXIT_MS = 160;
-const FADE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+export const FADE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 // A spring with no bounce: it eases off the mark as well as into place
 const EASING = CSS.supports("transition-timing-function", "linear(0, 1)")
   ? `linear(${Array.from({ length: 33 }, (_, i) => {
@@ -45,10 +47,16 @@ const NONE: ReadonlySet<string> = new Set();
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const LayoutContext = createContext<(change: () => void) => void>((change) => change());
+const LayoutContext = createContext({
+  animate: (change: () => void) => change(),
+  followStack: () => {},
+});
 
 /** Runs a state change and glides whatever it moves, instead of letting it jump. */
-export const useAnimateLayout = () => useContext(LayoutContext);
+export const useAnimateLayout = () => useContext(LayoutContext).animate;
+
+/** Call before the board changes the card on top of the stack for you, to see the next one from its start. */
+export const useFollowStack = () => useContext(LayoutContext).followStack;
 
 /** Where layout puts an element in the viewport, leaving out motion already in flight. */
 function measure(el: HTMLElement): Box {
@@ -63,8 +71,31 @@ function measure(el: HTMLElement): Box {
     height: rect.height,
     opacity: Number(style.opacity),
     copy: el.hasAttribute("data-open") ? (el.cloneNode(true) as HTMLElement) : undefined,
+    stack: el.hasAttribute("data-stack"),
   };
 }
+
+/** The boxes from before, with the stack under the name it has now, and whether another card is on top of it. */
+function sameStack(before: Map<string, Box>, after: Map<string, Box>): { before: Map<string, Box>; turned: boolean } {
+  const [was, now] = [before, after].map((boxes) => [...boxes].find(([, b]) => b.stack)?.[0]);
+  if (!was || !now || was === now) return { before, turned: false };
+  return { before: new Map([...before].map(([id, b]) => [id === was ? now : id, b])), turned: true };
+}
+
+/** Scrolls up to where the stack starts, if that is out of sight. */
+export function showStackStart(behavior: ScrollBehavior = "instant") {
+  const el = document.querySelector<HTMLElement>("[data-stack]");
+  if (!el) return;
+  const above = measure(el).top - parseFloat(getComputedStyle(el).scrollMarginTop);
+  if (above < 0) window.scrollBy({ top: above, behavior });
+}
+
+/** Whether the stack is what you were looking at. After something you did yourself, any of it is enough. */
+const inSight = (before: Map<string, Box>, yours: boolean) =>
+  [...before.values()].some(({ stack, top, height }) => {
+    const [from, to] = yours ? [0, innerHeight] : [innerHeight / 2, innerHeight / 2];
+    return stack && top < to && top + height > from;
+  });
 
 const onScreen = (top: number, height: number) => top + height > -80 && top < innerHeight + 80;
 
@@ -104,6 +135,7 @@ function keptOrder(before: string[], after: string[]): Set<string> {
 export class BoardMotion extends React.Component<BoardMotionProps> {
   private root = React.createRef<HTMLDivElement>();
   private unseen = new Set<string>();
+  private following = false;
 
   private measureAll(): Map<string, Box> {
     const out = new Map<string, Box>();
@@ -130,9 +162,18 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   };
 
   private animateLayout = (change: () => void) => {
-    const before = this.measureAll();
+    const boxes = this.measureAll();
     flushSync(change);
+    const { before, turned } = sameStack(boxes, this.measureAll());
+    if (turned && inSight(before, true)) showStackStart();
     this.play(before, this.measureAll(), NONE);
+  };
+
+  private motion = {
+    animate: this.animateLayout,
+    followStack: () => {
+      this.following = true;
+    },
   };
 
   override getSnapshotBeforeUpdate(): Snapshot {
@@ -151,10 +192,13 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     return { boxes, anchor };
   }
 
-  override componentDidUpdate(prev: BoardMotionProps, _state: unknown, before: Snapshot) {
+  override componentDidUpdate(prev: BoardMotionProps, _state: unknown, { boxes, anchor: anchors }: Snapshot) {
+    const following = this.following;
+    this.following = false;
     if (prev.scope !== this.props.scope) return;
 
     let after = this.measureAll();
+    const { before, turned } = sameStack(boxes, after);
     const arrived = new Set<string>();
     if (prev.known !== this.props.known) {
       for (const [key, id] of this.props.known) if (!prev.known.has(key)) arrived.add(id);
@@ -162,19 +206,22 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
     // The first row that is still above the one that followed it didn't change
     // places itself, so any shift came from something above it.
-    const held = before.anchor.filter((id) => after.has(id));
+    const held = anchors.filter((id) => after.has(id));
     const anchor = held.find(
       (id, i) => i === held.length - 1 || after.get(id)!.top < after.get(held[i + 1]!)!.top
     );
-    if (anchor) {
-      const shift = after.get(anchor)!.top - before.boxes.get(anchor)!.top;
+    if (turned && inSight(before, following)) {
+      showStackStart();
+      after = this.measureAll();
+    } else if (anchor) {
+      const shift = after.get(anchor)!.top - before.get(anchor)!.top;
       if (Math.abs(shift) > 0.1) {
         window.scrollBy({ top: shift, behavior: "instant" });
         after = this.measureAll();
       }
     }
 
-    this.play(before.boxes, after, arrived);
+    this.play(before, after, arrived);
 
     // A post open as a page hides the board, wherever its rows are
     const covered = document.querySelector("[data-post-page]") !== null;
@@ -201,13 +248,18 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     // Bottom up, so an entering row knows how far the row below it is travelling
     let travel = 0;
     for (const id of order.reverse()) {
-      const { el, top, height } = after.get(id)!;
+      const { el, top, height, stack } = after.get(id)!;
       const was = before.get(id);
 
       if (was && kept.has(id)) {
         travel = was.top - top;
         const grew = height - was.height;
-        if (grew > 1 && !still && onScreen(top, height)) {
+        if (stack) {
+          // Its edges come along, and it moves its own cards
+          if (was.stack && Math.abs(grew) > 1 && !still) {
+            glide(el, { "--stack-grow": `${grew}px` }, { "--stack-grow": "0px" });
+          }
+        } else if (grew > 1 && !still && onScreen(top, height)) {
           // Uncover the new part as the rows below make way
           glide(el, { "--clip-bottom": `${grew}px` }, { "--clip-bottom": "0px" });
         } else if (grew < -24 && was.copy) {
@@ -248,7 +300,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
   override render() {
     return (
-      <LayoutContext.Provider value={this.animateLayout}>
+      <LayoutContext.Provider value={this.motion}>
         <div ref={this.root}>{this.props.children}</div>
       </LayoutContext.Provider>
     );

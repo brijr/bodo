@@ -99,6 +99,7 @@
   --warning-surface: oklch(0.98 0.018 85);
   --destructive-surface: oklch(0.976 0.014 25);
   --row-hover: oklch(0.975 0 0);
+  --card-under: oklch(0.955 0 0);
   --thread-line: oklch(0.905 0 0);
 }
 
@@ -151,6 +152,7 @@
   --warning-surface: oklch(0.23 0.025 75);
   --destructive-surface: oklch(0.23 0.03 25);
   --row-hover: oklch(0.2 0 0);
+  --card-under: oklch(0.18 0 0);
   --thread-line: oklch(0.335 0 0);
 }
 
@@ -253,6 +255,45 @@
 [data-motion] {
   /* A little past the edges, for focus rings and shadows */
   clip-path: inset(calc(var(--clip-top) - 6px) -20px calc(var(--clip-bottom) - 6px));
+}
+
+/* The cards that wait on you, on top of each other. --depth is how far under the top one a card is. */
+@property --depth {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Animated by BoardMotion while the stack takes the height of another card */
+@property --stack-grow {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+[data-stack] {
+  --stack-step: 8px;
+  touch-action: pan-y;
+  scroll-margin-top: calc(6rem + var(--bodo-header-inset));
+  /* Only cut off while it slides in, or its cards could not leave it */
+  clip-path: inset(calc(var(--clip-top) * 1.2 - 3rem) -100vw -100vh);
+}
+
+.stack-surface {
+  position: absolute;
+  inset: calc(var(--depth) * var(--stack-step));
+  bottom: calc(var(--stack-grow) - var(--depth) * var(--stack-step));
+  border: var(--border-hairline) solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: color-mix(in oklab, var(--card-under) calc(var(--depth) * 50%), var(--card));
+}
+
+/* Never past the sides of its card, or in the edge that shows under the one on top */
+.stack-body {
+  --aside: calc(var(--depth) * var(--stack-step));
+  position: relative;
+  transform: translateY(var(--aside));
+  clip-path: inset(0 var(--aside) calc(max(0px, var(--stack-grow)) + var(--aside)) round var(--radius-2xl));
 }
 
 .bodo-wordmark-en,
