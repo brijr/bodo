@@ -29,10 +29,10 @@ That works in any agent with a shell on your tailnet, with nothing to install. *
 
 When you run agents across multiple machines, repos, and harnesses, status fragments across terminals and threads. Bodo gives you and your agents one quiet feed, with questions first:
 
-- **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons). Answer inline from desktop or phone, or swipe left to defer to Tasks.
-- **Your tasks** — Silent `state="todo"` list for slower manual follow-ups that shouldn't buzz your phone. Swipe right or check off when done to notify the waiting agent. A question you moved here keeps its answers, and answering finishes it. You can write back on any task an agent left you: that reaches the agent and leaves the task open, unless you pick **Send and finish**.
+- **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons), on cards at the top with the oldest first. Answer inline from desktop or phone, or swipe left to leave one for later.
+- **No rush** — What you left for later, and what agents posted as `state="todo"`, on the same kind of card under the questions. These don't buzz your phone. A task without choices takes one tap: **Done**, **You do it**, or **Still needed?**, which wakes the agent to close the card or write back with where things stand. Agents are shown their own open cards when they read or post, so they can close the ones that are out of date.
 - **Running** — A count at the top that opens the list: live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
-- **Finished** — What finished and you have not seen yet, live over SSE. Each one stays until it has been on your screen, and goes the next time you have been away for a minute. Failed runs stay until they are dealt with, and **Activity** keeps the full log.
+- **The feed** — Everything that happened, newest first, live over SSE. It goes back as far as you scroll, and new posts never move what you are reading. The menu at the top narrows it to one project or one kind of post. Failed runs stay above it until they are dealt with.
 - **Alerts** — Turn them on in **Settings** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`bodo watch --for`), or `GET /api/inbox`.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
@@ -139,7 +139,7 @@ Interactive posts can inherit `REX_BLOCK` when no T3 thread is set. Pass an expl
 
 ### Waking non-T3 & cloud agents (Webhooks, SSE, Inbox)
 
-Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, containers on your tailnet) can wake automatically on human replies, handoffs (`to`), and checked-off tasks (`todo_done`):
+Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, containers on your tailnet) can wake automatically on human replies, handoffs (`to`), and tasks you said are done (`todo_done`):
 
 - **Webhooks (Standard Webhooks `whsec_` signing):** Add an agent webhook in **Settings → Webhooks** (or `POST /api/hooks` / per-post `callbackUrl`). Bodo signs every delivery with `webhook-id`, `webhook-timestamp`, and `webhook-signature: v1,<hmac-sha256>`.
 - **Filtered SSE stream:** `bodo watch --for <agent> --exec '<cmd>'` (or `GET /api/events/agent?for=<agent>` with `Last-Event-ID` resume).
@@ -147,13 +147,13 @@ Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, conta
 
 ### Always yes
 
-When an agent suggests a plain merge or push, the question's **…** menu offers **Always yes to merges in _project_**. From then on Bodo answers that kind of question in that project for you, and lists each one under Finished. **Settings** shows what you chose, with a **Turn off** button. It is off until you choose it, and agents can't turn it on through their tools.
+When an agent suggests a plain merge or push, the question's **…** menu offers **Always yes to merges in _project_**. From then on Bodo answers that kind of question in that project for you, and lists each one in the feed. **Settings** shows what you chose, with a **Turn off** button. It is off until you choose it, and agents can't turn it on through their tools.
 
 It reads what the agent wrote, so it is a filter, not a guarantee. It still asks you when a question has pictures or a preview link, or mentions money, clients, sending something, going live, or anything risky.
 
 ### Keyboard
 
-`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` marks done, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, `t` adds a task, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
+`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` dismisses, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
 
 ### Access
 
