@@ -295,14 +295,14 @@ test("the human can stop agents waking each other, and only the human can", with
   expect((await set(false)).status).toBe(403);
   expect((await set(false, { origin: b.work }, b.work)).status).toBe(403);
   expect((await set("no", fromBoard)).status).toBe(400);
-  expect((await b.http("GET", "/api/state")).json.settings).toEqual({ agentsWake: true });
+  expect((await b.http("GET", "/api/state")).json.settings).toEqual({ agentsWake: true, whenBusy: "wait" });
 
   // One that is still trying when it is turned off stops too
   b.t3.ok = false;
   await b.give();
   expect(b.sent).toHaveLength(1);
   b.t3.ok = true;
-  expect((await set(false, fromBoard)).json).toEqual({ agentsWake: false });
+  expect((await set(false, fromBoard)).json).toEqual({ agentsWake: false, whenBusy: "wait" });
   b.sync("studio", b.thread("t-builder"));
   await Bun.sleep(5);
   const { text, id } = await b.give({ message: "Another" });

@@ -1809,7 +1809,7 @@ export class BoardHub {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(req.mode ? { ...req, ticket: this.signIns.ticket(targetHost, req) } : req),
         // Longer than the other side gives it, so a slow send isn't taken for a failed one
-        signal: AbortSignal.timeout(req.action === "send" ? 75_000 : 30_000),
+        signal: AbortSignal.timeout(req.mode ? 95_000 : req.action === "send" ? 75_000 : 30_000),
       });
       const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
       if (json.ok && req.action !== "run") {

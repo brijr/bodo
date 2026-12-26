@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
+import { outcomeOf } from "../src/server/delivery";
 import type { BoardState, T3ActionRequest, T3Thread } from "../src/shared/types";
 import { executeLocalT3Action } from "../src/t3/actions";
 import { readRun } from "../src/t3/reader";
@@ -137,7 +138,7 @@ test("T3 that turns the move down, or never says how it went, still has the mess
   const { t3, send, signIn } = await allowed();
   t3.move = "refused";
   expect(await send()).toBe("queued");
-  expect(readRun(t3.home, { runId: "r2", messageId: "m2" })).toEqual({ status: "queued", ranMs: null });
+  expect(readRun(t3.home, { runId: "r2", messageId: "m2" })).toEqual({ status: "queued", ranMs: null, own: true });
   t3.move = "hang up";
   expect(await send()).toBe("queued");
   expect([t3.sends(), t3.moves.length]).toEqual([2, 2]);
@@ -146,6 +147,25 @@ test("T3 that turns the move down, or never says how it went, still has the mess
   t3.putIn(true);
   expect(readRun(t3.home, { runId: "r2", messageId: "m2" })).toMatchObject({ status: "running", read: true });
   expect(signIn.status().state).toBe("on");
+});
+
+test("one left unread when the turn ends is T3's to pass on, unless somebody stopped the agent", async () => {
+  const { t3, send } = await allowed();
+  await send();
+  const where = () => readRun(t3.home, { runId: "r2", messageId: "m2" })!;
+  t3.db.exec("UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = '2026-01-01T00:00:00Z' WHERE run_id = 'r1'");
+  // T3 has it next in line in a moment, so sending it again would be twice
+  expect(where()).toEqual({ status: "queued", ranMs: null, read: false });
+  expect(outcomeOf(where(), true)).toBe("going");
+  t3.db.exec("UPDATE orchestration_v2_projection_messages SET run_id = 'r2' WHERE message_id = 'm2'; UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = 'r2'");
+  expect(where()).toMatchObject({ status: "running", own: true });
+  t3.putIn(false, "cancelled");
+  expect(outcomeOf(where(), true)).toBe("dropped");
+  // T3 that can't tell completes it the moment it goes in, so what became of the turn has to say
+  t3.db.exec("UPDATE orchestration_v2_projection_turn_items SET status = 'completed', payload_json = json_set(payload_json, '$.completedAt', json_extract(payload_json, '$.startedAt'))");
+  expect(outcomeOf(where(), true)).toBe("had");
+  t3.db.exec("UPDATE orchestration_v2_projection_runs SET status = 'running', completed_at = NULL WHERE run_id = 'r1'");
+  expect(outcomeOf(where(), true)).toBe("going");
 });
 
 test("a sign-in that ran out, was taken back in T3 or was removed leaves messages waiting their turn", async () => {

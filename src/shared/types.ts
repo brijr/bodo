@@ -497,4 +497,6 @@ export interface T3Run {
   ranMs: number | null;
   /** The agent has read the message that was put into it, when T3 says so. */
   read?: boolean;
+  /** The message began this one, so it wasn't put into it, or T3 took it out again. */
+  own?: true;
 }

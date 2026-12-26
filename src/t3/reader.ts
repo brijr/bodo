@@ -488,19 +488,26 @@ export function readRun(t3Home: string, { runId, messageId }: { runId?: string; 
     db.exec("PRAGMA query_only = ON;");
     const run = db
       .query(
-        `SELECT run_id, status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at
+        `SELECT run_id, status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at,
+           json_extract(payload_json, '$.userMessageId') AS began_by
          FROM orchestration_v2_projection_runs
          WHERE run_id = coalesce((SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ?1), ?2)`
       )
-      .get(messageId ?? null, runId) as { run_id: string; status: string; completed_at: string | null; started_at: string | null } | null;
+      .get(messageId ?? null, runId) as { run_id: string; status: string; completed_at: string | null; started_at: string | null; began_by: string | null } | null;
     if (!run) return null;
     const from = Date.parse(run.started_at ?? "");
     const to = run.completed_at ? Date.parse(run.completed_at) : Date.now();
-    const read = messageId ? readInTurn(db, run.run_id, messageId) : undefined;
+    const put = messageId ? putInTurn(db, run.run_id, messageId) : null;
+    // Somebody stopped the turn before its agent got to this, and T3 let go of it
+    if (put?.status === "cancelled") return { status: "cancelled", ranMs: null };
+    // The turn ended before that. T3 makes it the next one in a moment
+    if (put?.status === "pending" && run.completed_at) return { status: "queued", ranMs: null, read: false };
+    const read = put ? put.status === "completed" && Date.parse(put.had ?? "") > Date.parse(put.at ?? "") : undefined;
     return {
       status: run.status,
       ranMs: Number.isFinite(to - from) ? Math.max(0, to - from) : null,
       ...(read !== undefined && { read }),
+      ...(messageId && run.began_by === messageId && { own: true as const }),
     };
   } catch {
     return null;
@@ -510,21 +517,20 @@ export function readRun(t3Home: string, { runId, messageId }: { runId?: string; 
 }
 
 /**
- * Whether the agent has read a message that went into its running turn. Undefined for one that began
- * a turn of its own. T3 finishes the message's entry when it is read, or at once when it can't tell.
+ * T3's entry for a message that went into a running turn, or null for one that began a turn of its
+ * own. T3 completes it when the agent has read it, or at the very moment it went in when it can't tell.
  */
-function readInTurn(db: Database, runId: string, messageId: string): boolean | undefined {
-  if (!hasColumn(db, "orchestration_v2_projection_turn_items", "payload_json")) return undefined;
-  const item = db
+function putInTurn(db: Database, runId: string, messageId: string): { status: string; at: string | null; had: string | null } | null {
+  if (!hasColumn(db, "orchestration_v2_projection_turn_items", "payload_json")) return null;
+  return db
     .query(
-      `SELECT status, json_extract(payload_json, '$.startedAt') AS put, json_extract(payload_json, '$.completedAt') AS had
+      `SELECT status, json_extract(payload_json, '$.startedAt') AS at, json_extract(payload_json, '$.completedAt') AS had
        FROM orchestration_v2_projection_turn_items
        WHERE run_id = ? AND type = 'user_message' AND json_extract(payload_json, '$.messageId') = ?
          AND json_extract(payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
        ORDER BY ordinal DESC LIMIT 1`
     )
-    .get(runId, messageId) as { status: string; put: string | null; had: string | null } | null;
-  return item ? item.status === "completed" && Date.parse(item.had ?? "") > Date.parse(item.put ?? "") : undefined;
+    .get(runId, messageId) as { status: string; at: string | null; had: string | null } | null;
 }
 
 /** One line of at most ~220 characters: the start, and the last sentence when the message is longer. */

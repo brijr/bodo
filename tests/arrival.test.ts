@@ -138,7 +138,9 @@ test("a run only counts once it can't have been refused", () => {
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN, read: false })).toBe("going");
   expect(outcomeOf({ status: "completed", ranMs: 60 * MIN }, true)).toBe("had");
   expect(outcomeOf({ status: "failed", ranMs: 60 * MIN }, true)).toBe("refused");
-  expect(outcomeOf({ status: "interrupted", ranMs: 60 * MIN }, true)).toBe("refused");
+  expect(outcomeOf({ status: "interrupted", ranMs: 60 * MIN }, true)).toBe("dropped");
+  // T3 gave it a turn of its own after all, and that worked for a while before it broke
+  expect(outcomeOf({ status: "failed", ranMs: 5 * MIN, own: true }, true)).toBe("had");
 });
 
 test("the gaps grow to an hour, and end after a day", () => {
@@ -845,7 +847,7 @@ test("the choice counts from the next send on, and not for what is on its way", 
   expect(b.sent.map((s) => s.mode)).toEqual([undefined, "steer", "steer", undefined]);
 });
 
-test("one put into a turn that ends before reading it is sent again", async () => {
+test("one put into a turn that breaks before reading it is sent again, and into one somebody stops isn't", async () => {
   const b = steerable();
   await b.choose("now");
   b.sync([b.thread("t1", { runStatus: "running" })]);
@@ -853,7 +855,7 @@ test("one put into a turn that ends before reading it is sent again", async () =
   const id = await b.ask();
   await b.answer(id);
   await b.until(() => b.asks.length > 0);
-  b.t3.runs.r1 = { status: "interrupted", ranMs: 61 * MIN };
+  b.t3.runs.r1 = { status: "failed", ranMs: 61 * MIN };
   await b.until(async () => (await b.shown(id))?.retryAt);
   // The thread is on another turn by then, and that one can take it
   b.t3.next = READ;
@@ -861,6 +863,13 @@ test("one put into a turn that ends before reading it is sent again", async () =
   b.sync([b.thread("t1", { runStatus: "running" })]);
   await b.until(() => b.post(id).pickup === "picked-up");
   expect(b.sent.map((s) => s.mode)).toEqual(["steer", "steer"]);
+
+  b.t3.next = { ...UNREAD, status: "interrupted" };
+  const stopped = await b.ask();
+  await b.answer(stopped, "No");
+  await b.until(async () => (await b.shown(stopped))?.gaveUp);
+  await Bun.sleep(GRACE * 3);
+  expect(b.sent).toHaveLength(3);
 });
 
 test("the choice is for what the human writes, on tasks and by hand too, and not for other agents", async () => {

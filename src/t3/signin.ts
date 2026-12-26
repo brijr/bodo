@@ -163,12 +163,14 @@ export class T3SignIn {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
     };
+    // One limit for all of it, since a hub that sent something waits for the answer
+    const signal = AbortSignal.timeout(WAIT_MS);
     const say = (message: object) =>
       fetch(`${base}/mcp`, {
         method: "POST",
         headers,
         body: JSON.stringify({ jsonrpc: "2.0", ...message }),
-        signal: AbortSignal.timeout(WAIT_MS),
+        signal,
       });
     let asked = false;
     try {

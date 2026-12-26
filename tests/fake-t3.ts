@@ -49,14 +49,14 @@ export function fakeT3() {
     if (is.asks) db.exec("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('t1', 'pending', '{}')");
   });
   /** The message is in `r1` now, and its agent has or hasn't got to it. */
-  const putIn = (read: boolean) => {
+  const putIn = (read: boolean, status = read ? "completed" : "pending") => {
     const at = Date.now();
     const item = {
       messageId: "m2", inputIntent: "promoted_queued_to_steer",
       startedAt: new Date(at).toISOString(), completedAt: read ? new Date(at + 400).toISOString() : null,
     };
     db.exec("UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = 'r2'; UPDATE orchestration_v2_projection_messages SET run_id = 'r1' WHERE message_id = 'm2'; DELETE FROM orchestration_v2_projection_turn_items");
-    db.query("INSERT INTO orchestration_v2_projection_turn_items VALUES ('r1', 'user_message', ?, 1, ?)").run(read ? "completed" : "pending", JSON.stringify(item));
+    db.query("INSERT INTO orchestration_v2_projection_turn_items VALUES ('r1', 'user_message', ?, 1, ?)").run(status, JSON.stringify(item));
   };
 
   const codes = new Map<string, { level: Level; challenge: string; back: string; resource: string }>();
