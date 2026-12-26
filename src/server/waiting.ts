@@ -18,10 +18,12 @@ const WAITING = [
 ];
 
 const TRAILING_QUESTION = /\?[\s"')\]}\p{Extended_Pictographic}]*$/u;
-const TRAILING_OPTION_OR_REF =
-  /^(?:(?:[-*•]|\d+[.)])\s+|(?:files?|links?|see|refs?|paths?)\s*:|\[[^\]]+\]\([^)]+\)$)/i;
+const OPTION_OR_REF = /^(?:(?:[-*•]|\d+[.)])\s+|(?:files?|links?|see|refs?|paths?)\s*:|\[[^\]]+\]\([^)]+\)$)/i;
 const DIRECT_ASK_CUE =
   /\b(?:you|your|want|prefer|which|should|shall|ok|okay|ready|pick|choose|like|merge|ship|push|deploy|apply|keep|hold|proceed|continue|look right|looks? good|sound good|work for)\b/i;
+const DECISION_HEADING =
+  /\bneeds? your (?:decision|call|ok|okay|approval|input|sign-?off|answer)\b|^your (?:call|decision)\b|\bdecisions? (?:needed|for you)\b/i;
+const NOTHING = /^(?:[-•]\s+)?(?:none|nothing|no decisions?)\b/i;
 
 // Messages that explicitly say the open question/decision is already on Bodo (so t3stop
 // should not synthesize a duplicate choiceless T3-waiting card for it).
@@ -38,87 +40,100 @@ export function refersToBodo(text: string): boolean {
   return BODO_REF.some((re) => re.test(plain));
 }
 
+const bare = (text: string) => text.replace(/[`*_~]/g, "").trim();
+
+/** The line above the list of options or links that `lines` ends in, however long it is, or -1 when they don't. */
+function aboveClosingList(lines: string[]): number {
+  let list = false;
+  let i = lines.length - 1;
+  for (; i >= 0; i--) {
+    const line = lines[i]!;
+    if (OPTION_OR_REF.test(line.trim())) list = true;
+    // Blank lines, and the indented rest of an option, are part of the list
+    else if (line.trim() && !/^\s{2}/.test(line)) break;
+  }
+  return list ? i : -1;
+}
+
+/** Whether a line asks for a pick from the list below it, rather than introducing a part of a report. */
+function asksForPick(line: string): boolean {
+  const plain = bare(line);
+  if (/^#{1,6}\s/.test(plain)) return false;
+  return WAITING.some((re) => re.test(plain)) || (TRAILING_QUESTION.test(plain) && DIRECT_ASK_CUE.test(plain));
+}
+
+/** Whether a line is a heading that asks for a decision, such as "Needs your decision". */
+function isDecisionHeading(line: string): boolean {
+  const heading = line.trim().match(/^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*:?)$/);
+  const plain = bare(heading?.[1] ?? heading?.[2] ?? "");
+  return DECISION_HEADING.test(plain) && !NOTHING.test(plain);
+}
+
 /** The phrase that makes `text` read like it is waiting on the human, or null. */
 export function waitingPhrase(text: string): string | null {
-  const plain = text.replace(/[`*_~]/g, "").trim();
+  const plain = bare(text);
   for (const re of WAITING) {
     const m = plain.match(re);
     if (m) return m[0];
   }
   // A closing question, ignoring trailing quotes, brackets and emoji.
   if (TRAILING_QUESTION.test(plain)) return "?";
-  // A direct question followed only by a short trailing list of choices or file/link references.
-  const lines = plain
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  let i = lines.length - 1;
-  let skipped = 0;
-  while (i > 0 && skipped < 8 && TRAILING_OPTION_OR_REF.test(lines[i]!)) {
-    i--;
-    skipped++;
-  }
-  if (skipped > 0) {
-    const lead = lines[i]!;
-    if (!/^#{1,6}\s+/.test(lead) && TRAILING_QUESTION.test(lead) && DIRECT_ASK_CUE.test(lead)) {
-      return "?";
-    }
-  }
-  return null;
+  // A direct question followed only by its choices or by file/link references.
+  const lines = text.trim().split(/\r?\n/);
+  return asksForPick(lines[aboveClosingList(lines)] ?? "") ? "?" : null;
 }
 
 const COMPACT_CARD_MAX = 280;
 
-/**
- * Splits a long T3 thread reply into a scannable 1–2 line question for the Needs You card
- * (`summary`) and the preceding context (`details`, tucked behind `More`). Short replies
- * stay whole with `details: null`.
- */
-export function splitQuestion(text: string): { summary: string; details: string | null } {
+interface Card {
+  summary: string;
+  details: string | null;
+}
+
+/** The card for a message, and whether the words it closes with ask the human for something. */
+function closingCard(text: string): Card & { asks: boolean } {
+  const card = (summary: string, details: string | null, asks = waitingPhrase(summary) !== null) => ({
+    summary,
+    details,
+    asks,
+  });
   const trimmed = text.trim();
-  if (!trimmed || trimmed.length <= COMPACT_CARD_MAX) {
-    return { summary: trimmed, details: null };
-  }
+  if (trimmed.length <= COMPACT_CARD_MAX) return card(trimmed, null);
 
   const lines = trimmed.split(/\r?\n/);
-  // Strip trailing blank lines
-  while (lines.length > 0 && !lines.at(-1)!.trim()) lines.pop();
+  const above = aboveClosingList(lines);
+  const lead = lines[above]?.trim() ?? "";
+  const leadAsks = !/^#{1,6}\s/.test(lead) && waitingPhrase(lead) !== null;
+  const headsList = !leadAsks && isDecisionHeading(lead);
 
-  // Walk back past any short trailing option/reference lines right below the question
-  let end = lines.length - 1;
-  let trailingLines = 0;
-  while (end > 0 && trailingLines < 8 && TRAILING_OPTION_OR_REF.test(lines[end]!.trim())) {
-    end--;
-    trailingLines++;
+  // The closing words are the ask and the list below it, the whole list under a heading that asks for a
+  // decision, or else the final paragraph
+  let start = headsList ? above + 1 : above;
+  if (!leadAsks && !headsList) {
+    start = lines.length - 1;
+    while (start > 0 && lines[start - 1]!.trim() && !isDecisionHeading(lines[start - 1]!)) start--;
   }
-  // Skip blank lines between the lead question and a trailing option list
-  let leadIdx = end;
-  while (leadIdx > 0 && !lines[leadIdx]!.trim()) leadIdx--;
+  const closing = lines.slice(start).join("\n").trim();
+  let head = start - 1;
+  while (head > 0 && !lines[head]!.trim()) head--;
+  const headed = !leadAsks && isDecisionHeading(lines[head] ?? "") && !NOTHING.test(bare(closing));
+  const before = lines.slice(0, headed ? head : start).join("\n").trim();
 
-  const lead = lines[leadIdx]?.trim() ?? "";
-  const isTrailingListAsk =
-    trailingLines > 0 &&
-    !/^#{1,6}\s+/.test(lead) &&
-    (TRAILING_QUESTION.test(lead) || waitingPhrase(lead) !== null);
+  if (closing.length <= 360) return card(closing, before || null, headed || undefined);
+  // Too long to show whole: only the ask, with the full message under More
+  if (asksForPick(lead)) return card(closingSentences(lead, 220), trimmed, true);
+  if (headed) return card(headsList ? bare(lead).replace(/^#+\s*/, "") : closingSentences(closing, 220), trimmed, true);
+  return card(closingSentences(trimmed, 220), trimmed);
+}
 
-  let splitAt: number;
-  if (isTrailingListAsk) {
-    splitAt = leadIdx;
-  } else {
-    // Otherwise take the final non-empty paragraph (from the last blank line to the end)
-    splitAt = lines.length - 1;
-    while (splitAt > 0 && lines[splitAt - 1]!.trim() !== "") splitAt--;
-  }
-
-  const candidate = lines.slice(splitAt).join("\n").trim();
-  const prefix = lines.slice(0, splitAt).join("\n").trim();
-
-  if (candidate && prefix && candidate.length <= 360) {
-    return { summary: candidate, details: prefix };
-  }
-
-  // Single long paragraph or oversized closing block: pull closing sentences up front, keep full context in details
-  return { summary: closingSentences(trimmed, 220), details: trimmed };
+/**
+ * Splits a long T3 thread reply into a scannable 1–2 line question for the Needs You card
+ * (`summary`) and the rest (`details`, tucked behind `More`). Short replies stay whole with
+ * `details: null`.
+ */
+export function splitQuestion(text: string): Card {
+  const { summary, details } = closingCard(text);
+  return { summary, details };
 }
 
 /**
@@ -126,13 +141,14 @@ export function splitQuestion(text: string): { summary: string; details: string 
  * they are what the card shows: the same phrase earlier in a report is the agent describing its work.
  * `snippet` is the cut-down message older relays send instead of the full one.
  */
-export function closingAsk(
-  full: string | null | undefined,
-  snippet: string | null | undefined
-): { summary: string; details: string | null } | null {
-  const card = full ? splitQuestion(full) : { summary: closingSentences(snippet ?? ""), details: null };
+export function closingAsk(full: string | null | undefined, snippet: string | null | undefined): Card | null {
+  if (full) {
+    const { summary, details, asks } = closingCard(full);
+    return asks ? { summary, details } : null;
+  }
+  const summary = closingSentences(snippet ?? "");
   // The mark for text cut off in front isn't part of what was said
-  return waitingPhrase(card.summary.replace(/^…/, "")) ? card : null;
+  return waitingPhrase(summary.replace(/^…/, "")) ? { summary, details: null } : null;
 }
 
 /** The closing sentences of `text`, up to about `max` characters: where an agent puts its question. */

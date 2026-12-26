@@ -142,6 +142,48 @@ test("a stopped thread asks something only when its closing words do", () => {
   }
 });
 
+test("a stopped thread's question counts however long its own options are", () => {
+  const queue = `- **Queue**: ${"keeps everything in order and is simple to run. ".repeat(4).trim()}`;
+  const worker = `- **Worker**: ${"finishes sooner but is one more thing to look after. ".repeat(4).trim()}`;
+  for (const options of [`${queue}\n${worker}`, `${queue}\n\n${worker}`, `${queue}\n\n  It is what the exporter uses.\n\n${worker}`]) {
+    const full = `${REPORT}\nWhich one do you want?\n\n${options}`;
+    // The question on the card, the options with the rest of the message
+    expect(closingAsk(full, null)).toEqual({ summary: "Which one do you want?", details: full });
+    expect(waitingPhrase(`Which one do you want?\n\n${options}`)).not.toBeNull();
+  }
+
+  // A list that belongs to a report, and options with something said after them, stay as they were
+  for (const end of [
+    `What changed?\n\n${queue}\n${worker}`,
+    `### Why two of them?\n\n${queue}\n${worker}`,
+    `Which one did I use?\n\n${queue}\n${worker}\n\nI went with the queue and it is live.`,
+  ]) {
+    expect(closingAsk(`${REPORT}\n${end}`, null)).toBeNull();
+  }
+});
+
+test("a heading that asks for a decision counts with the paragraph right below it", () => {
+  const choice = "Keep the old importer for a week, or drop it now. I lean to keeping it.";
+  for (const heading of ["## Needs your decision", "**Your call**", "### Decision needed:"]) {
+    const card = { summary: choice, details: REPORT.trim() };
+    expect(closingAsk(`${REPORT}\n${heading}\n\n${choice}`, null)).toEqual(card);
+    expect(closingAsk(`${REPORT}\n${heading}\n${choice}`, null)).toEqual(card);
+  }
+  const list = "- Keep the old importer for a week\n\n- Drop it now";
+  expect(closingAsk(`${REPORT}\n## Needs your decision\n\n${list}`, null)?.summary).toBe(list);
+
+  for (const end of [
+    `## Needs your decision\n\n${choice}\n\nUntil then the old importer keeps running.`,
+    "## Needs your decision\n\nNothing right now.",
+    "## Nothing needs your decision\n\nThe old importer is gone.",
+    "## No decisions needed\n\nThe old importer is gone.",
+    `## Decisions\n\nThe old importer stays for a week.`,
+    `## What happens next\n\nThe old importer stays for a week.`,
+  ]) {
+    expect(closingAsk(`${REPORT}\n${end}`, null)).toBeNull();
+  }
+});
+
 test("a stopped thread's closing words are read the same way in one long paragraph and in a cut-down message", () => {
   const work = "I moved the importer to the new queue and checked every step of the nightly run by hand. ".repeat(5);
   const asks = closingAsk(`${work}Waiting for your review.`, null);
@@ -156,6 +198,11 @@ test("a stopped thread's closing words are read the same way in one long paragra
   // Short enough to be shown whole, so all of it counts
   expect(closingAsk("Want me to merge it? The checks pass.", null)?.summary).toBe("Want me to merge it? The checks pass.");
   expect(closingAsk(null, null)).toBeNull();
+
+  // One paragraph that fits on the card is shown whole too, with nothing left for More
+  const one = `Want me to turn the old importer off on all three machines? (${"It needs one more sign-in on each of them. ".repeat(6).trim()})`;
+  expect(one.length).toBeGreaterThan(280);
+  expect(closingAsk(one, null)).toEqual({ summary: one, details: null });
 });
 
 test("refersToBodo identifies messages that point at a Bodo post", () => {
