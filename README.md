@@ -159,6 +159,38 @@ It reads what the agent wrote, so it is a filter, not a guarantee. It still asks
 
 `j`/`k` move between items, through the stack of cards first, `1`–`9` pick an answer, `r` replies, `e` dismisses, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
 
+### iPhone app (optional)
+
+Bodo works on an iPhone without this: add it to your Home Screen and turn on alerts. The app in `ios/` is the same board with better notifications. A question's choices are buttons on the notification, next to **Reply…** for typing or dictating, so you can answer from the lock screen without opening anything. An answer that can't be sent says **Not sent yet**, waits on the phone for up to 12 hours and goes out by itself. When you answer somewhere else, the notification goes away as soon as Apple passes that on.
+
+There is no App Store version. You build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
+
+1. Give the app a name of its own, and your team:
+
+   ```bash
+   cd ios
+   cp Local.example.xcconfig Local.xcconfig   # then fill in both lines
+   xcodegen
+   open Bodo.xcodeproj
+   ```
+
+2. In Xcode, sign in under **Settings → Accounts**, choose your iPhone at the top and press **Run**. Xcode sets up the rest with Apple. The app runs for a year, then needs building again.
+3. Give Bodo a key, so it can send to the app. On [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list), make a key with **Apple Push Notifications service**, for both sandbox and production. Put the file in `~/.bodo` under the name it came with, add it to `~/.bodo/config.json`, and restart Bodo:
+
+   ```json
+   { "apple": { "key": "AuthKey_ABCDE12345.p8", "team": "ABCDE12345" } }
+   ```
+
+4. Open the app and type the address of your board, or tap **Settings → Bodo for iPhone → Open** on the board in Safari.
+
+Your computer sends notifications straight to Apple, with no other service in between. Apple passes on scrambled text that only your phone can read. It does see which phone gets one and when. If the phone can't unscramble it, the notification says "Has a question for you".
+
+If alerts were on in the Home Screen version, the app takes over from it, so a question doesn't buzz twice. Open that version once after updating Bodo, or remove it, so Bodo knows both are on the same phone.
+
+T3 approvals have no buttons, because they are only answered in T3. A reply that goes into a T3 thread asks for Face ID or your passcode first. Any other question on the lock screen can be answered by whoever holds the phone. If you don't want that, turn off **Show the question in notifications**, which takes the buttons away too.
+
+The Simulator needs no membership.
+
 ### Access
 
 Anyone who can reach the port can use the board, and through it start agents on every joined machine. Bodo listens on localhost and is reached through Tailscale, so it isn't open to the local network. Pass `--bind <ip>` to listen elsewhere, for example when your own reverse proxy runs on another machine. Requests from other websites are refused: browsers must be on the board's own origin, and the `Host` must be an IP, a single-label name, `*.ts.net`, `*.local`, or the board URL's host.
