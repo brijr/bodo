@@ -579,6 +579,14 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       expect(running.db.getPost(id)).toMatchObject({ resolvedAt: null, pickup: "waiting" });
       expect((await send(cag, `/api/posts/${id}/nudge`)).status).toBe(403);
 
+      // What is still on its way shows on both, as far as each can see the post
+      const other = running.hub.createPost({ agent: "worker", host: "mac-studio", repo: "shop", state: "todo", message: "Pick a font" });
+      await send(primary, `/api/posts/${other.id}/replies`, { ...reply, resolve: false, source: "human" });
+      const undelivered = async (base: string) =>
+        ((await (await fetch(`${base}/api/state`)).json()) as BoardState).undelivered.map((p) => p.id);
+      expect(await undelivered(primary)).toEqual([other.id, id]);
+      expect(await undelivered(cag)).toEqual([id]);
+
       // Nor can it say what was seen, or find out what was sent
       const seen = { replies: [], open: true };
       expect((await send(cag, `/api/posts/${id}/replies`, { ...reply, source: "http", seen })).status).toBe(400);

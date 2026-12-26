@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 import type { Post, T3ActionRequest } from "../src/shared/types";
+import { isUndelivered } from "../src/web/fold";
 
 const GRACE = 30;
 const KEY = "k3y0000000000000000001";
@@ -276,4 +277,30 @@ test("what an agent read on an open question isn't sent again once it closes or 
     await Bun.sleep(GRACE * 3);
     expect(wrote(b.sent.at(-1)!)).toEqual(["The small one"]);
   }
+});
+
+test("what couldn't be delivered reaches the board however old the post is, for a day", async () => {
+  const b = start();
+  b.t3.ok = false;
+  const [task, question] = [b.make(), b.make({ state: "needs-you", message: "Which one?" })];
+  for (let i = 0; i < 61; i++) b.make({ state: "done", message: `Finished ${i}`, agent: `w${i}`, threadId: null });
+  for (const id of [task, question]) await b.reply(id, "The blue one", { resolve: true });
+  await Bun.sleep(GRACE * 3);
+  const lists = () => {
+    const { undelivered, stream, todos } = b.hub.getState();
+    return { undelivered: undelivered.map((p) => p.id), elsewhere: [...stream, ...todos].filter((p) => [task, question].includes(p.id)).length };
+  };
+  expect(lists()).toEqual({ undelivered: [question, task], elsewhere: 0 });
+  expect(b.hub.getState().undelivered.every((p) => p.deliveryFailed && p.canNudge && isUndelivered(p))).toBe(true);
+  expect(b.hub.getState({ repo: "docs" }).undelivered).toEqual([]);
+
+  // The same day the browser counts, from what was written last
+  const longAgo = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  b.db.db.query("UPDATE posts SET resolved_at = ?1 WHERE id = ?2").run(longAgo, question);
+  b.db.db.query("UPDATE posts SET resolved_at = ?1 WHERE id = ?2").run(longAgo, task);
+  expect(lists().undelivered).toEqual([task]);
+
+  b.t3.ok = true;
+  await b.send(`/api/posts/${task}/nudge`);
+  expect(lists().undelivered).toEqual([]);
 });

@@ -1202,6 +1202,20 @@ export class BoardDb {
     return this.queryPosts(`state = 'todo' AND resolved_at IS NULL`, [], `created_at DESC, rowid DESC`, NO_LIMIT, policy);
   }
 
+  /** What the human wrote in the last day that its agent hasn't had. The browser shows it once it is overdue. */
+  listUndelivered(policy?: ScopePolicy): Post[] {
+    return this.queryPosts(
+      `${owesAnswer()} AND picked_up_at IS NULL AND nudged_at IS NULL AND ${HAS_UNHAD}
+       AND CASE state
+         WHEN 'todo' THEN (SELECT max(r.created_at) FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))
+         ELSE resolved_at END > ?`,
+      [daysAgo(1)],
+      `created_at DESC, rowid DESC`,
+      NO_LIMIT,
+      policy
+    );
+  }
+
   /** Moves an open question/blocker onto the human's task list without buzzing. */
   convertToTodo(postId: string): Post | null {
     const res = this.db

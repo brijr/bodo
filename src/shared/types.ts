@@ -384,6 +384,8 @@ export interface BoardState {
     agents: AgentPresence[];
   };
   stream: Post[];
+  /** What the human wrote in the last day that its agent hasn't had, however old the post. */
+  undelivered: Post[];
   nodes: T3NodeSummary[];
   /** Registered outbound agent webhooks (secrets omitted). */
   hooks?: AgentHookSummary[];

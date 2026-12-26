@@ -51,6 +51,7 @@ export function trimStateForCache(state: BoardState): BoardState {
       agents: state.now.agents,
     },
     stream: state.stream.slice(0, MAX_CACHED_STREAM_POSTS).map(stripPostDetails),
+    undelivered: (state.undelivered ?? []).map(stripPostDetails),
     nodes: (state.nodes ?? []).map(stripNodeSyncedAt),
   };
 }

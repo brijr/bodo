@@ -613,6 +613,10 @@ export function App() {
     );
     const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
 
+    const undelivered = (state.undelivered ?? []).filter(
+      (p) => matchRepo(p.repo) && !needsYouPostIds.has(p.id) && !hidden.has(`todo:${p.id}`) && matchPost(p)
+    );
+
     const agents = state.now.agents.filter(
       (a) =>
         matchRepo(a.repo) &&
@@ -652,7 +656,7 @@ export function App() {
     const working =
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
-    return { needsYou, todos, t3Threads, agents, stream, working, failed };
+    return { needsYou, todos, undelivered, t3Threads, agents, stream, working, failed };
   }, [state, activeRepo, openNeedsYou, orderedNeedsYou, hidden, searchQuery, found.posts]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
@@ -855,9 +859,8 @@ export function App() {
 
   // By what you wrote, since you can write on a task again. "1" is from before that
   const isCleared = (p: Post) => ["1", lastSaid(p)?.id].includes(clearedAnswers[p.id] ?? "");
-  // Not one that a search dug up, which would push down what you are reading
-  const onBoard = (filtered?.stream ?? []).filter((p) => state?.stream.includes(p));
-  const undelivered = [...(filtered?.todos ?? []), ...onBoard].filter((p) => isUndelivered(p) && !isCleared(p));
+  const undelivered = (filtered?.undelivered ?? []).filter((p) => isUndelivered(p) && !isCleared(p));
+  const undeliveredIds = new Set(undelivered.map((p) => p.id));
   const hasSearch = searchQuery.trim().length > 0;
   const olderNews = news.older.filter(
     (p) => !hasSearch && (!activeRepo || p.repo?.toLowerCase() === activeRepo.toLowerCase())
@@ -1342,7 +1345,7 @@ export function App() {
             />
             <StreamSection
               key="finished"
-              posts={[...filtered.stream.filter((p) => !undelivered.includes(p)), ...olderNews]}
+              posts={[...filtered.stream, ...olderNews].filter((p) => !undeliveredIds.has(p.id))}
               activePostIds={activePostIds}
               repoFilter={activeRepo}
               searchQuery={searchQuery}

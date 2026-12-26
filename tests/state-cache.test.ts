@@ -76,6 +76,7 @@ function makeState(overrides: Partial<BoardState> = {}): BoardState {
       agents: [],
     },
     stream: Array.from({ length: 35 }, (_, i) => makePost(`post_${i}`)),
+    undelivered: [],
     nodes: [
       {
         host: "mac-studio",

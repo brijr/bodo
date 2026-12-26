@@ -419,11 +419,10 @@ export class BoardHub {
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
-    const attentionPosts = this.db.listUnresolvedAttentionPosts(policy).filter((p) => {
-      if (filter?.host && p.host !== filter.host) return false;
-      if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
-      return true;
-    });
+    const wanted = (p: Post) =>
+      (!filter?.host || p.host === filter.host) &&
+      (!filter?.repo || p.repo?.toLowerCase() === filter.repo.toLowerCase());
+    const attentionPosts = this.db.listUnresolvedAttentionPosts(policy).filter(wanted);
 
     const threadUrls = new Map(
       storedNodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.t3Url] as const))
@@ -524,12 +523,8 @@ export class BoardHub {
       storedNodes
     );
 
-    const openTodos = this.db.listOpenTodos(policy).filter((p) => {
-      if (filter?.host && p.host !== filter.host) return false;
-      if (filter?.repo && p.repo?.toLowerCase() !== filter.repo.toLowerCase()) return false;
-      return true;
-    });
-    const todos = this.asStream(openTodos, storedNodes).map((p) => ({
+    const undelivered = this.asStream(this.db.listUndelivered(policy).filter(wanted), storedNodes);
+    const todos = this.asStream(this.db.listOpenTodos(policy).filter(wanted), storedNodes).map((p) => ({
       ...p,
       t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
       unreachable:
@@ -550,6 +545,7 @@ export class BoardHub {
         agents: separateAgents,
       },
       stream,
+      undelivered,
       nodes,
       ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: { agentsWake: this.agentsWake() } }),
     };
