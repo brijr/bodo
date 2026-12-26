@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
 import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
+import { useUndoableActions } from "../src/web/hooks";
 
 const HOUR = 3_600_000;
 const to: AnswerTarget = { kind: "post", postId: "p1", resolve: true, seen: { replies: [], open: true } };
@@ -49,6 +52,28 @@ test("after an hour it is only looked up, also when the page slept through that 
     expect(asked.map((a) => a.path)).toEqual(["/api/posts/p1/replies", `/api/sent/${key}`]);
   }
 }, 10_000);
+
+test("the same words sent again are a new answer, also after one that may or may not have arrived", async () => {
+  // Every wait is over at once, so the time to undo is too
+  const soon = setTimeout;
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
+  let actions!: ReturnType<typeof useUndoableActions>;
+  renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
+  const yes = async () => {
+    asked = [];
+    actions.send({ id: "t3stop:t1", label: "Sent", about: "", to, text: "yes", draftKey: "t1" });
+    await Bun.sleep(50);
+    return new Set(asked.map((a) => a.body.key));
+  };
+  // Nothing is heard back from the first one, however often it is tried
+  const first = await yes();
+  expect(asked).toHaveLength(3);
+  expect(first.size).toBe(1);
+  answers = [{}];
+  const second = await yes();
+  expect(asked).toHaveLength(1);
+  expect([...second]).not.toEqual([...first]);
+});
 
 test("an answer Bodo turned down is not tried again, and the reason is passed on", async () => {
   const key = newSendKey();
