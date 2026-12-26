@@ -50,7 +50,9 @@ import {
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
-import { CAN_STEER, executeLocalT3Action } from "../t3/actions";
+import { SignIns } from "./signins";
+import { executeLocalT3Action } from "../t3/actions";
+import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
 import { closingAsk, refersToBodo, splitQuestion } from "./waiting";
 import {
@@ -89,8 +91,6 @@ export interface BoardHubOptions {
   deliveryGraceMs?: number;
   /** Waits between tries at a T3 thread that refuses an answer (ms). */
   deliveryGaps?: number[];
-  /** Whether a message can be put into a turn that is running, so the human may choose that. */
-  canSteer?: boolean;
   /** Coalesce per-thread tool approval alerts within this cooldown window (ms). */
   approvalCooldownMs?: number;
   /** Suppress `t3stop` when the human sent a direct T3 message within this many minutes of the stop. */
@@ -192,11 +192,18 @@ export class BoardHub {
   private waiters = new Map<string, number>();
   private deliveryGraceMs: number;
   private deliveryGaps: number[];
-  private canSteer: boolean;
   private approvalCooldownMs: number;
   private humanActiveWindowMinutes: number;
   private hasGracedStop = false;
   private localT3Refresh: (() => Promise<void>) | null = null;
+  /** Bodo's own sign-in to the T3 on this machine, which only the human can give. */
+  localSignIn: T3SignIn | null = null;
+  readonly signIns = new SignIns(this);
+  /**
+   * Answers that were typed on the board. Agents can write as anyone, and Bodo answers some
+   * questions itself. After a restart those that are left just wait their turn.
+   */
+  private typed = new Set<string>();
   readonly db: BoardDb;
   readonly hubHost: string;
   boardUrl: string;
@@ -220,7 +227,6 @@ export class BoardHub {
     this.push = opts.push ?? null;
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
     this.deliveryGaps = opts.deliveryGaps ?? GAPS;
-    this.canSteer = opts.canSteer ?? CAN_STEER;
     this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
     this.humanActiveWindowMinutes = opts.humanActiveWindowMinutes ?? DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES;
     // Questions expire and graced interactive stops mature with nobody posting
@@ -255,6 +261,10 @@ export class BoardHub {
 
   setLocalT3Refresh(fn: (() => Promise<void>) | null): void {
     this.localT3Refresh = fn;
+  }
+
+  async refreshLocalT3(): Promise<void> {
+    await this.localT3Refresh?.().catch(() => {});
   }
 
   subscribe(fn: Subscriber): () => void {
@@ -336,6 +346,7 @@ export class BoardHub {
         projectCount: node.payload.projects.length,
         activeThreadCount: activeCount,
         projects: node.payload.projects,
+        ...(!scope && node.payload.signIn && { signIn: node.payload.signIn }),
       });
 
       for (const t of matchingThreads) {
@@ -920,19 +931,22 @@ export class BoardHub {
 
   /** Whether what the human writes goes into the turn a busy agent is on, or waits for it to end. */
   whenBusy(): "wait" | "now" {
-    return this.canSteer && this.db.getSetting(WHEN_BUSY) === "now" ? "now" : "wait";
+    return this.db.getSetting(WHEN_BUSY) === "now" ? "now" : "wait";
   }
 
-  /** Returns false when this board can't put anything into a running turn. */
-  setWhenBusy(when: "wait" | "now"): boolean {
-    if (!this.canSteer) return false;
+  setWhenBusy(when: "wait" | "now"): void {
     this.db.setSetting(WHEN_BUSY, when);
     this.broadcastStateAndAlerts();
-    return true;
+  }
+
+  /** Whether to try that on a machine. The human has to allow it there first, for as long as T3 lets them. */
+  private steers(host: string): boolean {
+    const state = this.db.getT3Node(host)?.payload.signIn?.state;
+    return this.whenBusy() === "now" && (state === "on" || state === "partly");
   }
 
   settings(): BoardSettings {
-    return { agentsWake: this.agentsWake(), ...(this.canSteer && { whenBusy: this.whenBusy() }) };
+    return { agentsWake: this.agentsWake(), whenBusy: this.whenBusy() };
   }
 
   /** Tells the agent a post is for about it. Returns what to tell the one who left it. */
@@ -1104,6 +1118,7 @@ export class BoardHub {
         reply: res.reply,
       });
     }
+    if (deliver && input.author !== ALWAYS_AUTHOR) this.typed.add(res.reply.id);
     if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post);
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
@@ -1290,8 +1305,7 @@ export class BoardHub {
         if (!last || last.again <= now) void this.askAfter(d, run);
       }
     }
-    // One that can go into a running turn needn't wait for it to end
-    const busy = this.whenBusy() === "now" ? new Set<string>() : this.busyThreads();
+    const busy = this.busyThreads();
     for (const d of nextUp(rows.filter((d) => !this.sending.has(d.postId)), now, unsure, busy)) void this.send(d);
 
     // Whatever is held back is looked at again when something changes, and now and then in case nothing says so
@@ -1313,7 +1327,7 @@ export class BoardHub {
     return new Set(
       this.db
         .listT3Nodes()
-        .filter((n) => Date.parse(n.syncedAt) >= since)
+        .filter((n) => Date.parse(n.syncedAt) >= since && !this.steers(n.host))
         .flatMap((n) => n.payload.threads.filter((t) => t.runStatus !== "waiting" && ACTIVE_RUN_STATUSES.has(t.runStatus)))
         .map((t) => t.id)
     );
@@ -1399,7 +1413,8 @@ export class BoardHub {
     for (const { payload } of this.db.listT3Nodes()) {
       for (const t of payload.threads) if (t.id === d.threadId && t.runStatus === "failed") this.noteFailure(t);
     }
-    const mode = d.byHuman && this.whenBusy() === "now" ? { mode: "steer" as const } : {};
+    const theirs = d.message === null ? replyIds.every((id) => this.typed.has(id)) : d.byHuman;
+    const mode = theirs && this.steers(d.host) ? { mode: "steer" as const } : {};
     const res = await this.runT3Action({ action: "send", host: d.host, threadId: d.threadId, message, ...mode }, scope)
       .catch((err) => ({ ok: false, error: String(err), output: undefined }))
       .finally(() => this.sending.delete(d.postId));
@@ -1706,7 +1721,7 @@ export class BoardHub {
     if (error) return Promise.resolve({ ok: false, status: 409, error });
     const choice = (req.value as { choice?: unknown } | undefined)?.choice;
     const send: T3Send = { key, card: seen?.card ?? null, message: req.message ?? String(choice ?? "") };
-    const mode = req.action === "send" && this.whenBusy() === "now" ? { mode: "steer" as const } : {};
+    const mode = req.action === "send" && this.steers(req.host || this.hubHost) ? { mode: "steer" as const } : {};
     const result = this.runT3Action({ ...req, ...mode })
       .then((res) => {
         // One that failed can be tried again
@@ -1768,11 +1783,9 @@ export class BoardHub {
     const targetHost = req.host || this.hubHost;
 
     if (targetHost === this.hubHost) {
-      const result = await executeLocalT3Action(req);
+      const result = await executeLocalT3Action(req, undefined, undefined, this.localSignIn);
       if (result.ok && req.action !== "run") {
-        if (this.localT3Refresh) {
-          await this.localT3Refresh().catch(() => {});
-        }
+        await this.refreshLocalT3();
         this.broadcastStateAndAlerts();
       }
       return result;
@@ -1794,7 +1807,7 @@ export class BoardHub {
       const res = await fetch(`${node.relayUrl.replace(/\/$/, "")}/action`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(req),
+        body: JSON.stringify(req.mode ? { ...req, ticket: this.signIns.ticket(targetHost, req) } : req),
         // Longer than the other side gives it, so a slow send isn't taken for a failed one
         signal: AbortSignal.timeout(req.action === "send" ? 75_000 : 30_000),
       });

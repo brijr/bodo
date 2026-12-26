@@ -488,20 +488,43 @@ export function readRun(t3Home: string, { runId, messageId }: { runId?: string; 
     db.exec("PRAGMA query_only = ON;");
     const run = db
       .query(
-        `SELECT status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at
+        `SELECT run_id, status, completed_at, json_extract(payload_json, '$.startedAt') AS started_at
          FROM orchestration_v2_projection_runs
          WHERE run_id = coalesce((SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ?1), ?2)`
       )
-      .get(messageId ?? null, runId) as { status: string; completed_at: string | null; started_at: string | null } | null;
+      .get(messageId ?? null, runId) as { run_id: string; status: string; completed_at: string | null; started_at: string | null } | null;
     if (!run) return null;
     const from = Date.parse(run.started_at ?? "");
     const to = run.completed_at ? Date.parse(run.completed_at) : Date.now();
-    return { status: run.status, ranMs: Number.isFinite(to - from) ? Math.max(0, to - from) : null };
+    const read = messageId ? readInTurn(db, run.run_id, messageId) : undefined;
+    return {
+      status: run.status,
+      ranMs: Number.isFinite(to - from) ? Math.max(0, to - from) : null,
+      ...(read !== undefined && { read }),
+    };
   } catch {
     return null;
   } finally {
     db?.close();
   }
+}
+
+/**
+ * Whether the agent has read a message that went into its running turn. Undefined for one that began
+ * a turn of its own. T3 finishes the message's entry when it is read, or at once when it can't tell.
+ */
+function readInTurn(db: Database, runId: string, messageId: string): boolean | undefined {
+  if (!hasColumn(db, "orchestration_v2_projection_turn_items", "payload_json")) return undefined;
+  const item = db
+    .query(
+      `SELECT status, json_extract(payload_json, '$.startedAt') AS put, json_extract(payload_json, '$.completedAt') AS had
+       FROM orchestration_v2_projection_turn_items
+       WHERE run_id = ? AND type = 'user_message' AND json_extract(payload_json, '$.messageId') = ?
+         AND json_extract(payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
+       ORDER BY ordinal DESC LIMIT 1`
+    )
+    .get(runId, messageId) as { status: string; put: string | null; had: string | null } | null;
+  return item ? item.status === "completed" && Date.parse(item.had ?? "") > Date.parse(item.put ?? "") : undefined;
 }
 
 /** One line of at most ~220 characters: the start, and the last sentence when the message is longer. */

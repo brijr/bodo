@@ -25,6 +25,7 @@ import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pic
 import type { Peer } from "./peers";
 import { waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
+import { BACK_PATH, signInPage } from "./signins";
 import {
   authorInput,
   browserReplyInput,
@@ -373,7 +374,7 @@ export async function handleApiRequest(
     }
     if (whenBusy !== undefined) {
       if (whenBusy !== "wait" && whenBusy !== "now") return badRequest("Body: `whenBusy` must be wait or now.");
-      if (!hub.setWhenBusy(whenBusy)) return badRequest("This T3 can't put a message into a running turn yet.");
+      hub.setWhenBusy(whenBusy);
     }
     if (typeof agentsWake === "boolean") hub.setAgentsWake(agentsWake);
     return json(hub.settings());
@@ -770,6 +771,38 @@ export async function handleApiRequest(
     }
   }
 
+  if (pathname.startsWith("/api/t3/signin") || pathname === "/api/t3/confirm") {
+    if (scope) return json({ error: "Letting Bodo into T3 is only possible on the primary board." }, 403);
+    if (pathname === "/api/t3/confirm" && req.method === "POST") {
+      const body = await readJson<{ ticket?: unknown; is?: unknown }>(req);
+      return json({ ok: hub.signIns.confirm(body?.ticket, body?.is) });
+    }
+    // The human opens these two themselves, and T3 sends them back to the second
+    if ((pathname === "/api/t3/signin" || pathname === BACK_PATH) && req.method === "GET") {
+      if (!fromBrowser(req) || req.headers.get("sec-fetch-mode") !== "navigate") {
+        return json({ error: `Only the human can do this, by opening it in their browser at ${hub.boardUrl}.` }, 403);
+      }
+      const page = (title: string, text: string, status?: number) => signInPage(title, text, hub.boardUrl, status);
+      if (pathname === "/api/t3/signin") {
+        const { url: there, error } = await hub.signIns.start(url.searchParams.get("host")?.trim() || hub.hubHost);
+        if (!there) return page("That didn't work", error!, 502);
+        return new Response(null, { status: 302, headers: { location: there, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+      }
+      const { ok, error, host, partly } = await hub.signIns.finish(url.searchParams);
+      if (!ok) return page("Not allowed", error ?? "T3 didn't answer. Start again from Settings.", 400);
+      if (partly) return page(`Partly allowed on ${host}`, "You picked less than Full access, so your answers still wait for agents that have it. To change that, allow it again from Settings.");
+      const then = hub.whenBusy() === "now" ? "Your answers now go to busy agents there right away." : "To use it, pick “Tell it right away” in Settings.";
+      return page(`Allowed on ${host}`, then);
+    }
+    if (pathname === "/api/t3/signin/remove" && req.method === "POST") {
+      if (!writtenInBrowser(req)) return json({ error: "Only the human can change this, from the board itself." }, 403);
+      const host = (await readJson<{ host?: unknown }>(req))?.host;
+      if (typeof host !== "string" || !host) return badRequest("Body: `host` is required.");
+      const { ok, error } = await hub.signIns.remove(host);
+      return ok ? json({ ok }) : json({ error }, 409);
+    }
+  }
+
   if (pathname === "/api/nodes/sync" && req.method === "POST") {
     const body = await readJson<T3NodeSyncPayload>(req);
     if (!body || typeof body.host !== "string" || !body.host.trim()) {
@@ -783,6 +816,8 @@ export async function handleApiRequest(
       const relayErr = scope.policy.validateRelayUrl(body.relayUrl);
       if (relayErr) return json({ error: relayErr }, 403);
     }
+    // Letting Bodo further into T3 is only for the primary board
+    const signIn = !scope && ["off", "on", "partly", "ended"].includes(String(body.signIn?.state)) ? body.signIn! : null;
     hub.syncT3Node({
       host: syncHost,
       t3Url: body.t3Url ?? null,
@@ -790,6 +825,7 @@ export async function handleApiRequest(
       projects: Array.isArray(body.projects) ? body.projects : [],
       threads: Array.isArray(body.threads) ? body.threads : [],
       workflowQuestions: Array.isArray(body.workflowQuestions) ? body.workflowQuestions : [],
+      ...(signIn && { signIn: { state: signIn.state, ...(typeof signIn.until === "string" && { until: signIn.until }) } }),
     });
     return json({ ok: true });
   }
@@ -799,6 +835,7 @@ export async function handleApiRequest(
     if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
+    if ("mode" in sent || "ticket" in sent) return badRequest("`mode` is not something you can ask for. A busy thread gets this as its next turn.");
     const { key, seen, ...body } = sent;
     const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);
     const result = await (once

@@ -54,7 +54,8 @@ export type Outcome = "early" | "going" | "had" | "refused" | "dropped";
 export function outcomeOf({ status, ranMs, read }: T3Run, steered = false): Outcome {
   const ran = ranMs ?? 0;
   if (read || status === "completed") return "had";
-  if (steered) return ["failed", "interrupted", "cancelled"].includes(status) ? "refused" : "going";
+  // T3 only says `read` of what is in a turn that began before it, also when Bodo never heard that it went in
+  if (steered || read === false) return ["failed", "interrupted", "cancelled"].includes(status) ? "refused" : "going";
   switch (status) {
     case "queued":
       return "going";

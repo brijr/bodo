@@ -251,6 +251,15 @@ export interface T3NodeSyncPayload {
   projects: T3Project[];
   threads: T3Thread[];
   workflowQuestions: T3WorkflowQuestion[];
+  signIn?: T3SignInStatus;
+}
+
+/** Whether the human lets Bodo put what they write into running turns on a machine. An older Bodo there doesn't say. */
+export interface T3SignInStatus {
+  /** `partly` is approved for less than full access, so it only reaches some threads. */
+  state: "off" | "on" | "partly" | "ended";
+  /** When T3 stops taking it. */
+  until?: string;
 }
 
 export interface T3NodeSummary {
@@ -262,6 +271,8 @@ export interface T3NodeSummary {
   projectCount: number;
   activeThreadCount: number;
   projects: T3Project[];
+  /** Primary board only. */
+  signIn?: T3SignInStatus;
 }
 
 /**
@@ -406,8 +417,8 @@ export interface BoardState {
 export interface BoardSettings {
   /** Whether what one agent leaves for another may wake it. */
   agentsWake: boolean;
-  /** What the human writes to a busy agent waits for its turn to end, or goes in at once. Left out where Bodo can't choose. */
-  whenBusy?: "wait" | "now";
+  /** What the human writes to a busy agent waits for its turn to end, or goes in at once where they allowed it. */
+  whenBusy: "wait" | "now";
 }
 
 export interface CreatePostInput {
@@ -472,7 +483,10 @@ export interface T3ActionRequest {
   messageId?: string;
   waitName?: string;
   value?: unknown;
-  /** Put a message into the turn that is running, where T3 can. Otherwise it is the next turn, as always. */
+  /**
+   * Put a message into the turn that is running, where T3 can. Otherwise it is the next turn, as always.
+   * Only for what the human wrote, so only the hub says it, and nothing that comes from outside.
+   */
   mode?: "steer";
 }
 

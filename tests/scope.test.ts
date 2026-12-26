@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
+import { ticketFor } from "../src/shared/ticket";
 import type { BoardState, Post } from "../src/shared/types";
 import { png } from "./png";
 
@@ -53,6 +54,45 @@ async function mcpCall(
 }
 
 describe("scoped listener (bodo-cag) fail-closed isolation", () => {
+  test("has no part in letting Bodo into T3, or in putting messages into running turns", async () => {
+    const { running, primary, cag } = makeDualBoard();
+    try {
+      const post = (url: string, body: unknown, headers = {}) =>
+        fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+      const node = { host: "mbp-16", t3Url: "https://mbp-16.example.ts.net", relayUrl: "http://mbp-16.example.ts.net:3334", signIn: { state: "on" } };
+      const nodes = async (base: string) => ((await (await fetch(`${base}/api/state`)).json()) as BoardState).nodes;
+
+      // The primary board shows it, and this one doesn't
+      await post(`${primary}/api/nodes/sync`, node);
+      expect((await nodes(primary))[0]!.signIn).toEqual({ state: "on" });
+      expect((await nodes(cag))[0]).toMatchObject({ host: "mbp-16" });
+      expect((await nodes(cag))[0]!.signIn).toBeUndefined();
+      // A machine that joined here can't be allowed at all
+      await post(`${cag}/api/nodes/sync`, node);
+      expect((await nodes(primary))[0]!.signIn).toBeUndefined();
+
+      const opened = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate" };
+      for (const path of ["/api/t3/signin?host=mbp-16", "/api/t3/signin/back?state=s&code=c"]) {
+        expect((await fetch(`${cag}${path}`, { headers: opened, redirect: "manual" })).status).toBe(403);
+      }
+      const ticket = running.hub.signIns.ticket("mbp-16", { action: "send" });
+      for (const [path, body] of [
+        ["/api/t3/signin/remove", { host: "mbp-16" }],
+        ["/api/t3/confirm", { ticket, is: ticketFor("mbp-16", { action: "send" }) }],
+        ["/api/settings", { whenBusy: "now" }],
+      ] as const) {
+        expect([path, (await post(`${cag}${path}`, body, { origin: cag })).status]).toEqual([path, 403]);
+      }
+      expect((await post(`${cag}/api/t3/action`, { action: "send", host: "mbp-16", threadId: "t1", message: "Now", mode: "steer" })).status).toBe(400);
+      expect(running.hub.whenBusy()).toBe("wait");
+      // And it wasn't used up by asking here
+      expect(running.hub.signIns.confirm(ticket, ticketFor("mbp-16", { action: "send" }))).toBe(true);
+      expect(running.hub.signIns.confirm(ticket, ticketFor("mbp-16", { action: "send" }))).toBe(false);
+    } finally {
+      running.stop();
+    }
+  });
+
   test("isolates reads across /api/health, /api/state, /api/read, /api/decisions, /api/inbox, /llms.txt, and MCP", async () => {
     const { running, primary, cag } = makeDualBoard();
     try {

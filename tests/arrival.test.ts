@@ -8,7 +8,7 @@ import { GAPS, nextTry, nextUp, outcomeOf, startedRun, type Delivery } from "../
 import { executeLocalT3Action } from "../src/t3/actions";
 import { tasksFrom } from "../src/web/cards";
 import { isUndelivered } from "../src/web/fold";
-import type { BoardState, Post, T3ActionRequest, T3Run, T3Thread } from "../src/shared/types";
+import type { BoardState, Post, T3ActionRequest, T3Run, T3SignInStatus, T3Thread } from "../src/shared/types";
 
 const GRACE = 40;
 const SEC = 1000;
@@ -56,8 +56,8 @@ function start(opts: Partial<StartServerOptions> = {}, firstRun = 1) {
     branch: null, worktreePath: null, isSubagent: false, parentThreadId: null, runStatus: "idle",
     latestMessage: null, updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [], ...extra,
   });
-  const sync = (threads: T3Thread[], host = "studio") =>
-    running.hub.syncT3Node({ host, t3Url: null, relayUrl: host === "studio" ? null : `http://${host}`, projects: [], workflowQuestions: [], threads });
+  const sync = (threads: T3Thread[], host = "studio", signIn?: T3SignInStatus) =>
+    running.hub.syncT3Node({ host, t3Url: null, relayUrl: host === "studio" ? null : `http://${host}`, projects: [], workflowQuestions: [], threads, signIn });
 
   const sent: T3ActionRequest[] = [];
   const asks: T3ActionRequest[] = [];
@@ -134,6 +134,8 @@ test("a run only counts once it can't have been refused", () => {
   // One put into a turn that has run for an hour isn't there until the agent has read it
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN }, true)).toBe("going");
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN, read: true }, true)).toBe("had");
+  // Also when Bodo never heard that it went in
+  expect(outcomeOf({ status: "running", ranMs: 60 * MIN, read: false })).toBe("going");
   expect(outcomeOf({ status: "completed", ranMs: 60 * MIN }, true)).toBe("had");
   expect(outcomeOf({ status: "failed", ranMs: 60 * MIN }, true)).toBe("refused");
   expect(outcomeOf({ status: "interrupted", ranMs: 60 * MIN }, true)).toBe("refused");
@@ -709,9 +711,10 @@ test("the state of a run comes from T3's own record, and T3 without one can't sa
 
 // ---- What the human writes to a busy agent
 
-/** T3 that can put a message into a running turn, and does when asked to while there is one. */
+/** T3 that the human lets Bodo into, and that puts a message into a running turn when asked to. */
 function steerable(opts: Partial<StartServerOptions> = {}) {
-  const b = start({ deliveryGaps: NEVER, canSteer: true, ...opts });
+  const b = start({ deliveryGaps: NEVER, ...opts });
+  const sync = (threads: T3Thread[], host = "studio", signIn: T3SignInStatus = { state: "on" }) => b.sync(threads, host, signIn);
   const send = b.hub.runT3Action;
   const turn = { running: true };
   b.hub.runT3Action = async (req, scope) => {
@@ -720,7 +723,7 @@ function steerable(opts: Partial<StartServerOptions> = {}) {
   };
   const choose = (whenBusy: unknown, headers: Record<string, string> = { origin: b.base }) => b.http("POST", "/api/settings", { whenBusy }, headers);
   const settings = async () => (await b.http<BoardState>("GET", "/api/state")).json.settings;
-  return { ...b, turn, choose, settings };
+  return { ...b, sync, turn, choose, settings };
 }
 /** What the agent's current turn looks like, an hour in, once it has read what was put into it. */
 const READ: T3Run = { status: "running", ranMs: 60 * MIN, read: true };
@@ -736,16 +739,18 @@ test("whether a busy agent hears at once is the human's to choose, and only wher
   expect((await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base })).json).toEqual({ agentsWake: false, whenBusy: "now" });
   expect(await b.settings()).toEqual({ agentsWake: false, whenBusy: "now" });
 
-  // T3 as it is has no way in, so there is nothing to choose
-  const plain = start();
-  const res = await plain.http("POST", "/api/settings", { whenBusy: "now" }, { origin: plain.base });
-  expect(res.status).toBe(400);
-  expect((await plain.http("GET", "/api/state")).json.settings).toEqual({ agentsWake: true });
-  plain.db.setSetting("when-busy", "now");
-  plain.sync([plain.thread("t1", { runStatus: "running" })]);
-  await plain.answer(await plain.ask());
-  await plain.until(() => plain.sent.length === 1);
-  expect(plain.sent[0]!.mode).toBeUndefined();
+});
+
+test("until the human allows it on a machine, or once that ran out, it waits there as ever", async () => {
+  for (const signIn of [undefined, { state: "off" }, { state: "ended" }, { state: "on" }] as const) {
+    const b = start();
+    await b.http("POST", "/api/settings", { whenBusy: "now" }, { origin: b.base });
+    b.sync([b.thread("t1", { runStatus: "running" })], "studio", signIn);
+    await b.answer(await b.ask());
+    await b.until(() => b.sent.length === 1);
+    expect([signIn, b.sent[0]!.mode]).toEqual([signIn, signIn?.state === "on" ? "steer" : undefined]);
+    b.stop();
+  }
 });
 
 test("the choice outlives a restart", async () => {
@@ -878,24 +883,26 @@ test("the choice is for what the human writes, on tasks and by hand too, and not
   await b.http("POST", "/api/t3/action", { action: "send", threadId: "t1", message: "Go on", key: "0123456789abcdef" }, { origin: b.base });
   expect(b.sent.map((s) => s.mode)).toEqual(["steer", "steer", "steer", "steer"]);
 
+  // An agent can write as anyone and have it sent, but it wasn't typed on the board
+  b.sent.length = 0;
+  const forged = await b.ask();
+  await b.http("POST", `/api/posts/${forged}/replies`, { message: "Yes", author: "you", source: "human" });
+  await b.http("POST", `/api/posts/${forged}/nudge`);
+  await b.until(() => b.sent.length === 1);
+  // Bodo saying yes for them isn't them either
+  await b.http("POST", "/api/always-yes", { repo: "shop", kind: "merge", on: true }, { origin: b.base });
+  const always = await b.ask({ message: "Merge PR 12?", choices: ["Merge it", "Hold"], recommended: "Merge it" });
+  expect(b.post(always).replies).toHaveLength(1);
+  await b.until(() => b.sent.length === 2);
+  expect(b.sent.map((s) => s.mode)).toEqual([undefined, undefined]);
+  await b.http("POST", "/api/t3/action", { action: "send", threadId: "t1", message: "Go on", key: "0123456789abcdeg" });
+  expect(b.sent.at(-1)!.mode).toBeUndefined();
+
   b.sent.length = 0;
   await handOver(b);
   await b.http("POST", "/api/posts", { agent: "you", source: "human", state: "note", to: "builder", message: "Look at this" }, { origin: b.base });
   await b.until(() => b.sent.length === 2);
   expect(b.sent.map((s) => s.mode)).toEqual([undefined, "steer"]);
-});
-
-test("T3 that can't put it into the turn gets it the normal way", async () => {
-  const dir = tempDir();
-  const bin = path.join(dir, "t3");
-  writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${dir}/args"\nprintf '{"runId":"r1","messageId":"m1","delivery":"queued"}'\n`);
-  chmodSync(bin, 0o755);
-  const send = (extra: Partial<T3ActionRequest>) => executeLocalT3Action({ action: "send", threadId: "t1", message: "Yes", ...extra }, dir, bin);
-  for (const extra of [{}, { mode: "steer" as const }]) {
-    const res = await send(extra);
-    expect(startedRun(res.output)).toMatchObject({ runId: "r1", steered: false });
-    expect((await Bun.file(path.join(dir, "args")).text()).trim().split("\n")).toEqual(["thread", "send", "--base-dir", dir, "--json", "t1", "Yes"]);
-  }
 });
 
 test("an answer a phone kept without a connection, and sent more than once, reaches its agent once", async () => {

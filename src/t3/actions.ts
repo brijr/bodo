@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { T3ActionRequest } from "../shared/types";
 import { defaultT3Home, readRun } from "./reader";
+import type { T3SignIn } from "./signin";
+import { moveIntoTurn } from "./steer";
 
 const STALE_BINARY_RE = /no such file or directory|cannot execute|not found|enoent/i;
 const MIGRATION_MISMATCH_RE = /MigrationError|does not support database migration/i;
@@ -9,9 +11,6 @@ const CLI_LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]\s+(?:ERROR|WARN|FATA
 
 /** A send that takes longer than this is stuck, and would hold up what comes after it. */
 const SEND_TIMEOUT_MS = 60_000;
-
-/** Whether `steer` below can do anything yet. The choice stays off the board until it can. */
-export const CAN_STEER = false;
 
 const resolvedBinCache = new Map<string, string>();
 
@@ -194,19 +193,12 @@ async function runT3Cli(
   return { ok: false, error: formatT3CliError(firstError ?? "t3 CLI failed") };
 }
 
-/**
- * Puts a message into the turn a thread is running, or returns null when that can't be done and
- * nothing was sent. The `t3` command only queues, and T3's own way in takes a sign-in Bodo doesn't
- * have. Whatever goes here must not stop the turn: T3's "steer" restarts one that can't read along.
- */
-async function steer(_req: T3ActionRequest, _t3Home: string): Promise<{ ok: boolean; output?: unknown; error?: string } | null> {
-  return null;
-}
-
+/** `signIn` is what a send with `mode: "steer"` needs. Without one it waits its turn. */
 export async function executeLocalT3Action(
   req: T3ActionRequest,
   t3Home = defaultT3Home(),
-  t3Bin = "t3"
+  t3Bin = "t3",
+  signIn: T3SignIn | null = null
 ): Promise<{ ok: boolean; output?: unknown; error?: string }> {
   const baseArgs = ["--base-dir", t3Home];
 
@@ -235,9 +227,7 @@ export async function executeLocalT3Action(
       if (!req.threadId?.trim() || !req.message?.trim()) {
         return { ok: false, error: "`threadId` and `message` are required for T3 send." };
       }
-      const steered = req.mode === "steer" ? await steer(req, t3Home) : null;
-      if (steered) return steered;
-      return runT3Cli(
+      const res = await runT3Cli(
         [
           "thread",
           "send",
@@ -250,6 +240,8 @@ export async function executeLocalT3Action(
         t3Bin,
         SEND_TIMEOUT_MS
       );
+      const moved = res.ok && req.mode === "steer" && signIn !== null && (await moveIntoTurn(res.output, req.message, t3Home, signIn));
+      return moved ? { ...res, output: { ...(res.output as object), delivery: "steered" } } : res;
     }
 
     case "run":
