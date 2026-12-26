@@ -15,7 +15,7 @@ function device(full = false) {
 }
 
 const sent = (key: string, extra: Partial<Outgoing> = {}): Outgoing => ({
-  key, id: "post:p1", text: "Tomorrow", about: "shop: Ship it?", to: { kind: "post", postId: "p1", resolve: true },
+  key, id: "post:p1", text: "Tomorrow", about: "shop: Ship it?", to: { kind: "post", postId: "p1", resolve: true, seen: { replies: [], open: true } },
   draftKey: "post:p1", at: Date.parse("2026-01-02T12:00:00Z"), ...extra,
 });
 

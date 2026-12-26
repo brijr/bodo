@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import { ALWAYS_AUTHOR } from "../../shared/always";
 import type { Post } from "../../shared/types";
-import { errorText, postTarget, sendAnswer } from "../api";
+import { errorText, replyToPost } from "../api";
 import { foldIntoDone, groupRepeats, isAutoAnswered } from "../fold";
 import { useDrafts, useIsPhone, useLooking, type News } from "../hooks";
 import { isFinished } from "../seen";
@@ -172,7 +172,7 @@ export function StreamSection({
     setErrors((e) => ({ ...e, [postId]: "" }));
     try {
       // Whatever you add to a question is an answer its agent should get
-      await sendAnswer(postTarget(p, state === "needs-you" || state === "blocked"), text);
+      await replyToPost(p, text, state === "needs-you" || state === "blocked");
       setDraft(postId, "");
       setSent((n) => n + 1);
       onRefresh();

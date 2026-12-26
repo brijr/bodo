@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
-import { answerTarget, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
+import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
 
 const HOUR = 3_600_000;
-const KEY = "k3y0000000000000000001";
 const to: AnswerTarget = { kind: "post", postId: "p1", resolve: true, seen: { replies: [], open: true } };
 
 /** Answers each request in turn; `null` is a dropped connection. */
@@ -29,9 +28,10 @@ afterEach(() => spies.splice(0).forEach((s) => s.mockRestore()));
 
 test("an answer goes out again under the same key when the connection drops", async () => {
   answers = [null, {}];
-  await sendAnswer(to, "Yes", { key: KEY, at: Date.now() });
+  const key = newSendKey();
+  await sendAnswer(to, "Yes", key);
   expect(asked.map((a) => a.body)).toEqual(
-    Array(2).fill({ message: "Yes", author: "you", source: "human", resolve: true, key: KEY, seen: to.seen })
+    Array(2).fill({ message: "Yes", author: "you", source: "human", resolve: true, key, seen: to.seen })
   );
 });
 
@@ -40,23 +40,25 @@ test("after an hour it is only looked up, also when the page slept through that 
     asked = [];
     later = 0;
     answers = [null, { sent }];
-    const sending = sendAnswer(to, "Yes", { key: KEY, at: Date.now() });
+    const key = newSendKey();
+    const sending = sendAnswer(to, "Yes", key);
     // The phone is locked right after the first try
     later = 5 * HOUR;
     if (sent) await sending;
     else await expect(sending).rejects.toThrow("over an hour ago");
-    expect(asked.map((a) => a.path)).toEqual(["/api/posts/p1/replies", `/api/sent/${KEY}`]);
+    expect(asked.map((a) => a.path)).toEqual(["/api/posts/p1/replies", `/api/sent/${key}`]);
   }
 }, 10_000);
 
 test("an answer Bodo turned down is not tried again, and the reason is passed on", async () => {
+  const key = newSendKey();
   answers = [{ status: 409, error: "You already answered “No, keep it”." }];
-  await expect(sendAnswer(to, "Yes", { key: KEY, at: Date.now() })).rejects.toThrow("You already answered “No, keep it”.");
+  await expect(sendAnswer(to, "Yes", key)).rejects.toThrow("You already answered “No, keep it”.");
   answers = [{ status: 409, ok: false, error: "This question is no longer waiting for an answer." }];
   const thread: AnswerTarget = { kind: "t3-request", host: "studio", threadId: "t1", seen: { card: "c", replies: [] } };
-  await expect(sendAnswer(thread, "Yes", { key: KEY, at: Date.now() })).rejects.toThrow("no longer waiting");
+  await expect(sendAnswer(thread, "Yes", key)).rejects.toThrow("no longer waiting");
   expect(asked).toHaveLength(2);
-  expect(asked[1]!.body).toEqual({ host: "studio", action: "send", threadId: "t1", message: "Yes", key: KEY, seen: thread.seen });
+  expect(asked[1]!.body).toEqual({ host: "studio", action: "send", threadId: "t1", message: "Yes", key, seen: thread.seen });
 });
 
 test("an answer says what you had in front of you", () => {

@@ -38,25 +38,20 @@ async function call(path: string, init: RequestInit, fallback: string, relays = 
   throw new Error(await parseErrorResponse(res, fallback));
 }
 
-/** Names one thing you send, so Bodo keeps it once however often it is sent. */
+/** Names one tap on Send or on an answer, so Bodo keeps it once however often it is sent. Starts with when that was. */
 export function newSendKey(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0"));
+  return Date.now().toString(36).padStart(9, "0") + random.join("");
 }
-
-/** One tap on Send or on an answer. */
-export interface Sending {
-  /** What Bodo knows it by, so it is kept once however often it is sent. */
-  key: string;
-  at: number;
-}
+const madeAt = (key: string) => parseInt(key.slice(0, 9), 36);
 
 /**
  * Sends again when the connection drops, as it does when a phone locks. That goes on for an hour,
  * also if the page slept through most of it. Later than that it only asks whether it arrived.
  */
-async function untilHeard({ key, at }: Sending, send: () => Promise<unknown>): Promise<void> {
+async function untilHeard(key: string, send: () => Promise<unknown>): Promise<void> {
   for (const pause of [1000, 3000, 0]) {
-    if (isStale(at, Date.now())) return untilKnown(key);
+    if (isStale(madeAt(key), Date.now())) return untilKnown(key);
     try {
       await send();
       return;
@@ -123,9 +118,9 @@ export async function t3Action(
  * its way, so it can go out after a reload.
  */
 export type AnswerTarget =
-  | { kind: "post"; postId: string; resolve: boolean; seen?: SeenPost }
-  | { kind: "t3-question"; host: string; runId: string; waitName: string; seen?: SeenCard }
-  | { kind: "t3-request"; host: string; threadId: string; seen?: SeenCard };
+  | { kind: "post"; postId: string; resolve: boolean; seen: SeenPost }
+  | { kind: "t3-question"; host: string; runId: string; waitName: string; seen: SeenCard | undefined }
+  | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined };
 
 /** `onItsWay` has the keys of what you wrote on it that Bodo doesn't show yet. */
 export function postTarget(
@@ -151,10 +146,9 @@ export function answerTarget(item: NeedsYouItem): AnswerTarget {
 }
 
 /** Sends an answer to wherever the question came from. Bodo turns it down when it is no longer the question you saw. */
-export async function sendAnswer(to: AnswerTarget, text: string, sending?: Sending): Promise<void> {
+export async function sendAnswer(to: AnswerTarget, text: string, key?: string): Promise<void> {
+  const { seen } = to;
   const send = () => {
-    const { seen } = to;
-    const key = sending?.key;
     if (to.kind === "post") {
       return post(
         `/api/posts/${encodeURIComponent(to.postId)}/replies`,
@@ -170,8 +164,14 @@ export async function sendAnswer(to: AnswerTarget, text: string, sending?: Sendi
         )
       : t3Action({ ...answer, action: "send", threadId: to.threadId, message: text }, "Failed to send message to T3");
   };
-  await (sending ? untilHeard(sending, send) : send());
+  await (key ? untilHeard(key, send) : send());
 }
+
+export const answerItem = (item: NeedsYouItem, choice: string, key?: string): Promise<void> =>
+  sendAnswer(answerTarget(item), choice, key);
+
+export const replyToPost = (on: Parameters<typeof postTarget>[0], message: string, resolve = false, key?: string) =>
+  sendAnswer(postTarget(on, resolve), message, key);
 
 export async function saveAgentHook(input: {
   agent: string;

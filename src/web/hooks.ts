@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "@ui-sdk/react/toast";
-import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget, type Sending } from "./api";
+import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget } from "./api";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
 import {
@@ -100,10 +100,11 @@ export interface Acting {
   at: number;
 }
 
-interface PendingAction extends Sending {
+interface PendingAction {
+  key: string;
   label: string;
   about: string;
-  run: (sending: Sending) => Promise<void>;
+  run: (key: string) => Promise<void>;
   typed?: Outgoing;
   timer: ReturnType<typeof setTimeout>;
   toastId: string;
@@ -120,7 +121,7 @@ interface TypedAnswer {
   onSent?: () => void;
 }
 
-export type Defer = (id: string, label: string, run: (sending: Sending) => Promise<void>, about: string) => void;
+export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
 export type SendTyped = (answer: TypedAnswer) => void;
 
 const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
@@ -164,9 +165,9 @@ export function useUndoableActions(onSettled: () => void) {
   );
 
   const deliver = useCallback(
-    async (id: string, { key, at, about, run, typed }: Omit<PendingAction, "label" | "timer" | "toastId">) => {
+    async (id: string, { key, about, run, typed }: Pick<PendingAction, "key" | "about" | "run" | "typed">) => {
       try {
-        await run({ key, at });
+        await run(key);
         if (typed) outbox.remove(key);
         settledRef.current();
         setTimeout(() => stop(id, key), SETTLE_MS);
@@ -222,7 +223,7 @@ export function useUndoableActions(onSettled: () => void) {
       });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
       pending.current.set(id, { ...action, timer, toastId });
-      start(id, { key: action.key, text: action.typed?.text, at: action.at });
+      start(id, { key: action.key, text: action.typed?.text, at: Date.now() });
     },
     [commit, start, undo]
   );
@@ -230,7 +231,7 @@ export function useUndoableActions(onSettled: () => void) {
   const defer: Defer = useCallback(
     (id, label, run, about) => {
       if (pending.current.has(id)) return;
-      begin(id, { key: newSendKey(), at: Date.now(), label, about, run });
+      begin(id, { key: newSendKey(), label, about, run });
     },
     [begin]
   );
@@ -238,15 +239,15 @@ export function useUndoableActions(onSettled: () => void) {
   const send: SendTyped = useCallback(
     ({ id, label, about, to, text, draftKey, onSent }) => {
       if (pending.current.has(id)) return;
-      const sending = { key: newSendKey(), at: Date.now() };
-      const typed: Outgoing = { ...sending, id, text, about, to, draftKey };
+      const key = newSendKey();
+      const typed: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
       outbox.add(typed);
       draftStore(ANSWER_DRAFTS).set(draftKey, "");
       const run = async () => {
-        await sendAnswer(to, text, sending);
+        await sendAnswer(to, text, key);
         onSent?.();
       };
-      begin(id, { ...sending, label, about, run, typed });
+      begin(id, { key, label, about, run, typed });
     },
     [begin, outbox]
   );
@@ -261,7 +262,7 @@ export function useUndoableActions(onSettled: () => void) {
       const resume = () => {
         // Sent or undone in another tab meanwhile
         if (!outbox.all().some((o) => o.key === key)) return stop(id, key);
-        void deliver(id, { key, at, about, typed, run: (sending) => sendAnswer(to, text, sending) });
+        void deliver(id, { key, about, typed, run: () => sendAnswer(to, text, key) });
       };
       return setTimeout(resume, late ? 0 : Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()));
     });

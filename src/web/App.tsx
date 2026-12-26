@@ -7,7 +7,7 @@ import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
 import { usePostSearch, withOlder } from "./search";
 import { MAX_SEARCH, searchWords } from "../shared/search";
-import { answerTarget, sendAnswer } from "./api";
+import { answerItem } from "./api";
 import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
@@ -814,7 +814,7 @@ export function App() {
     const item = openNeedsYou.find((i) => `n:${i.id}` === id);
     if (!item) return;
     const about = aboutWhat(item.repo, plainText(item.message));
-    defer(item.id, answeredLabel(choice), (sending) => sendAnswer(answerTarget(item), choice, sending), about);
+    defer(item.id, answeredLabel(choice), (key) => answerItem(item, choice, key), about);
   };
 
   const jumpToSection = (id: string) => {

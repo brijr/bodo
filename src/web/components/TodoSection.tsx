@@ -53,10 +53,8 @@ export function TodoSection({
   if (todos.length === 0) return null;
 
   const written = (p: Post) => (drafts[`post:${p.id}`] ?? "").trim();
-  /** What you wrote on a task that the board doesn't show yet. */
-  const onItsWay = (p: Post) =>
-    [...acting].filter(([id, a]) => id.startsWith(`reply:${p.id}:`) && !p.replies.some((r) => r.id === `rep_${a.key}`));
-  const target = (p: Post, finish: boolean) => postTarget(p, finish, onItsWay(p).map(([, a]) => a.key));
+  // What you just wrote was in front of you too, though the board doesn't have it yet
+  const target = (p: Post, finish: boolean) => postTarget(p, finish, [...acting.values()].map((a) => a.key));
 
   function reply(p: Post, finish: boolean) {
     const text = written(p);
@@ -82,7 +80,7 @@ export function TodoSection({
     if (e.detail > 0 && guard.justShifted()) return;
     guard.expect();
     const to = target(p, true);
-    defer(`todo:${p.id}`, answeredLabel(choice), (sending) => sendAnswer(to, choice, sending), about(p));
+    defer(`todo:${p.id}`, answeredLabel(choice), (key) => sendAnswer(to, choice, key), about(p));
   }
 
   return (
@@ -104,7 +102,9 @@ export function TodoSection({
             time: timeAgo(r.createdAt),
             text: r.message,
           })),
-          ...onItsWay(p).map(([id, a]) => ({ id, name: "You", time: "now", text: a.text ?? "" })),
+          ...[...acting]
+            .filter(([id, a]) => id.startsWith(`reply:${p.id}:`) && !p.replies.some((r) => r.id === `rep_${a.key}`))
+            .map(([id, a]) => ({ id, name: "You", time: "now", text: a.text ?? "" })),
         ];
 
         return (
