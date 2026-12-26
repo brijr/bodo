@@ -26,7 +26,11 @@ const KINDS: Array<{ id: PostKind; label: string }> = [
   { id: "progress", label: "In progress" },
   { id: "notes", label: "Notes" },
 ];
-const ALL = "";
+
+// The menu tells rows apart by value alone, across both lists, and a project can be called "notes"
+const inProjects = (repo: string | null) => `project:${repo ?? ""}`;
+const inKinds = (kind: PostKind | null) => `kind:${kind ?? ""}`;
+const picked = (value: string) => value.slice(value.indexOf(":") + 1) || null;
 
 interface FeedMenuProps {
   repos: string[];
@@ -63,18 +67,18 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
             <>
               {/* Scrolls by itself, so the kinds stay in sight under a long list */}
               <DropdownMenuRadioGroup
-                value={repo ?? ALL}
-                onValueChange={(v) => onRepo(v || null)}
+                value={inProjects(repo)}
+                onValueChange={(v) => onRepo(picked(v))}
                 aria-label="Project"
                 className="min-h-28 overflow-y-auto overscroll-contain"
               >
-                <DropdownMenuRadioItem closeOnSelect value={ALL}>
+                <DropdownMenuRadioItem closeOnSelect value={inProjects(null)}>
                   All projects
                 </DropdownMenuRadioItem>
                 {repos.map((r) => {
                   const { waiting = 0, failed = 0, running = 0 } = pulse.get(r.toLowerCase()) ?? {};
                   return (
-                    <DropdownMenuRadioItem key={r} closeOnSelect value={r}>
+                    <DropdownMenuRadioItem key={r} closeOnSelect value={inProjects(r)}>
                       <ProjectIcon name={r} />
                       <span className="truncate">{r}</span>
                       {waiting + failed + running > 0 && (
@@ -99,16 +103,16 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
             </>
           )}
           <DropdownMenuRadioGroup
-            value={kind ?? ALL}
-            onValueChange={(v) => onKind((v || null) as PostKind | null)}
+            value={inKinds(kind)}
+            onValueChange={(v) => onKind(picked(v) as PostKind | null)}
             aria-label="Posts"
             className="shrink-0"
           >
-            <DropdownMenuRadioItem closeOnSelect value={ALL}>
+            <DropdownMenuRadioItem closeOnSelect value={inKinds(null)}>
               All posts
             </DropdownMenuRadioItem>
             {KINDS.map(({ id, label }) => (
-              <DropdownMenuRadioItem key={id} closeOnSelect value={id}>
+              <DropdownMenuRadioItem key={id} closeOnSelect value={inKinds(id)}>
                 {label}
               </DropdownMenuRadioItem>
             ))}
