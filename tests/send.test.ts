@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToString } from "react-dom/server";
+import { toast } from "@ui-sdk/react/toast";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
 import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
 import { useUndoableActions } from "../src/web/hooks";
@@ -87,6 +88,35 @@ test("the same words sent again are a new answer, also after one that may or may
   const second = await yes();
   expect(asked).toHaveLength(1);
   expect([...second]).not.toEqual([...first]);
+});
+
+test("words Bodo turned down stay in the message until you copy or close it", async () => {
+  const soon = setTimeout;
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
+  const errors = spyOn(toast, "error").mockImplementation(() => "");
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void (copied = text) } });
+  spies.push(errors, { mockRestore: () => Reflect.deleteProperty(navigator, "clipboard") });
+  let actions!: ReturnType<typeof useUndoableActions>;
+  renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
+  const send = async (...given: typeof answers) => {
+    answers = given;
+    actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: "Only after\nthe backup", draftKey: "post:p1" });
+    await Bun.sleep(50);
+    return errors.mock.lastCall![1]!;
+  };
+  const refused = await send({ status: 409, error: "This question is already closed." });
+  const said = renderToString(refused.description as ReactElement);
+  expect(said).toContain("This question is already closed.");
+  expect(said).toContain("Only after\nthe backup");
+  expect(refused.duration).toBe(Infinity);
+  await refused.action!.onAction!(undefined, {} as never);
+  expect(copied).toBe("Only after\nthe backup");
+
+  // Without a connection the card is still there, with the words back in it
+  const offline = await send();
+  expect(renderToString(offline.description as ReactElement)).not.toContain("backup");
+  expect(offline.action).toBeUndefined();
 });
 
 test("an answer Bodo turned down is not tried again, and the reason is passed on", async () => {

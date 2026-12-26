@@ -197,3 +197,28 @@ export function oldestFirst<T extends { id: string; createdAt: string }>(
   const at = new Map(items.map((i) => [i.id, cameAt.get(i.id) ?? i.createdAt]));
   return { sorted: [...items].sort((a, b) => at.get(a.id)!.localeCompare(at.get(b.id)!)), at };
 }
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea fallback (e.g. non-HTTPS tailnet origin)
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}

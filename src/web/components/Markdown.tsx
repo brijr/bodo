@@ -1,34 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { cn } from "cn";
-import { t3LinkProps } from "../utils";
+import { copyToClipboard, t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Button } from "./ui/button";
-
-export async function copyToClipboard(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy textarea fallback (e.g. non-HTTPS tailnet origin)
-    }
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export function CopyTextButton({
   text,

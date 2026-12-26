@@ -15,6 +15,7 @@ import {
   ago,
   alwaysLabel,
   answeredLabel,
+  copyToClipboard,
   extractMessagesFromShow,
   latestAssistantMessage,
   linkLabel,
@@ -24,7 +25,7 @@ import {
   type ThreadMessage,
 } from "../utils";
 import { AnswerBox, TaskAnswers, usePicked } from "./AnswerBox";
-import { CopyTextButton, Markdown, copyToClipboard, plainText } from "./Markdown";
+import { CopyTextButton, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";

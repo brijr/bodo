@@ -12,7 +12,7 @@ import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget } from "./api";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
-import { oldestFirst } from "./utils";
+import { copyToClipboard, oldestFirst } from "./utils";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -103,6 +103,13 @@ export type SendTyped = (answer: TypedAnswer) => void;
 
 const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
 
+/** The message it is copied from stays there when that fails. */
+async function copyWords(words: string) {
+  const copied = await copyToClipboard(words);
+  toast(copied ? "Copied" : "Could not copy");
+  if (!copied) throw new Error("Could not copy");
+}
+
 /**
  * Hides an item right away, then performs its action after a short undo
  * window. The delivery timer is separate from the toast's, which pauses when
@@ -152,10 +159,20 @@ export function useUndoableActions(onSettled: () => void) {
         restore(typed);
         stop(id, key);
         // Turned down, most likely because the board has moved on
-        if (!(err instanceof Unreachable)) settledRef.current();
+        const refused = !(err instanceof Unreachable);
+        if (refused) settledRef.current();
+        // The card it goes back to may be gone, so the message holds on to what you wrote
+        const words = refused && typed?.text;
         toast.error("Not sent", {
-          description: createElement("span", null, about && oneLine(about), errorText(err)),
-          duration: 10_000,
+          description: createElement(
+            "span",
+            null,
+            about && oneLine(about),
+            errorText(err),
+            words && createElement("span", { className: "mt-1 line-clamp-4 whitespace-pre-wrap wrap-anywhere text-foreground" }, words)
+          ),
+          duration: words ? Infinity : 10_000,
+          action: words ? { label: "Copy", onAction: () => copyWords(words) } : undefined,
         });
       }
     },
