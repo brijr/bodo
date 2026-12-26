@@ -557,6 +557,32 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
     }
   });
 
+  test("the human's words on a task can't be written, sent or repeated from a scoped listener", async () => {
+    const { running, primary, cag } = makeDualBoard();
+    try {
+      const { id } = running.hub.createPost({ agent: "worker", host: "mbp-16", repo: "os", state: "todo", message: "Pick a colour" });
+      const send = (base: string, path: string, body: unknown = {}) =>
+        fetch(`${base}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: base },
+          body: JSON.stringify(body),
+        });
+      const reply = { message: "Blue", author: "you", resolve: true };
+      const key = "k3y0000000000000000001";
+      expect((await send(cag, `/api/posts/${id}/replies`, { ...reply, source: "human" })).status).toBe(403);
+      expect((await send(cag, `/api/posts/${id}/replies`, { ...reply, source: "human", key })).status).toBe(400);
+      // Whoever it says it is, an agent can only add to a task
+      expect((await send(cag, `/api/posts/${id}/replies`, reply)).status).toBeLessThan(300);
+      expect(running.db.getPost(id)).toMatchObject({ resolvedAt: null, pickup: null });
+
+      expect((await send(primary, `/api/posts/${id}/replies`, { ...reply, resolve: false, source: "human", key })).status).toBeLessThan(300);
+      expect(running.db.getPost(id)).toMatchObject({ resolvedAt: null, pickup: "waiting" });
+      expect((await send(cag, `/api/posts/${id}/nudge`)).status).toBe(403);
+    } finally {
+      running.stop();
+    }
+  });
+
   test("filters SSE /api/events and /api/events/agent to CAG scope only", async () => {
     const { running, cag } = makeDualBoard();
     const ac1 = new AbortController();

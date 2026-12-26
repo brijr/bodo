@@ -9,7 +9,8 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
-function defaultStorage(): StorageLike | null {
+/** This device's storage, or null where the browser doesn't allow it. */
+export function browserStorage(): StorageLike | null {
   try {
     return typeof localStorage !== "undefined" ? localStorage : null;
   } catch {
@@ -54,7 +55,7 @@ export function trimStateForCache(state: BoardState): BoardState {
   };
 }
 
-export function readCachedState(storage: StorageLike | null = defaultStorage()): BoardState | null {
+export function readCachedState(storage: StorageLike | null = browserStorage()): BoardState | null {
   if (!storage) return null;
   try {
     const raw = storage.getItem(STATE_CACHE_KEY);
@@ -88,7 +89,7 @@ export function createStateCachePersister(options?: {
   hideThrottleMs?: number;
   initialState?: BoardState | null;
 }): StateCachePersister {
-  const storage = options?.storage !== undefined ? options.storage : defaultStorage();
+  const storage = options?.storage !== undefined ? options.storage : browserStorage();
   const now = options?.now ?? Date.now;
   const hideThrottleMs = options?.hideThrottleMs ?? DEFAULT_HIDE_THROTTLE_MS;
 

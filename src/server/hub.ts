@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
   BoardState,
@@ -73,6 +74,23 @@ export interface BoardHubOptions {
 
 const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
+/** How an agent is told what was written on its post. A task it left isn't a question it asked, unless it was one. */
+function replyWords(post: Post): { did: string; about: string; reply: string } {
+  return post.state === "todo" && !post.deferred
+    ? { did: "wrote back on the task you left them", about: "Your task", reply: "Reply" }
+    : { did: "answered your question", about: "You asked", reply: "Answer" };
+}
+
+/** Where a task stands after a reply, since only some replies finish one. */
+function taskStatus(post: Post): string[] {
+  if (post.state !== "todo" || post.deferred) return [];
+  return [
+    post.resolvedAt
+      ? "They finished the task with this."
+      : `The task is still open on their list. If this needs an answer, write back on the same post: bodo_reply(post_id="${post.id}", message="…", author="${post.agent}").`,
+  ];
+}
+
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 /** Tries to wake an agent whose machine doesn't answer, one each time it checks in, for a day. */
@@ -104,6 +122,8 @@ export class BoardHub {
   /** Answers about to be delivered, and when the first of them came in. */
   private deliveries = new Map<string, { timer: ReturnType<typeof setTimeout>; since: string }>();
   private failedDeliveries = new Set<string>();
+  /** What a browser sent to T3, by the key it gave each tap. */
+  private actionsByKey = new Map<string, ReturnType<BoardHub["runT3Action"]>>();
   /** Handoffs whose agent couldn't be reached, tried again when its machine checks in. */
   private unwoken = new Map<string, WakeJob>();
   /** Scoped boards by name, to tell what an agent on one of them can see. */
@@ -392,10 +412,11 @@ export class BoardHub {
       return provider ? { ...x, provider } : x;
     };
 
+    const waitedFor = (postId: string) =>
+      this.waiters.has(postId) || nowMs - (this.lastWaited.get(postId) ?? 0) < 60_000;
     for (const p of attentionPosts) {
       const always = scope ? null : this.alwaysKindOf(p);
       const alwaysOn = Boolean(always && this.hasAlwaysYes(p.repo!, always));
-      const waiting = this.waiters.has(p.id) || nowMs - (this.lastWaited.get(p.id) ?? 0) < 60_000;
       needsYou.push({
         id: `post:${p.id}`,
         kind: "post",
@@ -419,7 +440,7 @@ export class BoardHub {
         ...(p.rexBlock && { rexBlock: p.rexBlock, rexSession: p.rexSession, rexConnected: this.rex.connected(p) }),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
         provider: (p.threadId && providers.get(p.threadId)) || undefined,
-        unreachable: (!waiting && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
+        unreachable: (!waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
         alwaysKind: (!alwaysOn && always) || undefined,
         askedAnyway: (alwaysOn && mustAsk(p)) || undefined,
       });
@@ -470,24 +491,25 @@ export class BoardHub {
       return false;
     });
 
+    const withDelivery = (p: Post): Post =>
+      p.pickup === "waiting" && !p.nudgedAt
+        ? {
+            ...p,
+            canNudge: this.replyDeliveryTarget(p, storedNodes) !== null,
+            deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
+          }
+        : p;
+
     const stream = this.db
       .listPosts({
-        limit: filter?.limit ?? 60,
+        limit: filter?.limit ?? STREAM_LIMIT,
         repo: filter?.repo,
         host: filter?.host,
         since: filter?.since,
         policy,
       })
       .map(withDestination)
-      .map((p) =>
-        p.pickup === "waiting" && !p.nudgedAt
-          ? {
-              ...p,
-              canNudge: this.replyDeliveryTarget(p, storedNodes) !== null,
-              deliveryFailed: this.failedDeliveries.has(p.id) || undefined,
-            }
-          : p
-      );
+      .map(withDelivery);
 
     const todos = this.db
       .listOpenTodos(policy)
@@ -497,8 +519,10 @@ export class BoardHub {
         return true;
       })
       .map((p) => ({
-        ...withDestination(p),
+        ...withDelivery(withDestination(p)),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
+        unreachable:
+          (p.agent.toLowerCase() !== "you" && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
       }));
 
     if (!filter && !scope) this.hasGracedStop = sawGracedStop;
@@ -966,11 +990,13 @@ export class BoardHub {
     if (!res) return null;
     this.failedDeliveries.delete(input.postId);
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
+      const words = replyWords(res.post);
       const text = [
-        `[Bodo reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} answered your question on Bodo.`,
-        `You asked: ${res.post.message}`,
-        `Answer: ${res.reply.message}`,
+        `[Bodo reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} ${words.did} on Bodo.`,
+        `${words.about}: ${res.post.message}`,
+        `${words.reply}: ${res.reply.message}`,
         `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.`,
+        ...(byHuman(res.reply) ? taskStatus(res.post) : []),
       ].join("\n\n");
       this.emitAgentEvent({
         event: "reply",
@@ -1134,19 +1160,21 @@ export class BoardHub {
   ):
     | { kind: "rex" }
     | { kind: "t3"; host: string; threadId: string }
-    | { kind: "webhook"; url: string; secret: string | null; hookAgent: string | null }
+    | { kind: "webhook"; url: string; secret: string | null; hookAgent: string | null; event: "reply" | "todo_done" }
     | null {
     if (this.rex.connected(post)) return { kind: "rex" };
     const host = this.nudgeHost(post, nodes);
     if (host && post.threadId) return { kind: "t3", host, threadId: post.threadId };
     const callback = this.db.getPostCallback(post.id);
-    if (callback) return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null };
+    if (callback) return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null, event: "reply" };
     // An agent-wide hook can belong to another pane.
     if (post.rexBlock) return null;
     const hook = this.db.getAgentHook(post.agent);
-    if (hook && hook.events.includes("reply")) {
-      return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent };
-    }
+    // One that only wants to hear about finished tasks still gets the reply that finished one
+    const event = (["reply", "todo_done"] as const).find(
+      (e) => hook?.events.includes(e) && (e === "reply" || (post.state === "todo" && post.resolvedAt))
+    );
+    if (hook && event) return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent, event };
     return null;
   }
 
@@ -1216,16 +1244,18 @@ export class BoardHub {
       claim,
       replyIds: new Set(toSend.map((r) => r.id)),
     });
+    const words = replyWords(post);
     const formattedMessage = [
       `[Bodo reply to post:${post.id}] ${
         latest.author === ALWAYS_AUTHOR
           ? "The human always says yes to this kind of question here, so Bodo answered it for them."
-          : "The human answered your question on Bodo."
+          : `The human ${words.did} on Bodo.`
       }`,
-      `You asked: ${post.message}`,
-      ...toSend.map((r) => `Answer: ${r.message}`),
+      `${words.about}: ${post.message}`,
+      ...toSend.map((r) => `${words.reply}: ${r.message}`),
       // Who and when make it a record the agent can act on
       `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
+      ...taskStatus(post),
       "If you already have this answer, there is nothing more to do.",
     ].join("\n\n");
     let delivered = false;
@@ -1246,7 +1276,7 @@ export class BoardHub {
           url: target.url,
           secret: target.secret,
           payload: {
-            event: "reply",
+            event: target.event,
             boardUrl: this.boardUrl,
             agent: post.agent,
             text: formattedMessage,
@@ -1347,6 +1377,22 @@ export class BoardHub {
       });
     }
     this.broadcastStateAndAlerts();
+  }
+
+  /**
+   * The same action from the same tap only happens once. A phone that locks while an answer is on
+   * its way never hears back, and sends it again.
+   */
+  runT3ActionOnce(key: string, req: T3ActionRequest): ReturnType<BoardHub["runT3Action"]> {
+    const before = this.actionsByKey.get(key);
+    if (before) return before;
+    const result = this.runT3Action(req);
+    this.actionsByKey.set(key, result);
+    // One that failed can be tried again
+    const forget = () => void this.actionsByKey.delete(key);
+    result.then((res) => res.ok || forget(), forget);
+    if (this.actionsByKey.size > 500) this.actionsByKey.delete(this.actionsByKey.keys().next().value!);
+    return result;
   }
 
   async runT3Action(

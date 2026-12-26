@@ -1,0 +1,179 @@
+import { afterEach, expect, test } from "bun:test";
+import { startBoardServer } from "../src/server";
+import type { Post, T3ActionRequest } from "../src/shared/types";
+
+const GRACE = 30;
+const KEY = "k3y0000000000000000001";
+const stops: Array<() => void> = [];
+afterEach(() => stops.splice(0).forEach((stop) => stop()));
+
+function start() {
+  const { hub, db, server, stop } = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", deliveryGraceMs: GRACE });
+  stops.push(stop);
+  const base = `http://127.0.0.1:${server.port}`;
+  const send = (path: string, body: unknown = {}, headers: Record<string, string> = { origin: base }) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  hub.syncT3Node({
+    host: "studio", t3Url: null, relayUrl: null, projects: [], workflowQuestions: [],
+    threads: [{
+      id: "t1", host: "studio", t3Url: null, projectId: "p", projectTitle: "shop", title: "t1", provider: "claude",
+      branch: null, worktreePath: null, isSubagent: false, parentThreadId: null, runStatus: "idle",
+      latestMessage: null, updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [],
+    }],
+  });
+  const sent: T3ActionRequest[] = [];
+  const t3 = { ok: true };
+  hub.runT3Action = async (req) => {
+    sent.push(req);
+    return t3.ok ? { ok: true } : { ok: false, error: "asleep" };
+  };
+  const make = (extra: Partial<Post> = {}) =>
+    hub.createPost({ agent: "claude", host: "studio", repo: "shop", state: "todo", message: "Send the shipping address", threadId: "t1", ...extra } as never).id;
+  const reply = async (id: string, message: string, extra: Record<string, unknown> = {}) => {
+    await Bun.sleep(2);
+    return send(`/api/posts/${id}/replies`, { message, author: "you", source: "human", resolve: false, ...extra });
+  };
+  const mcp = async (name: string, args: Record<string, unknown>) => {
+    const res = await send("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, {});
+    return ((await res.json()) as any).result.content[0].text as string;
+  };
+  return { hub, db, base, send, sent, t3, make, reply, mcp, post: (id: string) => db.getPost(id)! };
+}
+
+test("writing on a task reaches its agent and leaves the task open, until a reply finishes it", async () => {
+  const b = start();
+  const id = b.make();
+  await b.reply(id, "Which order is this for?");
+  expect(b.post(id)).toMatchObject({ resolvedAt: null, pickup: "waiting" });
+  expect(b.hub.getState().todos.map((t) => t.id)).toEqual([id]);
+  await Bun.sleep(GRACE * 3);
+  expect(b.sent).toHaveLength(1);
+  expect(b.sent[0]).toMatchObject({ action: "send", threadId: "t1" });
+  expect(b.sent[0]!.message).toStartWith(`[Bodo reply to post:${id}] The human wrote back on the task you left them on Bodo.`);
+  expect(b.sent[0]!.message).toContain("Reply: Which order is this for?");
+  expect(b.sent[0]!.message).toContain("still open on their list");
+
+  // The agent writes back, and can't close what is the human's to finish
+  await b.mcp("bodo_reply", { post_id: id, message: "Order 1042", author: "claude", resolve: true });
+  expect(b.hub.getState().todos[0]!.replies.at(-1)!.message).toBe("Order 1042");
+
+  await b.reply(id, "1 Main Street", { resolve: true });
+  expect(b.hub.getState().todos).toHaveLength(0);
+  await Bun.sleep(GRACE * 3);
+  // One message with the words in it, and none that it was checked off
+  expect(b.sent).toHaveLength(2);
+  expect(b.sent[1]!.message).toContain("Reply: 1 Main Street");
+  expect(b.sent[1]!.message).toContain("They finished the task with this.");
+  expect(b.sent[1]!.message).not.toContain("Which order");
+});
+
+test("a reply on a task is handed over when its agent checks in", async () => {
+  const b = start();
+  const id = b.make({ agent: "standalone", threadId: null });
+  expect(b.hub.getState().todos[0]!.unreachable).toBe(true);
+  await b.reply(id, "It is in the shared folder");
+  const read = await b.mcp("bodo_read", { for: "standalone", repo: "shop" });
+  expect(read).toContain("Your task for the human");
+  expect(read).toContain("It is in the shared folder");
+  expect(b.post(id).pickup).toBe("picked-up");
+  // Once is enough, until there is something more
+  expect(await b.mcp("bodo_read", { for: "standalone", repo: "shop" })).toContain("no new answers");
+  await b.reply(id, "Moved it to the archive");
+  expect(await b.mcp("bodo_read", { for: "standalone", repo: "shop" })).toMatch(/Your task for the human[^]*Moved it to the archive/);
+  expect(b.sent).toHaveLength(0);
+  // Your own list has nobody to tell
+  const own = b.make({ agent: "you", threadId: null });
+  await b.reply(own, "A note to self");
+  expect(b.post(own).pickup).toBeNull();
+});
+
+test("answering a question saved for later finishes the task, and its agent gets the answer", async () => {
+  const b = start();
+  const ask = (extra = {}) => b.make({ state: "needs-you", message: "Which plan?", ...extra });
+  for (const id of [ask({ choices: ["Small", "Large"] }), ask()]) {
+    b.sent.length = 0;
+    await b.send(`/api/posts/${id}/todo`);
+    expect(b.hub.getState().todos[0]).toMatchObject({ id, deferred: true });
+    await b.reply(id, "Large", { resolve: true });
+    expect(b.hub.getState().todos).toHaveLength(0);
+    await Bun.sleep(GRACE * 3);
+    expect(b.sent).toHaveLength(1);
+    expect(b.sent[0]!.message).toContain("The human answered your question on Bodo.");
+    expect(b.sent[0]!.message).toContain("Answer: Large");
+    expect(await b.mcp("bodo_read", { decisions: true })).toContain("Large");
+  }
+  // From an agent that never says whether a reply finishes anything
+  const id = ask();
+  await b.send(`/api/posts/${id}/todo`);
+  await b.reply(id, "Small", { resolve: undefined });
+  expect(b.post(id).resolvedAt).toBeTruthy();
+  const plain = b.make();
+  await b.reply(plain, "Soon", { resolve: undefined });
+  expect(b.post(plain).resolvedAt).toBeNull();
+});
+
+test("a reply on a task that couldn't be delivered can be sent again", async () => {
+  const b = start();
+  b.t3.ok = false;
+  const id = b.make();
+  await b.reply(id, "Use the blue one");
+  await Bun.sleep(GRACE * 3);
+  expect(b.hub.getState().todos[0]).toMatchObject({ pickup: "waiting", canNudge: true, deliveryFailed: true });
+  b.t3.ok = true;
+  expect((await b.send(`/api/posts/${id}/nudge`)).status).toBe(200);
+  expect(b.sent.at(-1)!.message).toContain("Use the blue one");
+  expect(b.hub.getState().todos[0]!.deliveryFailed).toBeUndefined();
+});
+
+test("a hook that only hears about finished tasks gets the reply that finished one", async () => {
+  const b = start();
+  const got: any[] = [];
+  const receiver = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => (got.push(await req.json()), new Response("ok")) });
+  stops.push(() => void receiver.stop(true));
+  await b.send("/api/hooks", { agent: "worker", url: `http://127.0.0.1:${receiver.port}/`, events: ["todo_done"] });
+  const id = b.make({ agent: "worker", threadId: null });
+  await b.reply(id, "Which one?");
+  await Bun.sleep(GRACE * 3);
+  expect(got).toHaveLength(0);
+  await b.reply(id, "Never mind, done", { resolve: true });
+  await Bun.sleep(GRACE * 3);
+  expect(got).toHaveLength(1);
+  expect(got[0].event).toBe("todo_done");
+  expect(got[0].text).toContain("Never mind, done");
+});
+
+test("the same answer sent twice is kept once", async () => {
+  const b = start();
+  const id = b.make({ state: "needs-you", message: "Ship it?" });
+  const [first, again] = await Promise.all([b.reply(id, "Yes", { resolve: true, key: KEY }), b.reply(id, "Yes", { resolve: true, key: KEY })]);
+  expect([first.status, again.status].every((s) => s < 300)).toBe(true);
+  // Long after it was delivered, from a phone that never heard back
+  await Bun.sleep(GRACE * 3);
+  await b.reply(id, "Yes", { resolve: true, key: KEY });
+  await Bun.sleep(GRACE * 3);
+  expect(b.post(id).replies).toHaveLength(1);
+  expect(b.sent).toHaveLength(1);
+  // The same words on purpose are another answer
+  await b.reply(id, "Yes", { resolve: true, key: `${KEY}2` });
+  expect(b.post(id).replies).toHaveLength(2);
+  // Only the board names what it sends
+  expect((await b.send(`/api/posts/${id}/replies`, { message: "Yes", author: "codex", key: `${KEY}3` }, {})).status).toBe(400);
+});
+
+test("the same tap sent to T3 twice happens once, and one that failed can be tried again", async () => {
+  const b = start();
+  const act = (key?: string, headers?: Record<string, string>) =>
+    b.send("/api/t3/action", { host: "studio", action: "send", threadId: "t1", message: "Euros", key }, headers);
+  expect((await Promise.all([act(KEY), act(KEY)])).map((r) => r.status)).toEqual([200, 200]);
+  expect(b.sent).toHaveLength(1);
+  expect(b.sent[0]).not.toHaveProperty("key");
+  b.t3.ok = false;
+  expect((await act(`${KEY}2`)).ok).toBe(false);
+  b.t3.ok = true;
+  expect((await act(`${KEY}2`)).ok).toBe(true);
+  expect(b.sent).toHaveLength(3);
+});

@@ -20,7 +20,7 @@ import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
-import { authorInput, hookInput, postInput, replyInput, validate } from "./validate";
+import { authorInput, browserReplyInput, hookInput, postInput, replyInput, validate } from "./validate";
 import { validateWebhookUrl } from "./webhook";
 
 function json(data: unknown, status = 200): Response {
@@ -41,6 +41,9 @@ function badRequest(error: string): Response {
 function writtenInBrowser(req: Request): boolean {
   return req.headers.has("origin") || fromBrowser(req);
 }
+
+/** What the board calls one thing you sent, so sending it again after a lost connection changes nothing. */
+const SEND_KEY = /^[a-z0-9]{16,40}$/;
 
 /** Opening an API URL in a browser isn't an agent reading its answer. */
 function fromBrowser(req: Request): boolean {
@@ -587,9 +590,10 @@ export async function handleApiRequest(
   if (replyMatch && req.method === "POST") {
     const postId = decodeURIComponent(replyMatch[1]!);
     const body = await readJson<Record<string, unknown>>(req);
-    const checked = validate(body, replyInput, "Body");
+    const onBoard = !scope && writtenInBrowser(req);
+    const checked = validate(body, onBoard ? browserReplyInput : replyInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const reply = checked.value as unknown as Omit<CreateReplyInput, "postId">;
+    const { key, ...reply } = checked.value as unknown as Omit<CreateReplyInput, "postId"> & { key?: string };
     if (scope) {
       if (reply.source === "human" || reply.source === "cli") {
         return json({ error: "Human replies are only accepted on the primary board." }, 403);
@@ -598,16 +602,19 @@ export async function handleApiRequest(
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
     }
     const via = await describeCaller(req, peer);
+    const id = key && SEND_KEY.test(key) ? `rep_${key}` : undefined;
+    if (id && hub.db.hasReply(id)) return json(hub.db.getPost(postId));
     const result = hub.createReply(
       {
         postId,
+        id,
         message: reply.message,
         author: reply.author,
         source: reply.source || "http",
         resolve: reply.resolve,
       },
       // Agents can write as anyone; only what was typed on the primary board speaks for the human in T3
-      !scope && writtenInBrowser(req),
+      onBoard,
       via
     );
     if (!result) return json({ error: "Post not found" }, 404);
@@ -694,6 +701,7 @@ export async function handleApiRequest(
     if (scope) {
       const existing = hub.db.getPost(postId);
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
+      if (existing.state === "todo") return json({ error: "Replies to tasks are sent from the primary board." }, 403);
     }
     const { status, ...result } = await hub.nudge(postId);
     return json(result, status);
@@ -749,11 +757,13 @@ export async function handleApiRequest(
   }
 
   if (pathname === "/api/t3/action" && req.method === "POST") {
-    const body = await readJson<T3ActionRequest>(req);
-    if (!body || !body.action) {
+    const sent = await readJson<T3ActionRequest & { key?: unknown }>(req);
+    if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
-    const result = await hub.runT3Action(body, scope);
+    const { key, ...body } = sent;
+    const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);
+    const result = await (once ? hub.runT3ActionOnce(key, body) : hub.runT3Action(body, scope));
     return json(result, result.ok ? 200 : (result.status ?? 502));
   }
 

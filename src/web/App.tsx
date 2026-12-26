@@ -4,9 +4,9 @@ import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Search, Settings, X } f
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "./haptics";
-import { isUndelivered } from "./fold";
+import { isUndelivered, lastSaid } from "./fold";
 import { answerItem } from "./api";
-import { formatCount, isActiveT3Status, isFailedT3Status, truncate } from "./utils";
+import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
@@ -342,7 +342,7 @@ export function App() {
     return () => clearTimeout(id);
   }, [pendingItem]);
 
-  const { hidden, defer, undo } = useUndoableActions(() => void fetchState());
+  const { acting: hidden, defer, send, undo } = useUndoableActions(() => void fetchState());
 
   const openComposer = useCallback((mode?: ComposerMode, handoff: Post | null = null) => {
     setComposerMode(mode);
@@ -787,7 +787,9 @@ export function App() {
   }, [hasNews]);
   const answerBanner = (id: string, choice: string) => {
     const item = openNeedsYou.find((i) => `n:${i.id}` === id);
-    if (item) defer(item.id, `Answered “${truncate(choice, 32)}”`, () => answerItem(item, choice));
+    if (!item) return;
+    const about = aboutWhat(item.repo, plainText(item.message));
+    defer(item.id, answeredLabel(choice), (key) => answerItem(item, choice, key), about);
   };
 
   const jumpToSection = (id: string) => {
@@ -830,7 +832,11 @@ export function App() {
     queueMicrotask(() => openBanner(`n:${pendingItem}`));
   }, [pendingItem, openNeedsYou]);
 
-  const undelivered = (filtered?.stream ?? []).filter((p) => isUndelivered(p) && !clearedAnswers[p.id]);
+  // By what you wrote, since you can write on a task again. "1" is from before that
+  const isCleared = (p: Post) => ["1", lastSaid(p)?.id].includes(clearedAnswers[p.id] ?? "");
+  const undelivered = [...(filtered?.todos ?? []), ...(filtered?.stream ?? [])].filter(
+    (p) => isUndelivered(p) && !isCleared(p)
+  );
   const hasSearch = searchQuery.trim().length > 0;
   const isBrandNewEmpty =
     filtered &&
@@ -1257,12 +1263,12 @@ export function App() {
             <NeedsYou
               items={filtered.needsYou}
               multiHost={multiHost}
-              onRefresh={() => void fetchState()}
               defer={defer}
+              send={send}
             />
             <UndeliveredAnswers
               posts={undelivered}
-              onClear={(id) => setClearedAnswer(id, "1")}
+              onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
               onRefresh={() => void fetchState()}
             />
             <TodoSection
@@ -1271,6 +1277,8 @@ export function App() {
               canDelegate={Boolean(state?.nodes.some((n) => n.online))}
               onHandToAgent={(todo) => openComposer("t3", todo)}
               defer={defer}
+              send={send}
+              acting={hidden}
             />
             <NowSection
               t3Threads={filtered.t3Threads}

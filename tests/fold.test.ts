@@ -117,6 +117,15 @@ test("an answer counts as undelivered until it is picked up, resent or a day old
   expect(isUndelivered({ ...base, resolvedAt: "2026-01-02T11:55:00Z", deliveryFailed: true } as Post, now)).toBe(true);
   expect(isUndelivered({ ...base, nudgedAt: "2026-01-02T11:30:00Z" } as Post, now)).toBe(false);
   expect(isUndelivered({ ...base, resolvedAt: "2026-01-01T11:00:00Z" }, now)).toBe(false);
+
+  // A task you wrote on is still open, so it goes by when you wrote
+  const said = (createdAt: string) => post("todo", {
+    pickup: "waiting", createdAt: "2025-12-20T12:00:00Z",
+    replies: [{ id: "r", postId: "p", createdAt, author: "you", source: "human", message: "Which one?" }],
+  });
+  expect(isUndelivered(said("2026-01-02T11:00:00Z"), now)).toBe(true);
+  expect(isUndelivered(said("2026-01-02T11:55:00Z"), now)).toBe(false);
+  expect(isUndelivered({ ...said("2026-01-02T11:00:00Z"), pickup: "picked-up" }, now)).toBe(false);
 });
 
 test("a question answered by a standing yes stays a row, so it is seen", () => {

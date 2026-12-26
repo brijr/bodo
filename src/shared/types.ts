@@ -1,5 +1,8 @@
 import type { AlwaysKind, AlwaysRule } from "./always";
 
+/** How many of the latest posts the board carries. Older ones are fetched when they are needed. */
+export const STREAM_LIMIT = 60;
+
 export type WorkState = "working" | "blocked" | "needs-you" | "todo" | "done" | "note";
 
 export type PostSource = "mcp" | "cli" | "t3" | "human" | "http";
@@ -85,6 +88,10 @@ export interface Post extends RexContext {
   resolvedBy: string | null;
   /** Optional isolation scope (e.g. "cag") when created via a scoped listener. */
   scope?: string | null;
+  /** A question the human saved as a task. Answering it finishes the task. */
+  deferred?: boolean;
+  /** Nothing can wake its agent with what the human writes here. On open tasks, added by the hub. */
+  unreachable?: boolean;
   /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
   handoff: Handoff | null;
   replies: Reply[];
@@ -410,6 +417,8 @@ export interface CreatePostInput {
 
 export interface CreateReplyInput {
   postId: string;
+  /** Picked by the board in a browser, so sending the same reply again changes nothing. */
+  id?: string;
   message: string;
   author?: string;
   source?: PostSource;

@@ -132,7 +132,8 @@ function closedWithoutReply(p: Post): string {
 function formatAnswers(posts: Post[], hub?: BoardHub): string[] {
   const out: string[] = [];
   for (const p of posts) {
-    out.push(`- You asked (${ageLabel(p.createdAt)} ago): ${p.message} [post:${p.id}]`);
+    const isTask = p.state === "todo" && !p.deferred;
+    out.push(`- ${isTask ? "Your task for the human" : "You asked"} (${ageLabel(p.createdAt)} ago): ${p.message} [post:${p.id}]`);
     const inFlight = hub?.inFlightReplyIds(p.id);
     const others = p.replies.filter(
       (r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight?.has(r.id)
@@ -1094,6 +1095,8 @@ For slower manual follow-ups that shouldn't buzz the human's phone (e.g. signing
       -d '{"agent":"ops-agent","state":"todo","message":"Rotate Stripe webhook secret in prod","details":"Steps or links..."}'
 
 It lands quietly in **Your tasks** on the board; when the human checks it off, Bodo wakes your T3 thread or webhook (\`todo_done\`).
+
+They can also write back on it, which reaches you the way an answer does. While "resolvedAt" is empty the task is still open: if they asked you something, reply on the same post and they see it there. A question of yours they saved for later is answered from the same list.
 
 ## Running several tasks at once
 

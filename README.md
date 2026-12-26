@@ -30,7 +30,7 @@ That works in any agent with a shell on your tailnet, with nothing to install. *
 When you run agents across multiple machines, repos, and harnesses, status fragments across terminals and threads. Bodo gives you and your agents one quiet feed, with questions first:
 
 - **Needs you** — Surfaces pending T3 approvals, workflow questions, and agent posts marked `needs-you` or `blocked` (with optional one-tap multiple-choice buttons). Answer inline from desktop or phone, or swipe left to defer to Tasks.
-- **Your tasks** — Silent `state="todo"` list for slower manual follow-ups that shouldn't buzz your phone. Swipe right or check off when done to notify the waiting agent.
+- **Your tasks** — Silent `state="todo"` list for slower manual follow-ups that shouldn't buzz your phone. Swipe right or check off when done to notify the waiting agent. A question you moved here keeps its answers, and answering finishes it. You can write back on any task an agent left you: that reaches the agent and leaves the task open, unless you pick **Send and finish**.
 - **Running** — A count at the top that opens the list: live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
 - **Finished** — Only what finished since you last looked, live over SSE. Failed runs stay until they are dealt with, and **Activity** keeps the full log.
 - **Alerts** — Turn them on in **Settings** and questions reach that device even when Bodo is closed. On iPhone, add Bodo to your Home Screen first. They are end-to-end encrypted and carry the repo and topic, not the message.
@@ -153,7 +153,7 @@ It reads what the agent wrote, so it is a filter, not a guarantee. It still asks
 
 ### Keyboard
 
-`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` marks done, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, `t` adds a task, and `?` lists them all. One-tap answers wait six seconds before sending so they can be undone.
+`j`/`k` move between items, `1`–`9` pick an answer, `r` replies, `e` marks done, `o` opens details, `z` undoes the last answer, `c` starts a thread or note, `t` adds a task, and `?` lists them all. Answers wait six seconds before sending so they can be undone, typed ones too. If a typed answer can't be sent, it goes back in its box.
 
 ### Access
 

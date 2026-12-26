@@ -91,13 +91,18 @@ export function groupRepeats(
   return { rows: out, earlierBy };
 }
 
+/** The last thing you wrote on a post. */
+export const lastSaid = (p: Post) => p.replies.findLast((r) => r.source === "human");
+
 /**
  * An answer its agent never got. Long enough for a working agent to check in; after a day,
  * sending it on would only confuse.
  */
 export function isUndelivered(p: Post, now = Date.now()): boolean {
-  if (p.pickup !== "waiting" || p.nudgedAt || !p.resolvedAt) return false;
-  const minutes = (now - Date.parse(p.resolvedAt)) / 60_000;
+  // You can write on a task without finishing it
+  const at = p.state === "todo" ? lastSaid(p)?.createdAt : p.resolvedAt;
+  if (p.pickup !== "waiting" || p.nudgedAt || !at) return false;
+  const minutes = (now - Date.parse(at)) / 60_000;
   return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
 }
 

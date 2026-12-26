@@ -96,6 +96,10 @@ function scopePostSql(
 
 /** Something left for an agent to take on. A post in any other state is about its own author's work. */
 const IS_HANDOFF = `(state = 'note' AND to_target IS NOT NULL)`;
+/** Something the human writes on this post is owed to its agent: on a question once it closes, on a task at any point. */
+const owesAnswer = (t = "posts") =>
+  `(${t}.state IN ('needs-you', 'blocked') AND ${t}.resolved_at IS NOT NULL
+    OR ${t}.state = 'todo' AND lower(${t}.agent) <> 'you')`;
 /** A handoff nobody finishes closes by itself after this long. */
 const HANDOFF_DAYS = 14;
 
@@ -291,6 +295,7 @@ export class BoardDb {
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
       `ALTER TABLE posts ADD COLUMN taken_by TEXT;`,
       `ALTER TABLE posts ADD COLUMN woken_at TEXT;`,
+      `ALTER TABLE posts ADD COLUMN deferred_at TEXT;`,
       // Nobody recorded what became of these either, so old ones don't all come back as open
       `ALTER TABLE posts ADD COLUMN taken_at TEXT;
        UPDATE posts SET taken_at = ''
@@ -690,7 +695,11 @@ export class BoardDb {
     const rows = this.db
       .query(
         `SELECT p.* FROM posts p
-         WHERE lower(p.agent) = lower(?) AND p.created_at >= ?
+         WHERE lower(p.agent) = lower(?)
+           AND (p.created_at >= ?
+                -- Some wait on the human for days
+                OR EXISTS (SELECT 1 FROM replies r
+                           WHERE r.post_id = p.id AND r.source IN ('human', 'cli') AND r.created_at >= ?))
            AND (? IS NULL OR lower(p.repo) = lower(?))
            AND (? IS NULL OR p.host = ?)
            AND (? IS NULL OR p.thread_id IS NULL OR p.thread_id = ?)
@@ -704,8 +713,7 @@ export class BoardDb {
              ) > (SELECT max(q.created_at) FROM posts q
                   WHERE lower(q.agent) = lower(p.agent) AND q.host = p.host AND q.repo IS p.repo AND q.rex_block IS p.rex_block)
              OR (
-               p.state IN ('needs-you', 'blocked')
-               AND p.resolved_at IS NOT NULL
+               ${owesAnswer("p")}
                AND p.picked_up_at IS NULL
                AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli'))
              )
@@ -718,6 +726,7 @@ export class BoardDb {
       )
       .all(
         agent,
+        cutoff,
         cutoff,
         normalizeRepo(opts.repo),
         normalizeRepo(opts.repo),
@@ -747,7 +756,7 @@ export class BoardDb {
         `UPDATE posts SET picked_up_at = ?1
          WHERE id IN (SELECT value FROM json_each(?2)) AND picked_up_at IS NULL
            AND delivery_claim IS NULL
-           AND state IN ('needs-you', 'blocked') AND resolved_at IS NOT NULL
+           AND ${owesAnswer()}
            AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli'))`
       )
       .run(new Date().toISOString(), JSON.stringify(postIds));
@@ -767,8 +776,7 @@ export class BoardDb {
            AND picked_up_at IS NULL
            AND nudged_at IS NULL
            AND delivery_claim IS NULL
-           AND state IN ('needs-you', 'blocked')
-           AND resolved_at IS NOT NULL
+           AND ${owesAnswer()}
            AND EXISTS (
              SELECT 1 FROM replies r
              WHERE r.id = ?3 AND r.post_id = posts.id AND r.source IN ('human', 'cli')
@@ -831,8 +839,7 @@ export class BoardDb {
         `SELECT id, nudged_at
          FROM posts
          WHERE thread_id = ?1
-           AND state IN ('needs-you', 'blocked')
-           AND resolved_at IS NOT NULL
+           AND ${owesAnswer()}
            AND nudged_at IS NOT NULL
            AND picked_up_at = nudged_at`
       )
@@ -1107,10 +1114,11 @@ export class BoardDb {
   convertToTodo(postId: string): Post | null {
     const res = this.db
       .query(
-        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL
+        `UPDATE posts SET state = 'todo', resolved_at = NULL, resolved_by = NULL,
+           deferred_at = CASE WHEN state = 'todo' THEN deferred_at ELSE ?2 END
          WHERE id = ?1 AND state IN ('needs-you', 'blocked', 'todo')`
       )
-      .run(postId);
+      .run(postId, new Date().toISOString());
     if (res.changes === 0) return null;
     this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(postId);
     return this.getPost(postId);
@@ -1146,6 +1154,11 @@ export class BoardDb {
     return this.getPost(postId);
   }
 
+  /** Whether this very reply is already stored, when a browser that never heard back sends it again. */
+  hasReply(id: string): boolean {
+    return Boolean(this.db.query(`SELECT 1 FROM replies WHERE id = ?1`).get(id));
+  }
+
   createReply(
     input: CreateReplyInput,
     opts?: { keepWorking?: boolean }
@@ -1153,7 +1166,7 @@ export class BoardDb {
     const existing = this.getPost(input.postId);
     if (!existing) return null;
 
-    const id = makeId("rep");
+    const id = input.id ?? makeId("rep");
     const createdAt = new Date().toISOString();
     const author = (input.author || "human").trim().slice(0, 80);
     const source: PostSource = input.source || "human";
@@ -1167,9 +1180,8 @@ export class BoardDb {
       .run(id, input.postId, createdAt, author, source, message);
 
     const isAttention = existing.state === "needs-you" || existing.state === "blocked";
-    const shouldResolve =
-      input.resolve === true ||
-      (input.resolve !== false && isAttention && (source === "human" || source === "cli"));
+    const byHuman = source === "human" || source === "cli";
+    const shouldResolve = input.resolve === true || (input.resolve !== false && isAttention && byHuman);
 
     if (shouldResolve && isAttention) {
       this.db
@@ -1181,7 +1193,7 @@ export class BoardDb {
            WHERE id = ?2`
         )
         // A second answer hasn't been seen, even if the first was
-        .run(createdAt, input.postId, source === "human" || source === "cli", author);
+        .run(createdAt, input.postId, byHuman, author);
       // Transition presence back to working only if a live session/waiter/webhook can resume;
       // otherwise clear presence so one-shot scripts don't linger in "In progress".
       if (opts?.keepWorking !== false) {
@@ -1191,6 +1203,13 @@ export class BoardDb {
       } else {
         this.db.query(`DELETE FROM presence WHERE post_id = ?1`).run(input.postId);
       }
+    } else if (existing.state === "todo" && byHuman) {
+      // Its agent hasn't seen this, even if it saw what was said before
+      this.db
+        .query(`UPDATE posts SET picked_up_at = NULL, nudged_at = NULL, delivery_claim = NULL WHERE id = ?1`)
+        .run(input.postId);
+      // A saved question is over once it is answered. Any other task stays until the human finishes it
+      if (input.resolve ?? existing.deferred) this.resolvePost(input.postId, author);
     } else if (input.resolve === true && existing.handoff) {
       this.resolvePost(input.postId, author);
     }
@@ -1507,9 +1526,12 @@ export class BoardDb {
         choices = [];
       }
     }
+    const isTask = row.state === "todo";
+    // The same rule as owesAnswer
     const answeredByHuman =
-      (row.state === "needs-you" || row.state === "blocked") &&
-      Boolean(row.resolved_at) &&
+      (isTask
+        ? String(row.agent).toLowerCase() !== "you"
+        : (row.state === "needs-you" || row.state === "blocked") && Boolean(row.resolved_at)) &&
       replies.some((r) => r.source === "human" || r.source === "cli");
     return {
       id: String(row.id),
@@ -1545,6 +1567,8 @@ export class BoardDb {
       nudgedAt: row.nudged_at ? String(row.nudged_at) : null,
       scope: row.scope ? String(row.scope) : null,
       handoff: handoffOf(row),
+      // From before this was kept, one with answers to pick from can only have been a question
+      ...(isTask && (row.deferred_at || choices.length > 0) && { deferred: true }),
       replies,
     };
   }
@@ -1593,7 +1617,7 @@ export class BoardDb {
     return expired.length > 0;
   }
 
-  /** Questions the human answered, newest first. */
+  /** Questions the human answered, and tasks they wrote something on, newest first. */
   listDecisions(
     opts: { repo?: string; agent?: string; since?: string; limit?: number; policy?: ScopePolicy } = {}
   ): Decision[] {
@@ -1601,7 +1625,7 @@ export class BoardDb {
     const rows = this.db
       .query(
         `SELECT p.* FROM posts p
-         WHERE p.state IN ('needs-you', 'blocked')
+         WHERE (p.state IN ('needs-you', 'blocked') OR p.state = 'todo' AND lower(p.agent) <> 'you')
            AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli'))
            AND (? IS NULL OR lower(p.repo) = lower(?))
            AND (? IS NULL OR lower(p.agent) = lower(?))

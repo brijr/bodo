@@ -1,6 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "@ui-sdk/react/toast";
-import { errorText } from "./api";
+import { errorText, newSendKey, sendAnswer, type AnswerTarget } from "./api";
+import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
 
 /**
@@ -44,31 +54,108 @@ const UNDO_MS = 6000;
 /** T3 takes a few seconds to sync an answer back; don't flash the card meanwhile. */
 const SETTLE_MS = 15_000;
 
+/** After a reload, how long another tab gets to finish sending before this one does. */
+const HANDOVER_MS = 2000;
+
+/** Something you did that has not reached Bodo yet, or only just has. */
+export interface Acting {
+  /** What Bodo knows it by. A reply is stored as `rep_<key>`. */
+  key: string;
+  /** What you typed, if you did. */
+  text?: string;
+  at: number;
+}
+
 interface PendingAction {
-  run: () => Promise<void>;
+  key: string;
+  label: string;
+  about: string;
+  run: (key: string) => Promise<void>;
+  typed?: Outgoing;
   timer: ReturnType<typeof setTimeout>;
   toastId: string;
 }
+
+interface TypedAnswer {
+  /** The item to hide until it is sent. */
+  id: string;
+  label: string;
+  about: string;
+  to: AnswerTarget;
+  text: string;
+  draftKey: string;
+  onSent?: () => void;
+}
+
+export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
+export type SendTyped = (answer: TypedAnswer) => void;
+
+const sameWords = ({ to, text }: Pick<Outgoing, "to" | "text">) => JSON.stringify([to, text]);
+
+const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
 
 /**
  * Hides an item right away, then performs its action after a short undo
  * window. The delivery timer is separate from the toast's, which pauses when
  * the window loses focus: an answer must still go out if you switch apps.
+ *
+ * What you typed is kept on this device until Bodo has it. If the page closes
+ * first, the next one sends it, under the same key so it can't arrive twice.
  */
 export function useUndoableActions(onSettled: () => void) {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [acting, setActing] = useState<ReadonlyMap<string, Acting>>(() => new Map());
   const pending = useRef(new Map<string, PendingAction>());
+  /** Keys of typed answers that failed. One may have arrived all the same, so the same words use the same key. */
+  const failed = useRef(new Map<string, string>());
+  const [outbox] = useState(() => createOutbox());
   const settledRef = useRef(onSettled);
   settledRef.current = onSettled;
 
-  const setItemHidden = useCallback((id: string, isHidden: boolean) => {
-    setHidden((prev) => {
-      const next = new Set(prev);
-      if (isHidden) next.add(id);
-      else next.delete(id);
+  const start = useCallback((id: string, action: Acting) => {
+    setActing((prev) => new Map(prev).set(id, action));
+  }, []);
+  const stop = useCallback((id: string, key: string) => {
+    setActing((prev) => {
+      // Something later may be using the same item
+      if (prev.get(id)?.key !== key) return prev;
+      const next = new Map(prev);
+      next.delete(id);
       return next;
     });
   }, []);
+
+  /** What you typed goes back where you typed it. */
+  const restore = useCallback(
+    (typed: Outgoing | undefined) => {
+      if (!typed || !outbox.remove(typed.key)) return;
+      const drafts = draftStore(ANSWER_DRAFTS);
+      drafts.set(typed.draftKey, putBack(typed.text, drafts.read()[typed.draftKey]));
+    },
+    [outbox]
+  );
+
+  const deliver = useCallback(
+    async (id: string, { key, about, run, typed }: Pick<PendingAction, "key" | "about" | "run" | "typed">) => {
+      try {
+        await run(key);
+        if (typed) {
+          outbox.remove(key);
+          failed.current.delete(sameWords(typed));
+        }
+        settledRef.current();
+        setTimeout(() => stop(id, key), SETTLE_MS);
+      } catch (err) {
+        if (typed) failed.current.set(sameWords(typed), key);
+        restore(typed);
+        stop(id, key);
+        toast.error("Not sent", {
+          description: createElement("span", null, about && oneLine(about), errorText(err)),
+          duration: 10_000,
+        });
+      }
+    },
+    [outbox, restore, stop]
+  );
 
   const commit = useCallback(
     async (id: string) => {
@@ -77,16 +164,9 @@ export function useUndoableActions(onSettled: () => void) {
       pending.current.delete(id);
       clearTimeout(action.timer);
       toast.dismiss(action.toastId);
-      try {
-        await action.run();
-        settledRef.current();
-        setTimeout(() => setItemHidden(id, false), SETTLE_MS);
-      } catch (err) {
-        setItemHidden(id, false);
-        toast.error("Not sent", { description: errorText(err), duration: 10_000 });
-      }
+      await deliver(id, action);
     },
-    [setItemHidden]
+    [deliver]
   );
 
   const undo = useCallback(
@@ -98,25 +178,70 @@ export function useUndoableActions(onSettled: () => void) {
       pending.current.delete(target);
       clearTimeout(action.timer);
       toast.dismiss(action.toastId);
-      setItemHidden(target, false);
+      restore(action.typed);
+      stop(target, action.key);
     },
-    [setItemHidden]
+    [restore, stop]
   );
 
-  const defer = useCallback(
-    (id: string, label: string, run: () => Promise<void>) => {
-      if (pending.current.has(id)) return;
+  const begin = useCallback(
+    (id: string, action: Omit<PendingAction, "timer" | "toastId">) => {
       haptic("light");
-      const toastId = toast(label, {
+      const toastId = toast(action.label, {
+        // With several at once, which is which
+        description: action.about && oneLine(action.about),
         duration: Infinity,
         action: { label: "Undo", onAction: () => undo(id) },
       });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
-      pending.current.set(id, { run, timer, toastId });
-      setItemHidden(id, true);
+      pending.current.set(id, { ...action, timer, toastId });
+      start(id, { key: action.key, text: action.typed?.text, at: Date.now() });
     },
-    [commit, setItemHidden, undo]
+    [commit, start, undo]
   );
+
+  const defer: Defer = useCallback(
+    (id, label, run, about) => {
+      if (pending.current.has(id)) return;
+      begin(id, { key: newSendKey(), label, about, run });
+    },
+    [begin]
+  );
+
+  const send: SendTyped = useCallback(
+    ({ id, label, about, to, text, draftKey, onSent }) => {
+      if (pending.current.has(id)) return;
+      const key = failed.current.get(sameWords({ to, text })) ?? newSendKey();
+      const typed: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
+      outbox.add(typed);
+      draftStore(ANSWER_DRAFTS).set(draftKey, "");
+      const run = async () => {
+        await sendAnswer(to, text, key);
+        onSent?.();
+      };
+      begin(id, { key, label, about, run, typed });
+    },
+    [begin, outbox]
+  );
+
+  // Left from a page that closed before it heard back
+  useEffect(() => {
+    const timers = outbox.all().flatMap((typed) => {
+      if (isStale(typed, Date.now())) {
+        restore(typed);
+        return [];
+      }
+      const { id, key, text, about, to, at } = typed;
+      start(id, { key, text, at });
+      const resume = () => {
+        // Sent or undone in another tab meanwhile
+        if (!outbox.all().some((o) => o.key === key)) return stop(id, key);
+        void deliver(id, { key, about, typed, run: () => sendAnswer(to, text, key) });
+      };
+      return [setTimeout(resume, Math.max(0, at + UNDO_MS + HANDOVER_MS - Date.now()))];
+    });
+    return () => timers.forEach(clearTimeout);
+  }, [deliver, outbox, restore, start, stop]);
 
   // A hidden page can be frozen before the timer fires (phones especially).
   useEffect(() => {
@@ -132,7 +257,7 @@ export function useUndoableActions(onSettled: () => void) {
     };
   }, [commit]);
 
-  return { hidden, defer, undo };
+  return { acting, defer, send, undo };
 }
 
 /**
@@ -500,51 +625,10 @@ export function useKeyboardInset(): void {
   }, []);
 }
 
-const MAX_SAVED_DRAFTS = 40;
-
-function readSavedDrafts(storageKey: string): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "string" && v.length > 0) out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
 /** Persists unsent reply drafts in localStorage so iOS PWA reloads never wipe half-typed replies. */
 export function useDrafts(storageKey: string) {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => readSavedDrafts(storageKey));
-
-  const setDraft = useCallback(
-    (id: string, value: string) => {
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        if (value.length > 0) next[id] = value;
-        const keys = Object.keys(next);
-        if (keys.length > MAX_SAVED_DRAFTS) {
-          for (const old of keys.slice(0, keys.length - MAX_SAVED_DRAFTS)) delete next[old];
-        }
-        try {
-          if (Object.keys(next).length === 0) localStorage.removeItem(storageKey);
-          else localStorage.setItem(storageKey, JSON.stringify(next));
-        } catch {
-          // Ignore quota or private-mode errors
-        }
-        return next;
-      });
-    },
-    [storageKey]
-  );
-
-  return [drafts, setDraft] as const;
+  const store = draftStore(storageKey);
+  return [useSyncExternalStore(store.subscribe, store.read), store.set] as const;
 }
 
 const LAST_SEEN_KEY = "bodo:lastSeenAt";

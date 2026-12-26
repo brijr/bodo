@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import type { Post } from "../../shared/types";
 import { errorText, nudge } from "../api";
+import { lastSaid } from "../fold";
 import { timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { copyToClipboard, plainText } from "./Markdown";
@@ -14,7 +15,7 @@ import { Button } from "./ui/button";
 
 interface UndeliveredAnswersProps {
   posts: Post[];
-  onClear: (postId: string) => void;
+  onClear: (post: Post) => void;
   onRefresh: () => void;
 }
 
@@ -43,7 +44,7 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
   return (
     <section className={cn("feed-part", listClass)} aria-label="Answers not delivered">
       {posts.map((p, i) => {
-        const answer = p.replies.findLast((r) => r.source === "human")?.message;
+        const answer = lastSaid(p)?.message;
         return (
           <React.Fragment key={p.id}>
           {i > 0 && <RowDivider />}
@@ -55,10 +56,10 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
             <PostHeader
               name={p.repo ?? p.agent}
               status={{ label: "Not delivered", tone: "warn" }}
-              time={timeAgo(p.resolvedAt ?? p.createdAt)}
+              time={timeAgo(p.resolvedAt ?? lastSaid(p)?.createdAt ?? p.createdAt)}
             />
             <p className={cn(postText, "wrap-anywhere")}>
-              {`${p.agent} didn’t get your answer${answer ? `: “${plainText(answer)}”` : ""}`}
+              {`${p.agent} didn’t get your ${p.state === "todo" && !p.deferred ? "reply" : "answer"}${answer ? `: “${plainText(answer)}”` : ""}`}
             </p>
             <p className={cn(postText, "text-muted-foreground")}>{plainText(p.message)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -82,7 +83,7 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
                 size="sm"
                 data-done=""
                 className="text-muted-foreground"
-                onClick={() => animateLayout(() => onClear(p.id))}
+                onClick={() => animateLayout(() => onClear(p))}
               >
                 Clear
               </Button>

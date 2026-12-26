@@ -187,3 +187,14 @@ export function latestAssistantMessage(messages: ThreadMessage[]): ThreadMessage
 export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+/** The words on an Undo message for an answer. */
+export const answeredLabel = (answer: string, did = "Answered"): string =>
+  `${did} “${truncate(answer.replace(/\s+/g, " "), 32)}”`;
+
+/** Which question or task something was for. */
+export const aboutWhat = (repo: string | null, message: string): string =>
+  `${repo ? `${repo}: ` : ""}${truncate(message, 120)}`;
+
+export const unreachableNote = (what: "answer" | "reply"): string =>
+  `Your ${what} can’t wake this agent. It waits here until the agent checks.`;

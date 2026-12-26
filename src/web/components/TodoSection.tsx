@@ -3,15 +3,20 @@ import { ArrowUpRight, Check, Send } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
 import type { Post } from "../../shared/types";
-import { resolvePost } from "../api";
-import { linkLabel, t3LinkProps, timeAgo } from "../utils";
+import { replyToPost, resolvePost } from "../api";
+import { ANSWER_DRAFTS } from "../drafts";
+import { useDrafts, useShiftGuard, type Acting, type Defer, type SendTyped } from "../hooks";
+import { aboutWhat, answeredLabel, linkLabel, t3LinkProps, timeAgo, unreachableNote } from "../utils";
+import { AnswerBox, usePicked } from "./AnswerBox";
 import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
 import { AgentIcon, Meta, withIcon } from "./Icons";
 import { Markdown, plainText } from "./Markdown";
 import { PostHeader, postGrid, postText } from "./Post";
+import { ReplyForm } from "./ReplyForm";
 import { RowDivider, listClass, rowClass } from "./Row";
 import { SwipeCard } from "./SwipeCard";
+import { replyInThread } from "./Thread";
 import { Button } from "./ui/button";
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
@@ -21,8 +26,13 @@ interface TodoSectionProps {
   repoFilter: string | null;
   canDelegate: boolean;
   onHandToAgent: (todo: Post) => void;
-  defer: (id: string, label: string, run: () => Promise<void>) => void;
+  defer: Defer;
+  send: SendTyped;
+  /** What is on its way to Bodo, such as a reply that can still be undone. */
+  acting: ReadonlyMap<string, Acting>;
 }
+
+const about = (p: Post) => aboutWhat(p.repo, plainText(p.message));
 
 export function TodoSection({
   todos,
@@ -30,14 +40,44 @@ export function TodoSection({
   canDelegate,
   onHandToAgent,
   defer,
+  send,
+  acting,
 }: TodoSectionProps) {
   const animateLayout = useAnimateLayout();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Shared with the question card, so half an answer comes along when you save the question for later
+  const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
+  const [picked, toggle] = usePicked();
+  const guard = useShiftGuard(todos.map((p) => p.id));
 
   if (todos.length === 0) return null;
 
+  const written = (p: Post) => (drafts[`post:${p.id}`] ?? "").trim();
+
+  function reply(p: Post, finish: boolean) {
+    const text = written(p);
+    if (!text) return;
+    const said = answeredLabel(text, p.deferred ? "Answered" : "Replied");
+    send({
+      id: finish ? `todo:${p.id}` : `reply:${p.id}:${Date.now()}`,
+      label: finish && !p.deferred ? `${said} and finished` : said,
+      about: about(p),
+      to: { kind: "post", postId: p.id, resolve: finish },
+      text,
+      draftKey: `post:${p.id}`,
+    });
+  }
+
   function complete(p: Post) {
-    defer(`todo:${p.id}`, "Task done", () => resolvePost(p.id));
+    // What you have written in front of you goes along with it
+    if (expandedId === p.id && written(p)) return reply(p, true);
+    defer(`todo:${p.id}`, "Task done", () => resolvePost(p.id), about(p));
+  }
+
+  function answer(e: React.MouseEvent, p: Post, choice: string) {
+    if (e.detail > 0 && guard.justShifted()) return;
+    guard.expect();
+    defer(`todo:${p.id}`, answeredLabel(choice), (key) => replyToPost(p.id, choice, true, key), about(p));
   }
 
   return (
@@ -49,6 +89,19 @@ export function TodoSection({
           fromAgent &&
             withIcon(<AgentIcon agent={p.agent} provider={p.provider} />, `from ${p.agent}`),
           p.topic && p.topic !== p.repo && p.topic,
+        ];
+        const draft = written(p);
+        const last = p.replies.at(-1);
+        const replies = [
+          ...p.replies.map((r) => ({
+            id: r.id,
+            name: r.source === "human" ? "You" : r.author,
+            time: timeAgo(r.createdAt),
+            text: r.message,
+          })),
+          ...[...acting]
+            .filter(([id, a]) => id.startsWith(`reply:${p.id}:`) && !p.replies.some((r) => r.id === `rep_${a.key}`))
+            .map(([id, a]) => ({ id, name: "You", time: "now", text: a.text ?? "" })),
         ];
 
         return (
@@ -75,7 +128,7 @@ export function TodoSection({
               <button
                 type="button"
                 data-done=""
-                aria-label={`Complete task: ${plainText(p.message)}`}
+                aria-label={`${isExpanded && draft ? "Send and complete" : "Complete"} task: ${plainText(p.message)}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   complete(p);
@@ -90,6 +143,10 @@ export function TodoSection({
                 name={(repoFilter ? null : p.repo) ?? (fromAgent ? p.agent : "You")}
                 status={{ label: "Your task", tone: "neutral" }}
                 time={timeAgo(p.createdAt)}
+                note={
+                  !isExpanded &&
+                  (draft ? "not sent yet" : last && last.source !== "human" && `${last.author} replied`)
+                }
               />
               <CollapsibleTrigger
                 data-toggle=""
@@ -149,11 +206,41 @@ export function TodoSection({
                   )}
 
                   <RexTarget target={p} />
+
+                  {replies.map((r) => (
+                    <div key={r.id}>
+                      <PostHeader name={r.name} time={r.time} />
+                      <Markdown text={r.text} className={postText} />
+                    </div>
+                  ))}
+
+                  {fromAgent && (
+                    <AnswerBox
+                      choices={p.deferred ? p.choices : []}
+                      recommended={p.recommended}
+                      multi={p.deferred && p.multiSelect}
+                      chosen={picked[p.id]}
+                      onToggle={(c) => toggle(p.id, c)}
+                      onAnswer={(e, choice) => answer(e, p, choice)}
+                      note={p.unreachable && (p.deferred || draft) ? unreachableNote(p.deferred ? "answer" : "reply") : null}
+                    >
+                      <ReplyForm
+                        label={`Reply to ${p.agent}`}
+                        placeholder={p.deferred ? "Reply…" : `Reply to ${p.agent}…`}
+                        quiet={!p.deferred || p.choices.length > 0}
+                        className={cn("pointer-coarse:min-h-11", p.deferred ? "max-w-md pl-4" : replyInThread)}
+                        value={drafts[`post:${p.id}`] ?? ""}
+                        onChange={(v) => setDraft(`post:${p.id}`, v)}
+                        // Words on a question are its answer. A task stays until you say it is done
+                        onSend={() => reply(p, Boolean(p.deferred))}
+                      />
+                    </AnswerBox>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button size="xs" variant="outline" onClick={() => complete(p)}>
                         <Check data-icon="inline-start" className="size-3.5" />
-                        Done
+                        {draft ? "Send and finish" : "Done"}
                       </Button>
                       {canDelegate && (
                         <Button size="xs" variant="ghost" onClick={() => onHandToAgent(p)}>

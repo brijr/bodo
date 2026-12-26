@@ -104,6 +104,20 @@ const todos: DemoPost[] = [
     age: 49,
     message: "Review Q4 infra spend breakdown",
     details: "Compare object storage egress vs CDN cache hit rate before renewing.",
+    replies: [
+      { author: "you", message: "Is the CDN contract monthly or yearly?", human: true },
+      { author: "ops-agent", message: "Yearly, and it renews on the 14th." },
+    ],
+  },
+  // A question saved for later
+  {
+    agent: "antigravity",
+    repo: "docs",
+    state: "todo",
+    age: 160,
+    message: "Which domain should the new docs move to?",
+    choices: ["docs.example.com", "example.com/docs", "Keep the old one"],
+    recommended: "docs.example.com",
   },
 ];
 
@@ -213,7 +227,7 @@ function startScenario(s: Scenario, port: number): string {
     // Straight into the database: a handoff here must not look for a real agent to wake
     const { id } = hub.db.createPost({ host: "studio", ...post, images, source: "mcp" }, "studio");
     for (const r of replies ?? []) {
-      hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human });
+      hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human && post.state !== "todo" });
     }
     if (answered !== undefined) {
       sql

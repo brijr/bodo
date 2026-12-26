@@ -2,23 +2,58 @@ import type { AlwaysKind } from "../shared/always";
 import type { AgentHookSummary, HookEvent, NeedsYouItem, T3ActionRequest } from "../shared/types";
 import { parseErrorResponse } from "./utils";
 
+/** Bodo never answered, so what was sent may or may not have arrived. */
+class Unreachable extends Error {}
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
-async function post(path: string, body: unknown, fallback: string): Promise<Response> {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body ?? {}),
-    keepalive: true,
-  });
-  if (!res.ok && res.status !== 502) throw new Error(await parseErrorResponse(res, fallback));
-  return res;
+async function post(path: string, body: unknown, fallback: string, relays = false): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      keepalive: true,
+    });
+  } catch {
+    throw new Unreachable("Could not reach Bodo.");
+  }
+  if (res.ok) return res;
+  // Bodo says 502 when the machine it passes something on to fails, with the reason in the body.
+  // From anything else it means Bodo itself is not there
+  const json = res.headers.get("content-type")?.includes("application/json");
+  if (relays && res.status === 502 && json) return res;
+  if (res.status >= 502 && res.status <= 504 && !json) throw new Unreachable("Could not reach Bodo.");
+  throw new Error(await parseErrorResponse(res, fallback));
 }
 
-export async function replyToPost(postId: string, message: string, resolve = false): Promise<void> {
-  await post(
-    `/api/posts/${encodeURIComponent(postId)}/replies`,
-    { message, author: "you", source: "human", resolve },
-    "Could not send reply"
+/** Names one thing you send, so Bodo keeps it once however often it is sent. */
+export function newSendKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Sends again when the connection drops, as it does when a phone locks. Only for what carries a key. */
+async function untilHeard<T>(key: string | undefined, send: () => Promise<T>): Promise<T> {
+  for (const pause of key ? [1000, 3000] : []) {
+    try {
+      return await send();
+    } catch (err) {
+      if (!(err instanceof Unreachable)) throw err;
+      await wait(pause);
+    }
+  }
+  return send();
+}
+
+export async function replyToPost(postId: string, message: string, resolve = false, key?: string): Promise<void> {
+  await untilHeard(key, () =>
+    post(
+      `/api/posts/${encodeURIComponent(postId)}/replies`,
+      { message, author: "you", source: "human", resolve, key },
+      "Could not send reply"
+    )
   );
 }
 
@@ -44,38 +79,48 @@ export async function dismissItem(id: string): Promise<void> {
 
 export async function nudge(postId: string): Promise<void> {
   const path = `/api/posts/${encodeURIComponent(postId)}/nudge`;
-  const res = await post(path, {}, "Could not nudge");
+  const res = await post(path, {}, "Could not nudge", true);
   if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not deliver the answer"));
 }
 
-export async function t3Action(req: T3ActionRequest, fallback: string): Promise<unknown> {
-  const res = await post("/api/t3/action", req, fallback);
+export async function t3Action(req: T3ActionRequest, fallback: string, key?: string): Promise<unknown> {
+  const res = await untilHeard(key, () => post("/api/t3/action", { ...req, key }, fallback, true));
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
   if (!json.ok) throw new Error(json.error || fallback);
   return json.output;
 }
 
-/** Sends an answer to wherever the question came from. */
-export async function answerItem(item: NeedsYouItem, choice: string): Promise<void> {
-  if (item.kind === "post") return replyToPost(item.postId, choice, true);
+/** Where an answer goes. Kept with one that is on its way, so it can go out after a reload. */
+export type AnswerTarget =
+  | { kind: "post"; postId: string; resolve: boolean }
+  | { kind: "t3-question"; host: string; runId: string; waitName: string }
+  | { kind: "t3-request"; host: string; threadId: string };
+
+export function answerTarget(item: NeedsYouItem): AnswerTarget {
+  if (item.kind === "post") return { kind: "post", postId: item.postId, resolve: true };
   if (item.kind === "t3-question") {
-    await t3Action(
-      {
-        host: item.host,
-        action: "signal",
-        runId: item.runId,
-        waitName: item.waitName,
-        value: { choice },
-      },
-      "Failed to answer workflow"
-    );
+    return { kind: "t3-question", host: item.host, runId: item.runId, waitName: item.waitName };
+  }
+  return { kind: "t3-request", host: item.host, threadId: item.threadId };
+}
+
+/** Sends an answer to wherever the question came from. */
+export async function sendAnswer(to: AnswerTarget, text: string, key?: string): Promise<void> {
+  if (to.kind === "post") return replyToPost(to.postId, text, to.resolve, key);
+  if (to.kind === "t3-question") {
+    const { host, runId, waitName } = to;
+    await t3Action({ host, action: "signal", runId, waitName, value: { choice: text } }, "Failed to answer workflow", key);
     return;
   }
   await t3Action(
-    { host: item.host, action: "send", threadId: item.threadId, message: choice },
-    "Failed to send message to T3"
+    { host: to.host, action: "send", threadId: to.threadId, message: text },
+    "Failed to send message to T3",
+    key
   );
 }
+
+export const answerItem = (item: NeedsYouItem, choice: string, key?: string): Promise<void> =>
+  sendAnswer(answerTarget(item), choice, key);
 
 export async function saveAgentHook(input: {
   agent: string;
@@ -98,7 +143,7 @@ export async function deleteAgentHook(agent: string): Promise<void> {
 export async function testAgentHook(
   agent: string
 ): Promise<{ ok: boolean; status: number | null; error?: string }> {
-  const res = await post(`/api/hooks/${encodeURIComponent(agent)}/test`, {}, "Could not test webhook");
+  const res = await post(`/api/hooks/${encodeURIComponent(agent)}/test`, {}, "Could not test webhook", true);
   const json = (await res.json()) as { ok: boolean; status: number | null; error?: string };
   if (!res.ok || !json.ok) throw new Error(json.error || `Webhook returned HTTP ${json.status ?? "error"}`);
   return json;

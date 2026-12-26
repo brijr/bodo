@@ -1,24 +1,27 @@
 import React, { useState } from "react";
 import { flushSync } from "react-dom";
-import { AlignLeft, ArrowUpRight, Check, Clock, Ellipsis, MessageCircle } from "lucide-react";
+import { AlignLeft, ArrowUpRight, Clock, Ellipsis, MessageCircle } from "lucide-react";
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
 import type { NeedsYouItem } from "../../shared/types";
-import { answerItem, deferToTodo, dismissItem, errorText, resolvePost, setAlwaysYes, t3Action } from "../api";
-import { haptic } from "../haptics";
-import { useDrafts, useShiftGuard } from "../hooks";
+import { answerItem, answerTarget, deferToTodo, dismissItem, errorText, resolvePost, setAlwaysYes, t3Action } from "../api";
+import { ANSWER_DRAFTS } from "../drafts";
+import { useDrafts, useShiftGuard, type Defer, type SendTyped } from "../hooks";
 import {
+  aboutWhat,
   alwaysLabel,
+  answeredLabel,
   extractMessagesFromShow,
   latestAssistantMessage,
   linkLabel,
   t3LinkProps,
   timeAgo,
-  truncate,
+  unreachableNote,
   type ThreadMessage,
 } from "../utils";
-import { CopyTextButton, Markdown, copyToClipboard } from "./Markdown";
+import { AnswerBox, usePicked } from "./AnswerBox";
+import { CopyTextButton, Markdown, copyToClipboard, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout } from "./BoardMotion";
 import { ReplyForm } from "./ReplyForm";
@@ -34,13 +37,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { Kbd } from "./ui/kbd";
 
 interface NeedsYouProps {
   items: NeedsYouItem[];
   multiHost: boolean;
-  onRefresh: () => void;
-  defer: (id: string, label: string, run: () => Promise<void>) => void;
+  defer: Defer;
+  send: SendTyped;
 }
 
 interface ThreadPeek {
@@ -56,23 +58,16 @@ async function copy(text: string, done: string) {
   toast((await copyToClipboard(text)) ? done : "Could not copy");
 }
 
-export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) {
-  const [drafts, setDraft] = useDrafts("bodo:drafts:needs-you");
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [notices, setNotices] = useState<Record<string, string>>({});
+const about = (item: NeedsYouItem) => aboutWhat(item.repo, plainText(item.message));
+
+export function NeedsYou({ items, multiHost, defer, send }: NeedsYouProps) {
+  const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
+  /** What a T3 item said when you wrote back. It stays on the board until T3 has caught up. */
+  const [sentTo, setSentTo] = useState<Record<string, string>>({});
   const [openThreads, setOpenThreads] = useState<Record<string, boolean>>({});
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [threadPeeks, setThreadPeeks] = useState<Record<string, ThreadPeek>>({});
-  /** Choices ticked on a question that takes several. */
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const toggle = (id: string, choice: string) => {
-    haptic("light");
-    setPicked((p) => {
-      const now = p[id] ?? [];
-      return { ...p, [id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
-    });
-  };
+  const [picked, toggle] = usePicked();
   const animateLayout = useAnimateLayout();
   const guard = useShiftGuard(
     items.map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
@@ -81,32 +76,26 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
   if (items.length === 0) return null;
 
   /** One-tap actions: gone at once, sent after the undo window. */
-  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: () => Promise<void>) {
+  function act(e: React.MouseEvent, item: NeedsYouItem, label: string, run: (key: string) => Promise<void>) {
     // detail is 0 for keyboard clicks, which target a known item
     if (e.detail > 0 && guard.justShifted()) return;
     guard.expect();
-    defer(item.id, label, run);
+    defer(item.id, label, run, about(item));
   }
 
-  async function sendDraft(item: NeedsYouItem) {
+  function sendDraft(item: NeedsYouItem) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
-    haptic("light");
-    setBusy((b) => ({ ...b, [item.id]: true }));
-    setErrors((e) => ({ ...e, [item.id]: "" }));
-    try {
-      await answerItem(item, text);
-      setDraft(item.id, "");
-      if (item.kind !== "post") {
-        setNotices((n) => ({ ...n, [item.id]: "Sent. Waiting for T3 to sync…" }));
-      }
-      guard.expect();
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({ ...e, [item.id]: errorText(err) }));
-    } finally {
-      setBusy((b) => ({ ...b, [item.id]: false }));
-    }
+    guard.expect();
+    send({
+      id: item.id,
+      label: answeredLabel(text),
+      about: about(item),
+      to: answerTarget(item),
+      text,
+      draftKey: item.id,
+      onSent: () => item.kind !== "post" && setSentTo((s) => ({ ...s, [item.id]: item.message })),
+    });
   }
 
   async function loadThreadPeek(item: Extract<NeedsYouItem, { kind: "post" }>) {
@@ -162,9 +151,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
       item.kind === "post" && item.title !== item.repo && item.title !== item.actor && item.title,
     ].filter(Boolean).join(", ");
     const multi = item.kind === "post" && item.multiSelect;
-    const chosen = picked[item.id] ?? [];
-    // In the order they were offered, whatever order they were ticked in
-    const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
 
     const canDefer = item.kind === "post";
     const always =
@@ -177,7 +163,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         : item.askedAnyway
           ? `Asking you because ${item.askedAnyway}.`
           : item.unreachable
-            ? "Your answer can’t wake this agent. It waits here until the agent checks."
+            ? unreachableNote("answer")
             : null;
     const rexBlock = item.kind === "post" ? item.rexBlock : null;
     const rexJump = item.kind === "post" && rexBlock ? rexJumpCommand(item) : null;
@@ -194,92 +180,15 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
     const canReply = !isT3Approval && (choices.length === 0 || detailsOpen || Boolean(drafts[item.id]));
     const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
     const answerBox = canAnswer && (
-      <div className="flex flex-col gap-3">
-        {choices.length > 0 && (
-          <div className="flex max-w-md flex-col gap-1.5">
-            {choices.map((c, i) => (
-              <Button
-                key={c}
-                variant={!multi && item.kind === "post" && c === item.recommended ? "default" : "outline"}
-                size="lg"
-                data-choice=""
-                aria-pressed={multi ? chosen.includes(c) : undefined}
-                className={cn(
-                  "h-auto min-h-10 w-full justify-start rounded-xl py-2 text-left text-[15px] leading-5 font-semibold whitespace-normal max-sm:min-h-11",
-                  multi &&
-                    chosen.includes(c) &&
-                    "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
-                )}
-                disabled={busy[item.id]}
-                onClick={(e) =>
-                  multi
-                    ? toggle(item.id, c)
-                    : act(e, item, `Answered “${truncate(c, 32)}”`, () => answerItem(item, c))
-                }
-              >
-                {multi && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
-                      chosen.includes(c)
-                        ? "border-foreground bg-foreground text-background"
-                        : "border-foreground/30"
-                    )}
-                  >
-                    {chosen.includes(c) && <Check className="size-3" strokeWidth={3} />}
-                  </span>
-                )}
-                {i < 9 && (
-                  <Kbd
-                    aria-hidden="true"
-                    className={cn(
-                      "pointer-coarse:hidden",
-                      !multi && "-ml-1.5",
-                      !multi && item.kind === "post" && c === item.recommended && "bg-background/20 text-background"
-                    )}
-                  >
-                    {i + 1}
-                  </Kbd>
-                )}
-                <span className="min-w-0 wrap-anywhere">
-                  {c}{" "}
-                  {item.kind === "post" && c === item.recommended && (
-                    // The solid button says it for a single answer
-                    <span
-                      className={
-                        multi ? "ml-1 text-[13px] font-normal whitespace-nowrap text-muted-foreground" : "sr-only"
-                      }
-                    >
-                      Recommended
-                    </span>
-                  )}
-                </span>
-              </Button>
-            ))}
-          </div>
-        )}
-
-        {multi && (
-          <div className="flex items-center gap-3">
-            <Button
-              size="lg"
-              data-send=""
-              className="max-sm:flex-1"
-              disabled={busy[item.id] || chosen.length === 0}
-              onClick={(e) =>
-                act(e, item, `Answered “${truncate(multiAnswer, 32)}”`, () => answerItem(item, multiAnswer))
-              }
-            >
-              {chosen.length > 0 ? `Send ${chosen.length}` : "Send"}
-              <Kbd aria-hidden="true" className="-mr-1 pointer-coarse:hidden">
-                ↵
-              </Kbd>
-            </Button>
-            <span className="text-[13px] text-muted-foreground">Pick any that apply</span>
-          </div>
-        )}
-
+      <AnswerBox
+        choices={choices}
+        recommended={item.kind === "post" ? item.recommended : null}
+        multi={multi}
+        chosen={picked[item.id]}
+        onToggle={(c) => toggle(item.id, c)}
+        onAnswer={(e, answer) => act(e, item, answeredLabel(answer), (key) => answerItem(item, answer, key))}
+        note={note}
+      >
         {canReply && (
           <ReplyForm
             label={`Reply to ${item.actor}`}
@@ -289,14 +198,11 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
             className="max-w-md pl-4"
             value={drafts[item.id] || ""}
             onChange={(v) => setDraft(item.id, v)}
-            onSend={() => void sendDraft(item)}
-            busy={busy[item.id]}
-            error={errors[item.id]}
-            notice={notices[item.id]}
+            onSend={() => sendDraft(item)}
+            notice={sentTo[item.id] === item.message ? "Sent. Waiting for T3 to sync…" : undefined}
           />
         )}
-        {note && <p className="text-[13px] leading-5 text-muted-foreground text-pretty">{note}</p>}
-      </div>
+      </AnswerBox>
     );
     const actions = !detailsOpen && !isT3Approval && (!canReply || details || source) && (
           <div className="flex items-center gap-4">
@@ -365,7 +271,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                     size="icon-sm"
                     aria-label="More actions"
                     className="-my-1.5 -mr-1.5 shrink-0 text-muted-foreground"
-                    disabled={busy[item.id]}
                   />
                 }
               >
@@ -393,8 +298,8 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
                 {always && (
                   <DropdownMenuItem
                     onClick={(e) =>
-                      act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async () => {
-                        await answerItem(item, always.answer);
+                      act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async (key) => {
+                        await answerItem(item, always.answer, key);
                         await setAlwaysYes(always.repo, always.kind, true);
                       })
                     }
@@ -423,7 +328,6 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
               type="button"
               hidden
               data-done=""
-              disabled={busy[item.id]}
               onClick={(e) => act(e, item, "Dismissed", dismiss)}
             />
           )}
@@ -566,7 +470,7 @@ export function NeedsYou({ items, multiHost, onRefresh, defer }: NeedsYouProps) 
         radiusClassName="sm:rounded-lg"
         onTrigger={() => {
           guard.expect();
-          defer(item.id, "Moved to tasks", () => deferToTodo(item.postId));
+          defer(item.id, "Moved to tasks", () => deferToTodo(item.postId), about(item));
         }}
       >
         {cardBody}

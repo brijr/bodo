@@ -153,6 +153,9 @@ export const replyInput: Spec = {
   resolve: { type: "boolean" },
 };
 
+/** The board's own reply form also names each reply, so one that is sent twice is kept once. */
+export const browserReplyInput: Spec = { ...replyInput, key: { type: "string" } };
+
 export const t3Args: Spec = {
   action: { type: "string", required: true, enum: ["list_projects", "start", "send", "signal", "show"] },
   host: { type: "string", description: "Default hub." },
