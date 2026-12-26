@@ -23,6 +23,7 @@ import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
+import { waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import {
   authorInput,
@@ -747,12 +748,15 @@ export async function handleApiRequest(
     }
     if (hub.push) {
       if (pathname === "/api/push" && req.method === "GET") {
-        return json({ publicKey: await hub.push.publicKey() });
+        return json({ publicKey: await hub.push.publicKey(), app: hub.push.reachesApp });
+      }
+      if (pathname === "/api/push/waiting" && req.method === "GET") {
+        return json(waitingNow(hub.getState().needsYou));
       }
       const body = await readJson<Record<string, unknown>>(req);
       const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
       if (pathname === "/api/push/subscription" && req.method === "POST") {
-        const error = hub.push.subscribe(body);
+        const error = hub.push.subscribe(body, (await peer())?.name);
         return error ? badRequest(error) : json({ ok: true }, 201);
       }
       if (pathname === "/api/push/subscription" && req.method === "DELETE") {

@@ -32,6 +32,12 @@ export interface PushSubscriptionKeys {
   auth: string;
   /** Whether this device's alerts say what is asked. Left as it was when not given. */
   showQuestion?: boolean;
+  /** The machine it is on, if the tailnet knows it. */
+  device?: string | null;
+  /** The bundle ID of the iPhone app, when it is that and not a browser. */
+  topic?: string | null;
+  /** Apple's test server knows this phone, because its app came straight from Xcode. */
+  sandbox?: boolean;
 }
 
 export interface PushLogEntry {
@@ -350,6 +356,9 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN picked_up_at TEXT;
        UPDATE posts SET picked_up_at = '' WHERE resolved_at IS NOT NULL;`,
       `ALTER TABLE push_subscriptions ADD COLUMN show_question INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE push_subscriptions ADD COLUMN device TEXT;`,
+      `ALTER TABLE push_subscriptions ADD COLUMN topic TEXT;`,
+      `ALTER TABLE push_subscriptions ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0;`,
       `ALTER TABLE posts ADD COLUMN taken_by TEXT;`,
       `ALTER TABLE posts ADD COLUMN woken_at TEXT;`,
       `ALTER TABLE posts ADD COLUMN deferred_at TEXT;`,
@@ -1629,27 +1638,41 @@ export class BoardDb {
 
   listPushSubscriptions(): PushSubscriptionKeys[] {
     const rows = this.db
-      .query(`SELECT endpoint, p256dh, auth, show_question FROM push_subscriptions`)
-      .all() as Array<PushSubscriptionKeys & { show_question: number }>;
-    return rows.map(({ show_question, ...sub }) => ({ ...sub, showQuestion: show_question === 1 }));
+      .query(`SELECT endpoint, p256dh, auth, show_question, device, topic, sandbox FROM push_subscriptions`)
+      .all() as Array<Omit<PushSubscriptionKeys, "sandbox"> & { show_question: number; sandbox: number }>;
+    return rows.map(({ show_question, sandbox, ...sub }) => ({
+      ...sub,
+      showQuestion: show_question === 1,
+      sandbox: sandbox === 1,
+    }));
   }
 
   savePushSubscription(sub: PushSubscriptionKeys, keep = 20): void {
     this.db
       .query(
-        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question)
-         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1))
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question, device, topic)
+         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1), ?6, ?7)
          ON CONFLICT(endpoint) DO UPDATE SET
            p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at,
-           show_question = coalesce(?5, show_question)`
+           show_question = coalesce(?5, show_question), device = coalesce(?6, device), topic = excluded.topic`
       )
-      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null);
+      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null);
+    // Apple gives a phone a new name now and then, and the old one goes on working for a while
+    if (sub.topic && sub.device) {
+      this.db
+        .query(`DELETE FROM push_subscriptions WHERE topic = ?1 AND device = ?2 AND endpoint != ?3`)
+        .run(sub.topic, sub.device, sub.endpoint);
+    }
     this.db
       .query(
         `DELETE FROM push_subscriptions WHERE rowid NOT IN
            (SELECT rowid FROM push_subscriptions ORDER BY created_at DESC, rowid DESC LIMIT ?1)`
       )
       .run(keep);
+  }
+
+  setPushSandbox(endpoint: string, sandbox: boolean): void {
+    this.db.query(`UPDATE push_subscriptions SET sandbox = ?2 WHERE endpoint = ?1`).run(endpoint, sandbox ? 1 : 0);
   }
 
   deletePushSubscription(endpoint: string): void {

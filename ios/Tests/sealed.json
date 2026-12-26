@@ -1,0 +1,43 @@
+{
+  "about": "One notification as Bodo scrambles it. tests/apple.test.ts makes it and ios/Tests reads it, so both sides are held to it. These keys are for tests only.",
+  "phone": {
+    "privateKey": "juf-2JkCWVshOo3quy900wSflccNqmRootqrWxre-cw",
+    "publicKey": "BFlmJ4sL4gziH30M3fYWzXrJw1hahmVd_4qfvZj8i02oDvIyJBuQNkXL354kwXj0XGemjfnzeSiZPMsbsFq-uI4",
+    "auth": "jWiDxq_wLhTfuGcF9I09BQ"
+  },
+  "mac": {
+    "privateKey": "RTuVmuKxw7pMNeknuUJN1w8LhLeKBdc9GukaAS4MOYI",
+    "publicKey": "BCc_qI5AtSwc-JTttGfm7frtG9-VolFi3q0ZojeGFgVYTmDKkD5EHFZBhdMTkCVaVfsagYY2hS69aMevfQDZtLY",
+    "salt": "q4l2usOJ4Ui1rgPnDnrNQg"
+  },
+  "message": {
+    "title": "shop: claude",
+    "body": "Ship “dark mode” today? 🌙\nShip it / Hold",
+    "item": "post:msg_1",
+    "count": 2,
+    "tag": "q83vEjRWeJCr",
+    "open": [
+      "q83vEjRWeJCr",
+      "ASNFZ4mrze8B"
+    ],
+    "answers": {
+      "to": {
+        "kind": "post",
+        "postId": "msg_1",
+        "resolve": true,
+        "seen": {
+          "replies": [
+            "rep_1"
+          ],
+          "open": true
+        }
+      },
+      "choices": [
+        "Ship it",
+        "Hold"
+      ],
+      "unlock": false
+    }
+  },
+  "sealed": "q4l2usOJ4Ui1rgPnDnrNQgAAEABBBCc_qI5AtSwc-JTttGfm7frtG9-VolFi3q0ZojeGFgVYTmDKkD5EHFZBhdMTkCVaVfsagYY2hS69aMevfQDZtLa_poaU0B-z9smjCisb7O39nL7zXAV-znCG-5zHy73_iZRUTRt6A11xi_8dUoCmDDsyjLW3DgWYD5BoANs-eM3WrrYN19Z5XkuUOBFZYEP5ZdRtg3dJrwV_2pfb5IYBcQx4oIS_jjMbFd8K3pYMakHCCviMr9M7q_f8ElMFDmE77Ly9moj31ehzzEqLn7UuxxtgpwI-8Kt-2UHlDtztBmxZSj4Wh5z7ifldMFKLFCHdKZrfH0jLxmHgSgII1tM2hbdpQE2yl-COzhyYhzOmVH8cevi0Bun7TRudWYcX0wqsmULktb2aSIB8ZiZVNf70UvoLMUJ6V83CKgX8JIm3Y01HPjIhKGR7WvHanMtkbxjMbojDCtQ-oKyzeE5-SNwjcZMoA5qkDQDLxz8x6iiu3cZfua1s0PITOtxaNdY27Hgk8rGOPOu8k509QKM2RhyVW-ocJuk"
+}

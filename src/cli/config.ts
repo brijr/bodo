@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { AppleKey } from "../server/apple";
 import type { ScopedListenerConfig } from "../server/scope";
 
 export interface BoardClientConfig {
@@ -8,6 +9,8 @@ export interface BoardClientConfig {
   servicePrompted?: boolean;
   /** Optional isolated secondary listeners (e.g. bodo-cag) started alongside the main hub. */
   scopes?: ScopedListenerConfig[];
+  /** For notifications in the iPhone app: where Apple's .p8 key is, and the team it belongs to. */
+  apple?: { key: string; team: string };
 }
 
 export function boardHomeDir(): string {
@@ -32,6 +35,20 @@ export function saveConfig(next: BoardClientConfig): void {
   const dir = boardHomeDir();
   mkdirSync(dir, { recursive: true });
   writeFileSync(configPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
+}
+
+/** Apple names the file after the key: AuthKey_ABC123DEFG.p8. Says so and goes on without when it can't be used. */
+export function loadAppleKey({ apple } = loadConfig()): AppleKey | undefined {
+  if (!apple) return;
+  const file = path.resolve(boardHomeDir(), String(apple.key).replace(/^~(?=\/)/, os.homedir()));
+  const keyId = /^AuthKey_([A-Z0-9]{10})\.p8$/.exec(path.basename(file))?.[1];
+  try {
+    if (!keyId) throw new Error("its name must be as Apple gave it, AuthKey_….p8");
+    if (!/^[A-Z0-9]{10}$/.test(apple.team)) throw new Error("`team` must be the 10 characters of your team ID");
+    return { key: readFileSync(file, "utf8"), keyId, team: apple.team };
+  } catch (err) {
+    console.error(`Can't use the Apple key at ${file}: ${err instanceof Error ? err.message : err}`);
+  }
 }
 
 export function resolveHubUrl(flagUrl?: string): string {

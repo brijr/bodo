@@ -1618,6 +1618,7 @@ export class BoardHub {
   stop(): void {
     this.stopped = true;
     this.rex.stop();
+    this.push?.stop();
     clearInterval(this.ticker);
     for (const timer of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
@@ -1814,10 +1815,11 @@ export class BoardHub {
     const state = this.getState();
     this.emit({ type: "state", data: state });
 
+    this.push?.changed(state.needsYou);
     for (const item of state.needsYou) {
       if (!this.shouldAlert(item)) continue;
       this.emit({ type: "needs_you", data: item });
-      void this.push?.alert(item, state.needsYou.length);
+      void this.push?.alert(item, state.needsYou);
       if (this.notifyMacos && process.platform === "darwin") {
         this.sendMacosNotification(item);
       }

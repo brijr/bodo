@@ -17,7 +17,7 @@ import {
 } from "../shared/tsnet";
 import { hasLocalT3 } from "../t3/reader";
 import { startLocalT3Watcher } from "../t3/relay";
-import { loadConfig, saveConfig } from "./config";
+import { loadAppleKey, loadConfig, saveConfig } from "./config";
 import {
   installLaunchdService,
   isMacOS,
@@ -197,6 +197,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     boardUrl,
     notifyMacos: flags.notify,
     scopedListeners: configuredScopes,
+    push: { apple: loadAppleKey() },
   });
 
   const scopedTsnetHandles: TsnetProxyHandle[] = [];
