@@ -12,7 +12,7 @@ import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
 import { keepsHistory } from "./back";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
-import { haptic } from "./haptics";
+import { haptic, isSwitchClick } from "./haptics";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
 import { answeredLabel, copyToClipboard, oldestFirst } from "./utils";
@@ -433,7 +433,7 @@ export function useSingleTaps(): () => void {
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       // detail is 0 for keyboard clicks
-      if (e.detail === 0 || !taps.isSecond(e.timeStamp)) return;
+      if (e.detail === 0 || isSwitchClick(e) || !taps.isSecond(e.timeStamp)) return;
       e.preventDefault();
       e.stopPropagation();
     };

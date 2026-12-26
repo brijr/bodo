@@ -1,6 +1,7 @@
 import { House, Search, Settings, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "../haptics";
+import { Tap } from "./Tap";
 
 export type Tab = "home" | "search" | "settings";
 
@@ -38,7 +39,7 @@ export function TabBar({ current, waiting, onSelect }: TabBarProps) {
                 onSelect(id);
               }}
               className={cn(
-                "flex items-center justify-center outline-none transition-[scale,color] duration-(--duration-state) ease-(--easing-state) active:scale-90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
+                "relative flex items-center justify-center outline-none transition-[scale,color] duration-(--duration-state) ease-(--easing-state) active:scale-90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
                 active ? "text-foreground" : "text-foreground/35"
               )}
             >
@@ -57,6 +58,7 @@ export function TabBar({ current, waiting, onSelect }: TabBarProps) {
                 {label}
                 {marked && `, ${waiting} waiting on you`}
               </span>
+              <Tap />
             </button>
           );
         })}

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { ToastRegion, createToaster } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { haptic } from "../haptics";
+import { Tap } from "./Tap";
 import { ProjectAvatar } from "./Icons";
 import { PostHeader, avatarColumn, postGrid, postText, type RowStatus } from "./Post";
 import { Button } from "./ui/button";
@@ -225,6 +226,7 @@ function BannerCard({
                   }}
                 >
                   <span className="truncate">{c}</span>
+                  <Tap inset="-3px -1px" />
                 </Button>
               ))}
             </div>

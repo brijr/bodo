@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import { cn } from "cn";
 import { DONE, STILL_NEEDED, YOU_DO_IT } from "../../shared/tasks";
 import { haptic } from "../haptics";
+import { Tap } from "./Tap";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
@@ -104,6 +105,7 @@ export function AnswerBox({
                   </span>
                 )}
               </span>
+              <Tap inset="-3px -1px" />
             </Button>
           ))}
         </div>
@@ -122,6 +124,7 @@ export function AnswerBox({
             <Kbd aria-hidden="true" className="-mr-1 pointer-coarse:hidden">
               ↵
             </Kbd>
+            <Tap inset="-3px -1px" />
           </Button>
           <span className="text-[13px] text-muted-foreground">Pick any that apply</span>
         </div>
@@ -156,6 +159,7 @@ export function TaskAnswers({ own, asked, onAnswer, onAsk }: TaskAnswersProps) {
         {key}
       </Kbd>
       <span className="truncate">{label}</span>
+      <Tap inset="-3px -1px" />
     </Button>
   );
   return (
