@@ -1658,10 +1658,10 @@ export class BoardDb {
       )
       .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null);
     // Apple gives a phone a new name now and then, and the old one goes on working for a while
-    if (sub.topic && sub.device) {
+    if (sub.topic) {
       this.db
-        .query(`DELETE FROM push_subscriptions WHERE topic = ?1 AND device = ?2 AND endpoint != ?3`)
-        .run(sub.topic, sub.device, sub.endpoint);
+        .query(`DELETE FROM push_subscriptions WHERE topic = ?1 AND endpoint != ?2 AND (device = ?3 OR p256dh = ?4)`)
+        .run(sub.topic, sub.endpoint, sub.device ?? null, sub.p256dh);
     }
     this.db
       .query(

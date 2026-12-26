@@ -289,6 +289,11 @@ test("a phone gets a new name from Apple and the old one is dropped", async () =
   await b.register();
   await b.register({ endpoint });
   expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toEqual([endpoint]);
+
+  // Also when the tailnet doesn't know the phone, by the key it keeps
+  await b.register({ endpoint: `apple:${"c3".repeat(32)}` }, "100.64.0.9");
+  await b.register({ endpoint: `apple:${"d4".repeat(32)}` }, "100.64.0.9");
+  expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toEqual([`apple:${"d4".repeat(32)}`]);
 });
 
 test("the right one of Apple's servers is found and remembered, and a phone neither knows is dropped", async () => {
