@@ -53,6 +53,20 @@ test("after an hour it is only looked up, also when the page slept through that 
   }
 }, 10_000);
 
+test("an answer that arrived is never called not sent, though every word back got lost", async () => {
+  const soon = setTimeout;
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
+  const key = newSendKey();
+  answers = [null, null, null, { sent: true }];
+  await sendAnswer(to, "Yes", key);
+  expect(asked.map((a) => a.path)).toEqual([...Array(3).fill("/api/posts/p1/replies"), `/api/sent/${key}`]);
+  // It didn't arrive, or there is still nobody to ask
+  for (const last of [{ sent: false }, null]) {
+    answers = [null, null, null, last];
+    await expect(sendAnswer(to, "Yes", newSendKey())).rejects.toThrow("Could not reach Bodo.");
+  }
+});
+
 test("the same words sent again are a new answer, also after one that may or may not have arrived", async () => {
   // Every wait is over at once, so the time to undo is too
   const soon = setTimeout;
@@ -63,11 +77,11 @@ test("the same words sent again are a new answer, also after one that may or may
     asked = [];
     actions.send({ id: "t3stop:t1", label: "Sent", about: "", to, text: "yes", draftKey: "t1" });
     await Bun.sleep(50);
-    return new Set(asked.map((a) => a.body.key));
+    return new Set(asked.flatMap((a) => a.body?.key ?? []));
   };
   // Nothing is heard back from the first one, however often it is tried
   const first = await yes();
-  expect(asked).toHaveLength(3);
+  expect(asked.filter((a) => a.body)).toHaveLength(3);
   expect(first.size).toBe(1);
   answers = [{}];
   const second = await yes();

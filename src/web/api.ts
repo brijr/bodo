@@ -59,18 +59,24 @@ async function untilHeard<T>(key: string, send: () => Promise<T>): Promise<T | u
     try {
       return await send();
     } catch (err) {
-      if (!(err instanceof Unreachable) || pause === 0) throw err;
-      await wait(pause);
+      if (!(err instanceof Unreachable)) throw err;
+      if (pause > 0) await wait(pause);
+      // It may be only the word back that got lost, so ask before saying it wasn't sent
+      else if (!(await isThere(key).catch(() => false))) throw err;
     }
   }
+}
+
+async function isThere(key: string): Promise<boolean> {
+  const res = await call(`/api/sent/${key}`, { cache: "no-store" }, "Could not check whether it was sent");
+  return ((await res.json()) as { sent: boolean }).sent;
 }
 
 /** It may have arrived without word of that getting back, and only Bodo can say. */
 async function untilKnown(key: string): Promise<void> {
   for (;;) {
     try {
-      const res = await call(`/api/sent/${key}`, { cache: "no-store" }, "Could not check whether it was sent");
-      if (((await res.json()) as { sent: boolean }).sent) return;
+      if (await isThere(key)) return;
       break;
     } catch (err) {
       if (!(err instanceof Unreachable)) throw err;
