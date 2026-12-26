@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Post } from "../src/shared/types";
-import { foldIntoDone, groupRepeats, isUndelivered, looksLikeLog } from "../src/web/fold";
+import { foldIntoDone, groupRepeats, deliveryNote, isUndelivered, looksLikeLog } from "../src/web/fold";
 
 let n = 0;
 const post = (state: Post["state"], extra: Partial<Post> = {}): Post => ({
@@ -126,6 +126,29 @@ test("an answer counts as undelivered until it is picked up, resent or a day old
   expect(isUndelivered(said("2026-01-02T11:00:00Z"), now)).toBe(true);
   expect(isUndelivered(said("2026-01-02T11:55:00Z"), now)).toBe(false);
   expect(isUndelivered({ ...said("2026-01-02T11:00:00Z"), pickup: "picked-up" }, now)).toBe(false);
+});
+
+test("an answer Bodo is still sending says so, and is no alarm while it goes as it should", () => {
+  const now = Date.parse("2026-01-02T12:00:00Z");
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const answered = (minutesAgo: number, extra: Partial<Post> = {}) =>
+    ({ pickup: "waiting", nudgedAt: null, resolvedAt: at(-minutesAgo * 60_000), ...extra }) as Post;
+  const says = (p: Post) => (isUndelivered(p, now) ? deliveryNote(p, now) : "not shown");
+
+  // T3 has it, seconds ago or behind a long turn
+  expect(says(answered(0.1, { delivering: true }))).toBe("not shown");
+  expect(says(answered(50, { delivering: true }))).toBe("not shown");
+  // It was refused
+  const refused = (ms: number) => answered(5, { deliveryFailed: true, retryAt: at(ms) });
+  expect(says(refused(12_000))).toBe("Trying again in a moment.");
+  expect(says(refused(3 * 60_000))).toBe("Trying again in 3 min.");
+  expect(says(refused(60 * 60_000))).toBe("Trying again in an hour.");
+  expect(says(refused(-60_000))).toBe("Trying again once it is free.");
+  expect(says(answered(5, { deliveryFailed: true, delivering: true }))).toBe("Sent again. Waiting for it to start on it.");
+  expect(says(answered(26 * 60, { deliveryFailed: true, gaveUp: true }))).toBe("Bodo has stopped trying. Send it again if it still matters.");
+  // Nothing tries for a pane, a webhook, or an answer from before this
+  expect(says(answered(20))).toBeNull();
+  expect(says({ ...refused(60_000), pickup: "picked-up" })).toBe("not shown");
 });
 
 test("a question answered by a standing yes stays a row, so it is seen", () => {

@@ -36,6 +36,8 @@ type DemoPost = Omit<CreatePostInput, "source" | "host" | "images"> & {
   /** Minutes since the human answered. */
   answered?: number;
   pickedUp?: boolean;
+  /** The answer hasn't got there. Minutes until it is sent again, or null once the board has given up. */
+  retryIn?: number | null;
   /** Minutes since the agent it is for took it, or finished it. */
   taken?: number;
   finished?: number;
@@ -176,6 +178,33 @@ const idleThreads: DemoThread[] = [
   { title: "Docs orchestrator", age: 38, projectTitle: "docs", provider: "antigravity", runStatus: "completed", subagentCount: 2 },
 ];
 
+const stuck: DemoPost[] = [
+  {
+    agent: "claude",
+    repo: "api",
+    state: "needs-you",
+    age: 9,
+    threadId: "t0",
+    message: "Drop the old sessions table tonight, or keep it for a week?",
+    choices: ["Tonight", "Keep it a week"],
+    replies: [{ author: "you", message: "Keep it a week", human: true }],
+    answered: 5,
+    retryIn: 3,
+  },
+  {
+    agent: "codex",
+    repo: "mobile",
+    state: "needs-you",
+    age: 1530,
+    threadId: "t1",
+    message: "Submit build 88 for review now, or wait for the new icons?",
+    choices: ["Submit it", "Wait"],
+    replies: [{ author: "you", message: "Wait", human: true }],
+    answered: 1500,
+    retryIn: null,
+  },
+];
+
 const scenarios: Scenario[] = [
   {
     name: "busy",
@@ -264,7 +293,7 @@ const scenarios: Scenario[] = [
     questions: [],
   },
   { name: "empty", about: "first run, no data", posts: [], threads: [], questions: [] },
-  { name: "live", about: "something new every few seconds", posts: history, threads: idleThreads, questions: [], live: true },
+  { name: "live", about: "something new every few seconds, and answers that didn't get there", posts: [...stuck, ...history], threads: idleThreads, questions: [], live: true },
 ];
 
 // ---------------------------------------------------------------- boards
@@ -281,7 +310,7 @@ function startScenario(s: Scenario, port: number): string {
 
   const activeAges = new Map<string, number>();
 
-  for (const { age, replies, answered, pickedUp, taken, finished, shots, ...post } of s.posts.toReversed()) {
+  for (const { age, replies, answered, pickedUp, retryIn, taken, finished, shots, ...post } of s.posts.toReversed()) {
     const images = (shots ?? []).map((make) => {
       const bytes = make();
       return hub.db.saveImage(bytes, sniffImage(bytes)!).id;
@@ -301,6 +330,14 @@ function startScenario(s: Scenario, port: number): string {
       // It is a thread that stopped, or an agent that went elsewhere
       sql.query("DELETE FROM presence WHERE post_id = ?1").run(id);
     } else if (post.state !== "done" && age < 45) activeAges.set(id, age);
+    if (retryIn !== undefined) {
+      sql.query("UPDATE replies SET had_at = NULL WHERE post_id = ?1").run(id);
+      hub.db.saveDelivery({
+        postId: id, host: "studio", threadId: post.threadId!, message: null, byHuman: true, fails: 3, runs: [],
+        nextAt: retryIn === null ? null : Date.now() + retryIn * 60_000,
+        gaveUpAt: retryIn === null ? ago(0) : null,
+      });
+    }
     if (post.to) sql.query("UPDATE posts SET woken_at = ?1 WHERE id = ?2").run(ago(age), id);
     if (taken !== undefined) sql.query("UPDATE posts SET taken_at = ?1, taken_by = to_target WHERE id = ?2").run(ago(taken), id);
     if (finished !== undefined) {

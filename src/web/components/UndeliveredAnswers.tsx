@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import type { Post } from "../../shared/types";
 import { errorText, nudge } from "../api";
-import { lastSaid } from "../fold";
+import { deliveryNote, lastSaid } from "../fold";
 import { copyToClipboard, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { plainText } from "./Markdown";
@@ -45,6 +45,8 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
     <section className={cn("feed-part", listClass)} aria-label="Answers not delivered">
       {posts.map((p, i) => {
         const answer = lastSaid(p)?.message;
+        const note = deliveryNote(p);
+        const trying = Boolean(p.delivering || p.retryAt);
         return (
           <React.Fragment key={p.id}>
           {i > 0 && <RowDivider />}
@@ -55,17 +57,18 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
             <div className="min-w-0">
             <PostHeader
               name={p.repo ?? p.agent}
-              status={{ label: "Not delivered", tone: "warn" }}
+              status={{ label: trying ? "Not picked up yet" : "Not delivered", tone: "warn" }}
               time={timeAgo(p.resolvedAt ?? lastSaid(p)?.createdAt ?? p.createdAt)}
             />
             <p className={cn(postText, "wrap-anywhere")}>
-              {`${p.agent} didn’t get your ${p.state === "todo" && !p.deferred ? "reply" : "answer"}${answer ? `: “${plainText(answer)}”` : ""}`}
+              {`${p.agent} ${trying ? "hasn’t had" : "didn’t get"} your ${p.state === "todo" && !p.deferred ? "reply" : "answer"}${trying ? " yet" : ""}${answer ? `: “${plainText(answer)}”` : ""}`}
             </p>
             <p className={cn(postText, "text-muted-foreground")}>{plainText(p.message)}</p>
+            {note && <p role="status" className="mt-1 text-[13px] text-muted-foreground">{note}</p>}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {p.canNudge ? (
-                <Button variant="outline" size="sm" disabled={sendingId === p.id} onClick={() => void sendAgain(p)}>
-                  Send again
+                <Button variant="outline" size="sm" disabled={sendingId === p.id || p.delivering} onClick={() => void sendAgain(p)}>
+                  {trying ? "Send now" : "Send again"}
                 </Button>
               ) : (
                 answer && (

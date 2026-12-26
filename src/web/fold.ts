@@ -96,14 +96,27 @@ export const lastSaid = (p: Post) => p.replies.findLast((r) => r.source === "hum
 
 /**
  * An answer its agent never got. Long enough for a working agent to check in; after a day,
- * sending it on would only confuse.
+ * sending it on would only confuse. One that T3 has in line isn't late, unless it was refused before.
  */
 export function isUndelivered(p: Post, now = Date.now()): boolean {
   // You can write on a task without finishing it
   const at = p.state === "todo" ? lastSaid(p)?.createdAt : p.resolvedAt;
   if (p.pickup !== "waiting" || p.nudgedAt || !at) return false;
+  if (p.gaveUp) return true;
   const minutes = (now - Date.parse(at)) / 60_000;
-  return (minutes >= 15 || p.deliveryFailed === true) && minutes < 24 * 60;
+  return ((minutes >= 15 && !p.delivering) || p.deliveryFailed === true) && minutes < 24 * 60;
+}
+
+/** What Bodo is doing about an answer that didn't get there, or null when that is up to you. */
+export function deliveryNote(p: Post, now = Date.now()): string | null {
+  if (p.delivering) return "Sent again. Waiting for it to start on it.";
+  if (p.gaveUp) return "Bodo has stopped trying. Send it again if it still matters.";
+  if (!p.retryAt) return null;
+  const minutes = Math.round((Date.parse(p.retryAt) - now) / 60_000);
+  // It is held back while its agent is on something else
+  if (now > Date.parse(p.retryAt) + 10_000) return "Trying again once it is free.";
+  if (minutes < 1) return "Trying again in a moment.";
+  return `Trying again in ${minutes < 60 ? `${minutes} min` : "an hour"}.`;
 }
 
 /** Agents' notes to each other ("GO 400 MERGED (CAREFUL_SOLO…"): status codes and hashes, not a sentence. */
