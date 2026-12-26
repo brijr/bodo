@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 import { containsPattern } from "../src/server/db";
-import type { BoardState, CreatePostInput, Post } from "../src/shared/types";
+import type { BoardState, CreatePostInput, Post, T3Thread } from "../src/shared/types";
 import { narrows, withOlder } from "../src/web/search";
 
 interface Results {
@@ -9,8 +9,9 @@ interface Results {
   next: string | null;
 }
 
-function start() {
+function start(opts: { deliveryGraceMs?: number } = {}) {
   const running = startBoardServer({
+    ...opts,
     port: 0,
     hostname: "127.0.0.1",
     dbPath: ":memory:",
@@ -255,6 +256,73 @@ test("a restricted board can't find a post it may not see: not by its words, its
     });
     expect(res.status).toBe(201);
     expect(messages(await look({ q: "written" }))).toEqual(["Written here"]);
+  } finally {
+    b.stop();
+  }
+});
+
+const thread = (id: string, host: string): T3Thread => ({
+  id, host, t3Url: null, projectId: "p", projectTitle: "shop", title: id, provider: "codex",
+  branch: null, worktreePath: null, isSubagent: false, parentThreadId: null, runStatus: "idle", latestMessage: null,
+  updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [],
+});
+
+test("a result says whether your answer got there, as the feed and your tasks do", async () => {
+  const b = start({ deliveryGraceMs: 10 });
+  try {
+    b.hub.syncT3Node({ host: "studio", t3Url: null, relayUrl: null, projects: [], workflowQuestions: [], threads: [thread("t1", "studio")] });
+    b.hub.runT3Action = async () => ({ ok: false, error: "asleep" });
+    const ask = (message: string, extra: Partial<CreatePostInput> = {}) =>
+      b.post({ state: "needs-you", threadId: "t1", choices: ["Small", "Large"], recommended: "Large", message, ...extra });
+    const answered = ask("Which plan, long ago?");
+    const saved = ask("Which plan, saved for later?");
+    b.hub.deferToTodo(saved.id);
+    for (const { id } of [answered, saved]) {
+      b.hub.createReply({ postId: id, author: "you", message: "Large", source: "human", resolve: id === answered.id }, true);
+    }
+    await Bun.sleep(60);
+
+    const failed = { pickup: "waiting", canNudge: true, deliveryFailed: true };
+    const found = (await b.search({ q: "which plan" })).posts;
+    expect(found.map((p) => p.id)).toEqual([saved.id, answered.id]);
+    expect(found[0]).toMatchObject({ ...failed, deferred: true, choices: ["Small", "Large"], recommended: "Large", resolvedAt: null });
+    expect(found[1]).toMatchObject(failed);
+    const state = b.hub.getState();
+    expect(found).toEqual(JSON.parse(JSON.stringify(state.stream)));
+    expect(state.todos[0]).toMatchObject({ ...found[0]! });
+
+    // The same once the board no longer loads them
+    for (let i = 0; i < 70; i++) b.post({ message: `Nightly run ${i} went through` });
+    expect(b.hub.getState().stream.some((p) => p.id === answered.id)).toBe(false);
+    expect((await b.search({ q: "which plan" })).posts).toEqual(found);
+  } finally {
+    b.stop();
+  }
+});
+
+test("a restricted board's results say no more than its own feed", async () => {
+  const b = start({ deliveryGraceMs: 10 });
+  try {
+    // The thread runs on a machine that board doesn't know
+    b.hub.syncT3Node({ host: "studio", t3Url: null, relayUrl: null, projects: [], workflowQuestions: [], threads: [thread("t1", "studio")] });
+    b.hub.runT3Action = async () => ({ ok: false, error: "asleep" });
+    const own = b.post({ host: "laptop", state: "needs-you", threadId: "t1", message: "Which plan?" });
+    const outside = b.post({ host: "studio", state: "needs-you", threadId: "t1", message: "Which plan, on another machine?" });
+    b.hub.deferToTodo(outside.id);
+    for (const { id } of [own, outside]) b.hub.createReply({ postId: id, author: "you", message: "Large", source: "human", resolve: true }, true);
+    await Bun.sleep(60);
+
+    const res = await fetch(`${b.work}/api/search?q=plan`);
+    const body = (await res.json()) as Results;
+    expect(Object.keys(body).sort()).toEqual(["next", "posts"]);
+    expect(body.posts).toEqual(((await (await fetch(`${b.work}/api/state`)).json()) as BoardState).stream);
+    expect(body.posts.map((p) => p.id)).toEqual([own.id]);
+    expect(body.posts[0]!.provider).toBeUndefined();
+    expect(body.posts[0]!.canNudge).toBe(false);
+
+    // Its human has both, and can send them on
+    const all = (await b.search({ q: "plan" })).posts;
+    expect(all.map((p) => [p.id, p.provider])).toEqual([[outside.id, "codex"], [own.id, "codex"]]);
   } finally {
     b.stop();
   }

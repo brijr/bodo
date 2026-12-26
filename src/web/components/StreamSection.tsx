@@ -125,7 +125,8 @@ export function StreamSection({
   ];
   const activeFilter = filterOptions.some((o) => o.id === filter) ? filter : "all";
   // A search looks through everything
-  const full = asked || Boolean(searchQuery?.trim());
+  const searching = Boolean(searchQuery?.trim());
+  const full = asked || searching;
   // A row with repeats folded into it is as new as the newest of them
   const inRow = (p: Post) => [p, ...(earlierBy.get(p.id) ?? [])];
   const isNewRow = (p: Post) => inRow(p).some(news.isNew);
@@ -143,12 +144,15 @@ export function StreamSection({
             ? noteRows
             : grouped.rows;
 
+  // A search folds together posts that have rows of their own on Home, so there only the one you can read counts
+  const readable = (p: Post) => (searching ? [p] : inRow(p));
+
   const shown = rows.slice(0, full ? visible : allFor === news.look ? undefined : RECENT);
   const list = useRef<HTMLElement>(null);
   useLooking(
     list,
-    new Map(shown.filter((p) => inRow(p).some(news.isUnseen)).map((p) => [`p:${p.id}`, p])),
-    (seen) => seen.forEach(markRow)
+    new Map(shown.filter((p) => readable(p).some(news.isUnseen)).map((p) => [`p:${p.id}`, p])),
+    (seen) => (searching ? news.markSeen(seen) : seen.forEach(markRow))
   );
 
   const days: Array<{ label: string; posts: Post[] }> = [];

@@ -9,7 +9,7 @@ import { usePostSearch, withOlder } from "./search";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { answerItem } from "./api";
 import { aboutWhat, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
-import type { BoardState, NeedsYouItem, Post, T3Project } from "../shared/types";
+import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
 import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
@@ -121,7 +121,7 @@ export function App() {
   useEffect(() => setAlertsHint(""), [page]);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
-  const foundRef = useRef<((repliedTo: string) => void) | null>(null);
+  const foundRef = useRef<((changed: string) => void) | null>(null);
   const updatePromptedRef = useRef(false);
   const [pendingCompose, setPendingCompose] = useState<ComposerMode | null>(() => {
     const raw = new URLSearchParams(location.search).get("compose");
@@ -253,6 +253,7 @@ export function App() {
 
       // The state leaves out older posts, so one that a search found has to be told
       next.addEventListener("reply", (ev) => foundRef.current?.(JSON.parse((ev as MessageEvent).data).postId));
+      next.addEventListener("resolved", (ev) => foundRef.current?.(JSON.parse((ev as MessageEvent).data).id));
 
       next.addEventListener("needs_you", (ev) => {
         try {
@@ -535,10 +536,9 @@ export function App() {
 
   const activeRepo = repoFilter === ALL_REPOS ? null : repoFilter;
 
-  // Activity filters what the board has
-  const found = usePostSearch(page ? "" : searchQuery, activeRepo);
-  foundRef.current = (repliedTo) => {
-    if (found.posts.some((p) => p.id === repliedTo)) void found.refresh();
+  const found = usePostSearch(searchQuery, activeRepo);
+  foundRef.current = (changed) => {
+    if (found.posts.some((p) => p.id === changed)) void found.refresh();
   };
 
   const projectIcons = useMemo(() => {
@@ -569,6 +569,21 @@ export function App() {
       const hay = fields.filter(Boolean).join(" ").toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     };
+    // The same fields the server looks in, or what it finds could be dropped here
+    const said = (replies: Reply[]) => replies.map((r) => `${r.author} ${r.message}`);
+    const matchPost = (p: Post) =>
+      matchText(
+        p.message,
+        p.details,
+        p.repo,
+        p.agent,
+        p.topic,
+        p.branch,
+        p.actionUrl,
+        p.rexBlock,
+        p.rexSession,
+        ...said(p.replies)
+      );
 
     const inRepo = (i: NeedsYouItem) =>
       (i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo);
@@ -577,7 +592,9 @@ export function App() {
       (i) =>
         inRepo(i) &&
         matchText(i.title, i.message, i.actor, i.repo, i.host,
-          ...(i.kind === "post" ? [i.details, i.rexBlock, i.rexSession] : []))
+          ...(i.kind === "post"
+            ? [i.details, i.branch, i.actionUrl, i.rexBlock, i.rexSession, ...said(i.replies)]
+            : []))
     );
 
     // Anything in Needs You is shown only there, including while its answer can still be undone.
@@ -592,7 +609,7 @@ export function App() {
       (p) =>
         matchRepo(p.repo) &&
         !hidden.has(`todo:${p.id}`) &&
-        matchText(p.message, p.details, p.repo, p.agent, p.topic, p.actionUrl, p.rexBlock, p.rexSession)
+        matchPost(p)
     );
     const openTodoIds = new Set((state.todos ?? []).map((p) => p.id));
 
@@ -624,18 +641,9 @@ export function App() {
         matchRepo(p.repo) &&
         !needsYouPostIds.has(p.id) &&
         !openTodoIds.has(p.id) &&
-        matchText(
-          p.message,
-          p.details,
-          p.repo,
-          p.agent,
-          p.topic,
-          p.branch,
-          p.actionUrl,
-          p.rexBlock,
-          p.rexSession,
-          ...p.replies.map((r) => `${r.author} ${r.message}`)
-        )
+        // What a search found may not know yet that you just answered it
+        !(p.resolvedAt === null && (hidden.has(`post:${p.id}`) || hidden.has(`todo:${p.id}`))) &&
+        matchPost(p)
     );
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
