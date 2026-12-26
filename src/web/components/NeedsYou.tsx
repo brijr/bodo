@@ -10,7 +10,7 @@ import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, r
 import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
-import { useDrafts, useShiftGuard, useSingleTaps, type Acting, type Defer, type Send } from "../hooks";
+import { useDrafts, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
 import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
 import {
   aboutWhat,
@@ -61,6 +61,8 @@ interface NeedsYouProps {
   multiHost: boolean;
   defer: Defer;
   send: Send;
+  /** Call when a tap puts another card where it landed. */
+  singleTaps: () => void;
   /** What is on its way to Bodo, or can still be undone. */
   acting: ReadonlyMap<string, Acting>;
   ref?: React.Ref<CardsHandle>;
@@ -92,7 +94,7 @@ async function copy(text: string, done: string) {
 const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
 
 /** Everything that waits on you, each on a card you answer it from: in a stack, or spread out in a list. */
-export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defer, send, acting, ref }: NeedsYouProps) {
+export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defer, send, singleTaps, acting, ref }: NeedsYouProps) {
   const cards: Card[] = [...items, ...tasks];
   const ids = cards.map((i) => i.id);
   const [spread, setSpread] = useState(() => readStored(SPREAD_KEY) === "spread");
@@ -112,7 +114,6 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   const change = (next: (s: Stack) => Stack) => setStacks((s) => ({ ...s, [scope]: next(s[scope] ?? stack) }));
   const root = useRef<HTMLElement>(null);
   const followStack = useFollowStack();
-  const singleTaps = useSingleTaps();
 
   const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
   /** What a T3 item said when you wrote back. It stays on the board until T3 has caught up. */
@@ -135,7 +136,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
     },
     undone(id, byKey) {
       guard.expect();
-      followStack();
+      followStack(byKey);
       move.current = byKey ? "still" : "show";
       // Unless you are somewhere down in the feed
       const at = document.activeElement?.closest("[data-nav-item]");
@@ -155,15 +156,13 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
 
   if (cards.length === 0) return null;
 
-  /** Call as a card goes because of you, before it does. */
-  function leaving(by?: React.MouseEvent) {
+  /** Call as a card goes because of you, before it does. Nothing moves for a key. */
+  function leaving(byKey: boolean) {
     guard.expect();
-    followStack();
-    const byKey = by?.detail === 0;
+    followStack(byKey);
     landing.current = byKey ? "key" : "tap";
-    // Nothing moves for a key
     if (byKey) move.current = "still";
-    else singleTaps(by?.timeStamp);
+    else singleTaps();
   }
 
   /** Looks at the next card or the one before, and answers nothing. */
@@ -176,10 +175,12 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
     animateLayout(go);
   }
 
-  function setListed(next: boolean) {
+  function setListed(next: boolean, byKey = false) {
     guard.expect();
+    singleTaps();
     writeStored(SPREAD_KEY, next ? "spread" : "");
-    animateLayout(() => setSpread(next));
+    if (byKey) flushSync(() => setSpread(next));
+    else animateLayout(() => setSpread(next));
     // Where the way back is. The edge you may have tapped is gone
     root.current?.querySelector<HTMLElement>("[data-spread]")?.focus({ preventScroll: true });
   }
@@ -199,13 +200,13 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   /** One-tap actions: gone at once, sent after the undo window. */
   function act(e: React.MouseEvent, item: Card, label: string, run: (key: string) => Promise<void>) {
     if (!meant(e)) return;
-    leaving(e);
+    leaving(e.detail === 0);
     defer(item.id, label, run, about(item));
   }
 
   function answer(e: React.MouseEvent, item: Card, text: string) {
     if (!meant(e)) return;
-    leaving(e);
+    leaving(e.detail === 0);
     send({ id: item.id, label: answeredLabel(text), about: about(item), to: target(item), text });
   }
 
@@ -229,15 +230,16 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
 
   /** Moves a question down to what can wait. */
   function later(item: Extract<Card, { kind: "post" }>) {
-    leaving();
+    leaving(false);
     change((s) => (s.top === item.id ? putDown(s, ids) : s));
     defer(`later:${item.id}`, "Saved for later", () => deferToTodo(item.postId), about(item));
   }
 
-  function sendDraft(item: Card) {
+  function sendDraft(item: Card, enter: boolean) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
-    leaving();
+    // The keys on a touch screen are tapped
+    leaving(enter && !matchMedia("(pointer: coarse)").matches);
     send({
       id: item.id,
       label: answeredLabel(text),
@@ -370,7 +372,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
             className="max-w-md pl-4"
             value={drafts[item.id] || ""}
             onChange={(v) => setDraft(item.id, v)}
-            onSend={() => sendDraft(item)}
+            onSend={(enter) => sendDraft(item, enter)}
             notice={sentTo[item.id] === item.message ? "Sent. Waiting for T3 to sync…" : undefined}
           />
         )}
@@ -681,7 +683,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
           </p>
           {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
           {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
-          <button type="button" data-spread="" onClick={() => setListed(!listed)} className={cn(quietAction, "ml-auto self-center")}>
+          <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
             {listed ? "Stack" : "Show all"}
           </button>
         </div>

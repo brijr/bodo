@@ -12,6 +12,7 @@ import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, sendAnswer, Unreachable, type AnswerTarget } from "./api";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, putBack, type Outgoing } from "./drafts";
 import { haptic } from "./haptics";
+import { createKeyGuard, createTapGuard } from "./strays";
 import { copyToClipboard, oldestFirst } from "./utils";
 
 /**
@@ -318,27 +319,20 @@ export function useShiftGuard(signature: string[], windowMs = 400) {
   );
 }
 
-/** The second tap of a double tap comes within this. Nobody has read the next card by then. */
-const DOUBLE_TAP_MS = 350;
-
-/**
- * Drops the second tap of a double tap, which lands on whatever has come up where the first one
- * sent something off. Call the result with the time of a tap that does.
- */
-export function useSingleTaps() {
-  const last = useRef(-Infinity);
+/** Drops the second tap of a double tap. Call the result when a tap puts something else where it landed. */
+export function useSingleTaps(): () => void {
+  const [taps] = useState(createTapGuard);
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
-      if (e.detail === 0 || e.timeStamp - last.current > DOUBLE_TAP_MS) return;
+      // detail is 0 for keyboard clicks
+      if (e.detail === 0 || !taps.isSecond(e.timeStamp)) return;
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener("click", onClick, true);
     return () => window.removeEventListener("click", onClick, true);
-  }, []);
-  return useCallback((at = performance.now()) => {
-    last.current = at;
-  }, []);
+  }, [taps]);
+  return taps.acted;
 }
 
 interface HotkeyOptions {
@@ -359,9 +353,7 @@ const NAV_ITEM = "[data-nav-item]";
 export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }: HotkeyOptions) {
   const opts = useRef({ enabled, onCompose, onSearch, onUndo, onHelp });
   opts.current = { enabled, onCompose, onSearch, onUndo, onHelp };
-  const lastAnswerAt = useRef(-Infinity);
-  /** The last key that went into a text box, to notice when the box goes while you type. */
-  const typed = useRef<{ box: HTMLElement; at: number } | null>(null);
+  const [guard] = useState(() => createKeyGuard());
 
   useEffect(() => {
     const visibleItems = () =>
@@ -376,8 +368,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
 
     /** Runs an action that may remove the item, then lands on the one after it. */
     const actAndAdvance = (item: HTMLElement, control: HTMLElement) => {
-      if (performance.now() - lastAnswerAt.current < 300) return;
-      lastAnswerAt.current = performance.now();
+      if (guard.bounces()) return;
       const items = visibleItems();
       const i = items.indexOf(item);
       const next = items[i + 1] ?? items[i - 1];
@@ -393,7 +384,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
       const target = e.target as HTMLElement | null;
       const typing =
         target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
-      if (typing) typed.current = e.key === "Enter" || e.key === "Escape" ? null : { box: target!, at: performance.now() };
+      if (typing) guard.typed(target!, e.key);
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -408,11 +399,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
         return;
       }
 
-      // Its question was answered somewhere else, and what you type on is not for the board
-      if (typed.current && !typed.current.box.isConnected && performance.now() - typed.current.at < 1500) {
-        typed.current.at = performance.now();
-        return;
-      }
+      if (guard.isStray()) return;
 
       const item = currentItem();
 
@@ -493,8 +480,12 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
     };
 
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("pointerdown", guard.tapped, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", guard.tapped, true);
+    };
+  }, [guard]);
 }
 
 const PHONE = "(max-width: 639px)";

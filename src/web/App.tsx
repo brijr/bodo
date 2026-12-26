@@ -48,6 +48,7 @@ import {
   useKeyboardInset,
   useOldestFirst,
   usePullToRefresh,
+  useSingleTaps,
   useStableOrder,
   useUndoableActions,
 } from "./hooks";
@@ -347,9 +348,14 @@ export function App() {
   }, [pendingItem]);
 
   const cardsRef = useRef<CardsHandle>(null);
+  const singleTaps = useSingleTaps();
   const { acting: hidden, defer, send, undo } = useUndoableActions(
     () => void fetchState(),
-    (id, byKey) => cardsRef.current?.undone(id.replace(/^later:/, ""), byKey)
+    (id, byKey) => {
+      // The toast goes at once, with a card's answers maybe right under it
+      singleTaps();
+      cardsRef.current?.undone(id.replace(/^later:/, ""), byKey);
+    }
   );
 
   const openComposer = useCallback((mode?: ComposerMode) => {
@@ -797,6 +803,7 @@ export function App() {
     const item = openNeedsYou.find((i) => `n:${i.id}` === id);
     if (!item) return;
     const about = aboutWhat(item.repo, plainText(item.message));
+    singleTaps();
     send({ id: item.id, label: answeredLabel(choice), about, to: answerTarget(item), text: choice });
   };
 
@@ -1240,6 +1247,7 @@ export function App() {
               multiHost={multiHost}
               defer={defer}
               send={send}
+              singleTaps={singleTaps}
               acting={hidden}
             />
             <UndeliveredAnswers
@@ -1308,6 +1316,7 @@ export function App() {
           onOpen={(id) => {
             // The others would cover what you came to see, and the board lists them
             setBannerIds([]);
+            singleTaps();
             openBanner(id);
           }}
           onAnswer={answerBanner}
