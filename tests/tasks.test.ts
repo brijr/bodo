@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
-import { lastWord, STILL_NEEDED } from "../src/shared/tasks";
+import { DONE, lastWord, STILL_NEEDED, YOU_DO_IT } from "../src/shared/tasks";
 import type { Post, T3ActionRequest } from "../src/shared/types";
 import { isUndelivered } from "../src/web/fold";
 
@@ -130,21 +130,26 @@ test("a reply on a task that couldn't be delivered can be sent again", async () 
   expect(b.hub.getState().todos[0]!.deliveryFailed).toBeUndefined();
 });
 
-test("a hook that only hears about finished tasks gets the reply that finished one", async () => {
+test("a hook that only hears about finished tasks is told when you did one, and not when you hand it back", async () => {
   const b = start();
   const got: any[] = [];
   const receiver = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => (got.push(await req.json()), new Response("ok")) });
   stops.push(() => void receiver.stop(true));
   await b.send("/api/hooks", { agent: "worker", url: `http://127.0.0.1:${receiver.port}/`, events: ["todo_done"] });
-  const id = b.make({ agent: "worker", threadId: null });
-  await b.reply(id, "Which one?");
+  const task = () => b.make({ agent: "worker", threadId: null });
+  await b.reply(task(), "Which one?");
+  // Both close the task, but nobody has done it
+  for (const text of [YOU_DO_IT, "Not needed any more"]) await b.reply(task(), text, { resolve: true });
   await Bun.sleep(GRACE * 3);
   expect(got).toHaveLength(0);
-  await b.reply(id, "Never mind, done", { resolve: true });
+  await b.reply(task(), DONE, { resolve: true });
   await Bun.sleep(GRACE * 3);
-  expect(got).toHaveLength(1);
-  expect(got[0].event).toBe("todo_done");
-  expect(got[0].text).toContain("Never mind, done");
+  expect(got.map((g) => g.event)).toEqual(["todo_done"]);
+  // One that hears every reply gets "You do it" as that
+  await b.send("/api/hooks", { agent: "worker", url: `http://127.0.0.1:${receiver.port}/`, events: ["todo_done", "reply"] });
+  await b.reply(task(), YOU_DO_IT, { resolve: true });
+  await Bun.sleep(GRACE * 3);
+  expect(got.map((g) => g.event)).toEqual(["todo_done", "reply"]);
 });
 
 test("the same answer sent twice is kept once", async () => {

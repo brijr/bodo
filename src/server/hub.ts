@@ -1192,10 +1192,7 @@ export class BoardHub {
     // An agent-wide hook can belong to another pane.
     if (post.rexBlock) return null;
     const hook = this.db.getAgentHook(post.agent);
-    // One that only wants to hear about finished tasks still gets the reply that finished one
-    const event = (done ? (["todo_done", "reply"] as const) : (["reply", "todo_done"] as const)).find(
-      (e) => hook?.events.includes(e) && (e === "reply" || (post.state === "todo" && post.resolvedAt))
-    );
+    const event = (["todo_done", "reply"] as const).find((e) => hook?.events.includes(e) && (e === "reply" || done));
     if (hook && event) return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent, event };
     return null;
   }
