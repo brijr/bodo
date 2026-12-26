@@ -72,6 +72,37 @@ export function SettingSwitch({ title, hint, checked, onChange, children }: Sett
   );
 }
 
+interface SettingChoiceProps<T extends string> extends Pick<SettingRowProps, "title" | "hint"> {
+  options: { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+}
+
+/** A setting with a few ways to go, too long to sit beside its title. */
+export function SettingChoice<T extends string>({ title, hint, options, value, onChange }: SettingChoiceProps<T>) {
+  const name = useId();
+  return (
+    <SettingRow title={title} hint={<span role="status">{hint}</span>}>
+      <div role="radiogroup" aria-label={title} className="mt-2.5 flex rounded-[10px] bg-muted p-0.5 select-none sm:w-fit">
+        {options.map(({ id, label }) => (
+          <label
+            key={id}
+            className={cn(
+              "relative flex min-h-8 flex-1 cursor-pointer items-center justify-center rounded-lg px-3 text-center text-[13px] font-medium whitespace-nowrap transition-colors duration-(--duration-state) has-focus-visible:ring-3 has-focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5",
+              value === id
+                ? "bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.1)] dark:bg-foreground/15"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <input type="radio" name={name} className="sr-only" checked={value === id} onChange={() => onChange(id)} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </SettingRow>
+  );
+}
+
 /** A setting you seldom need, folded away. */
 export function SettingFold({ title, hint, children }: Pick<SettingRowProps, "title" | "hint" | "children">) {
   const [open, setOpen] = useState(false);

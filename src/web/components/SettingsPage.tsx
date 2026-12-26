@@ -2,14 +2,14 @@ import React, { useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
-import type { BoardState, T3NodeSummary } from "../../shared/types";
-import { errorText, setAgentsWake } from "../api";
+import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
+import { changeSettings, errorText } from "../api";
 import { haptic } from "../haptics";
 import { readTheme, setTheme, type Theme } from "../theme";
 import { ago } from "../utils";
 import { AlwaysYes } from "./AlwaysYes";
 import { PageTitle } from "./PageTitle";
-import { SettingFold, SettingGroup, SettingRow, SettingSwitch } from "./SettingRow";
+import { SettingChoice, SettingFold, SettingGroup, SettingRow, SettingSwitch } from "./SettingRow";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { Kbd } from "./ui/kbd";
@@ -117,20 +117,20 @@ export function SettingsPage({
   const machines = state.nodes.toSorted((a, b) => Number(b.online) - Number(a.online) || a.host.localeCompare(b.host));
 
   // Moves at once, and back if Bodo didn't take it
-  const [wakePick, setWakePick] = useState<boolean | null>(null);
-  async function changeWake(on: boolean) {
+  const [picked, setPicked] = useState<Partial<BoardSettings>>({});
+  async function change(pick: Partial<BoardSettings>) {
     haptic("light");
-    setWakePick(on);
+    setPicked(pick);
     try {
-      await setAgentsWake(on);
+      await changeSettings(pick);
       await onRefresh();
     } catch (err) {
       toast.error("That didn't change", { description: errorText(err) });
     } finally {
-      setWakePick(null);
+      setPicked({});
     }
   }
-  const agentsWake = wakePick ?? state.settings?.agentsWake;
+  const { agentsWake, whenBusy }: Partial<BoardSettings> = { ...state.settings, ...picked };
 
   return (
     <div className="bodo-view-in pb-4">
@@ -191,7 +191,23 @@ export function SettingsPage({
                 : "Work handed over waits until that agent next reads the board. What you send still wakes it."
             }
             checked={agentsWake}
-            onChange={(on) => void changeWake(on)}
+            onChange={(on) => void change({ agentsWake: on })}
+          />
+        )}
+        {whenBusy && (
+          <SettingChoice
+            title="When an agent is busy"
+            hint={
+              whenBusy === "now"
+                ? "It reads what you write while it works, where its T3 can do that."
+                : "What you write is the next thing it does."
+            }
+            options={[
+              { id: "wait", label: "Wait until it finishes" },
+              { id: "now", label: "Tell it right away" },
+            ]}
+            value={whenBusy}
+            onChange={(id) => void change({ whenBusy: id })}
           />
         )}
         <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={() => void onRefresh()} />

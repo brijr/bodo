@@ -1,5 +1,5 @@
 import type { AlwaysKind } from "../shared/always";
-import type { AgentHookSummary, HookEvent, NeedsYouItem, Post, SeenCard, SeenPost, T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, BoardSettings, HookEvent, NeedsYouItem, Post, SeenCard, SeenPost, T3ActionRequest } from "../shared/types";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
@@ -98,8 +98,8 @@ export async function setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean):
   await post("/api/always-yes", { repo, kind, on }, "Could not change that");
 }
 
-export async function setAgentsWake(on: boolean): Promise<void> {
-  await post("/api/settings", { agentsWake: on }, "Could not change that");
+export async function changeSettings(settings: Partial<BoardSettings>): Promise<void> {
+  await post("/api/settings", settings, "Could not change that");
 }
 
 export async function dismissItem(id: string): Promise<void> {
