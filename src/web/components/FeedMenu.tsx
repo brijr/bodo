@@ -58,10 +58,16 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
           <span className="truncate">{label || (repos.length > 1 ? "All projects" : "All posts")}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 opacity-50" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuContent align="end" className="min-w-56 open:flex open:flex-col">
           {repos.length > 1 && (
             <>
-              <DropdownMenuRadioGroup value={repo ?? ALL} onValueChange={(v) => onRepo(v || null)} aria-label="Project">
+              {/* Scrolls by itself, so the kinds stay in sight under a long list */}
+              <DropdownMenuRadioGroup
+                value={repo ?? ALL}
+                onValueChange={(v) => onRepo(v || null)}
+                aria-label="Project"
+                className="min-h-28 overflow-y-auto overscroll-contain"
+              >
                 <DropdownMenuRadioItem closeOnSelect value={ALL}>
                   All projects
                 </DropdownMenuRadioItem>
@@ -89,10 +95,15 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
                   );
                 })}
               </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
+              <DropdownMenuSeparator className="shrink-0" />
             </>
           )}
-          <DropdownMenuRadioGroup value={kind ?? ALL} onValueChange={(v) => onKind((v || null) as PostKind | null)} aria-label="Posts">
+          <DropdownMenuRadioGroup
+            value={kind ?? ALL}
+            onValueChange={(v) => onKind((v || null) as PostKind | null)}
+            aria-label="Posts"
+            className="shrink-0"
+          >
             <DropdownMenuRadioItem closeOnSelect value={ALL}>
               All posts
             </DropdownMenuRadioItem>

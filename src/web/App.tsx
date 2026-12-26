@@ -989,7 +989,12 @@ export function App() {
                 repo={activeRepo}
                 onRepo={(repo) => look(() => setRepo(repo))}
                 kind={kind}
-                onKind={(kind) => look(() => setKind(kind))}
+                onKind={(kind) =>
+                  look(() => {
+                    setKind(kind);
+                    setShowRunning(false);
+                  })
+                }
                 onEverything={() => look(showEverything)}
               />
             )}
@@ -1197,7 +1202,10 @@ export function App() {
                     {", "}
                     <button
                       type="button"
-                      onClick={() => jumpToSection("failed")}
+                      onClick={() => {
+                        flushSync(() => setKind(null));
+                        jumpToSection("failed");
+                      }}
                       className={cn(jumpClass, "text-destructive hover:text-destructive")}
                     >
                       {formatCount(filtered.failed)} failed
@@ -1221,14 +1229,16 @@ export function App() {
               onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
               onRefresh={() => void fetchState()}
             />
-            <NowSection
-              t3Threads={filtered.t3Threads}
-              agents={filtered.agents}
-              multiHost={multiHost}
-              repoFilter={activeRepo}
-              open={showRunning || hasSearch}
-              onRefresh={() => void fetchState()}
-            />
+            {(!kind || showRunning) && (
+              <NowSection
+                t3Threads={filtered.t3Threads}
+                agents={filtered.agents}
+                multiHost={multiHost}
+                repoFilter={activeRepo}
+                open={showRunning || hasSearch}
+                onRefresh={() => void fetchState()}
+              />
+            )}
             <StreamSection
               posts={filtered.stream.filter((p) => !undeliveredIds.has(p.id))}
               kind={kind}
