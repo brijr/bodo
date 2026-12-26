@@ -5,7 +5,8 @@ import { RexTarget } from "./RexTarget";
 import { ALWAYS_AUTHOR } from "../../shared/always";
 import { kindOf, type PostKind } from "../../shared/kinds";
 import type { Post } from "../../shared/types";
-import { errorText, replyToPost } from "../api";
+import { errorText, newSendKey, replyToPost } from "../api";
+import { withReply } from "../feed";
 import { foldIntoDone, groupRepeats, isAutoAnswered, lastSaid } from "../fold";
 import { useDrafts, useIsPhone } from "../hooks";
 import { handoffLabel, linkLabel, timeAgo } from "../utils";
@@ -48,7 +49,7 @@ function postState(p: Post): RowStatus {
 }
 
 /** The feed: everything that happened, newest first. */
-export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSectionProps) {
+export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const phone = useIsPhone();
   const lastOpen = useRef<Post | null>(null);
@@ -56,7 +57,13 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
   const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [sent, setSent] = useState(0);
+  const written = useRef<Record<string, string[]>>({});
+  const [given, setGiven] = useState<Record<string, Post>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // The feed takes a moment to have what you just wrote
+  const latest = (p: Post) => withReply(p, given[p.id]);
+  const posts = feed.map(latest);
 
   // A row you opened or are writing in doesn't disappear under you
   const held = (p: Post) => p.id === openId || Boolean(drafts[p.id]?.trim());
@@ -71,8 +78,12 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
     setBusyId(postId);
     setErrors((e) => ({ ...e, [postId]: "" }));
     try {
+      const key = newSendKey();
+      const earlier = written.current[postId] ?? [];
       // Whatever you add to a question is an answer its agent should get
-      await replyToPost(p, text, state === "needs-you" || state === "blocked");
+      const back = await replyToPost(p, text, state === "needs-you" || state === "blocked", key, earlier);
+      written.current[postId] = [...earlier, key];
+      if (back) setGiven((g) => ({ ...g, [postId]: back }));
       setDraft(postId, "");
       setSent((n) => n + 1);
       onRefresh();
@@ -211,7 +222,7 @@ export function StreamSection({ posts, kind, repoFilter, onRefresh }: StreamSect
   // What was opened, even if the board has since moved it out of the list
   const openPost = posts.find((p) => p.id === openId);
   if (openPost) lastOpen.current = openPost;
-  const page = phone && lastOpen.current ? renderPost(lastOpen.current, true) : null;
+  const page = phone && lastOpen.current ? renderPost(latest(lastOpen.current), true) : null;
 
   const postPage = page && (
     <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()} sent={sent}>

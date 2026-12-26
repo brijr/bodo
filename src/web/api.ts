@@ -48,13 +48,16 @@ const madeAt = (key: string) => parseInt(key.slice(0, 9), 36);
 /**
  * Sends again when the connection drops, as it does when a phone locks. That goes on for an hour,
  * also if the page slept through most of it. Later than that it only asks whether it arrived.
+ * Gives back what Bodo said, unless all it knows is that it arrived.
  */
-async function untilHeard(key: string, send: () => Promise<unknown>): Promise<void> {
+async function untilHeard<T>(key: string, send: () => Promise<T>): Promise<T | undefined> {
   for (const pause of [1000, 3000, 0]) {
-    if (isStale(madeAt(key), Date.now())) return untilKnown(key);
-    try {
-      await send();
+    if (isStale(madeAt(key), Date.now())) {
+      await untilKnown(key);
       return;
+    }
+    try {
+      return await send();
     } catch (err) {
       if (!(err instanceof Unreachable) || pause === 0) throw err;
       await wait(pause);
@@ -113,12 +116,19 @@ export async function t3Action(
   return json.output;
 }
 
+interface PostTarget {
+  kind: "post";
+  postId: string;
+  resolve: boolean;
+  seen: SeenPost;
+}
+
 /**
  * Where an answer goes, and what you had in front of you when you gave it. Kept with one that is on
  * its way, so it can go out after a reload.
  */
 export type AnswerTarget =
-  | { kind: "post"; postId: string; resolve: boolean; seen: SeenPost }
+  | PostTarget
   | { kind: "t3-question"; host: string; runId: string; waitName: string; seen: SeenCard | undefined }
   | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined };
 
@@ -127,7 +137,7 @@ export function postTarget(
   { id, replies, resolvedAt }: Pick<Post, "id" | "replies" | "resolvedAt">,
   resolve: boolean,
   onItsWay: string[] = []
-): AnswerTarget {
+): PostTarget {
   const yours = replies.filter((r) => r.source === "human" || r.source === "cli").map((r) => r.id);
   return {
     kind: "post",
@@ -145,17 +155,21 @@ export function answerTarget(item: NeedsYouItem): AnswerTarget {
   return { kind: "t3-request", host: item.host, threadId: item.threadId, seen: item.seen };
 }
 
+/** Gives back the post with the reply on it. */
+async function writeOn({ postId, resolve, seen }: PostTarget, text: string, key?: string): Promise<Post | undefined> {
+  const res = await post(
+    `/api/posts/${encodeURIComponent(postId)}/replies`,
+    { message: text, author: "you", source: "human", resolve, key, seen },
+    "Could not send reply"
+  );
+  // It arrived, also when the rest of the answer gets lost
+  return (res.json() as Promise<Post>).catch(() => undefined);
+}
+
 /** Sends an answer to wherever the question came from. Bodo turns it down when it is no longer the question you saw. */
 export async function sendAnswer(to: AnswerTarget, text: string, key?: string): Promise<void> {
-  const { seen } = to;
-  const send = () => {
-    if (to.kind === "post") {
-      return post(
-        `/api/posts/${encodeURIComponent(to.postId)}/replies`,
-        { message: text, author: "you", source: "human", resolve: to.resolve, key, seen },
-        "Could not send reply"
-      );
-    }
+  const send = (): Promise<unknown> => {
+    if (to.kind === "post") return writeOn(to, text, key);
     const answer = { host: to.host, key, seen: to.seen };
     return to.kind === "t3-question"
       ? t3Action(
@@ -170,8 +184,14 @@ export async function sendAnswer(to: AnswerTarget, text: string, key?: string): 
 export const answerItem = (item: NeedsYouItem, choice: string, key?: string): Promise<void> =>
   sendAnswer(answerTarget(item), choice, key);
 
-export const replyToPost = (on: Parameters<typeof postTarget>[0], message: string, resolve = false, key?: string) =>
-  sendAnswer(postTarget(on, resolve), message, key);
+/** Writes on a post in the feed, and gives it back with that on it. `earlier` has the keys of what you wrote on it before. */
+export const replyToPost = (
+  on: Parameters<typeof postTarget>[0],
+  message: string,
+  resolve: boolean,
+  key: string,
+  earlier: string[]
+): Promise<Post | undefined> => untilHeard(key, () => writeOn(postTarget(on, resolve, earlier), message, key));
 
 export async function saveAgentHook(input: {
   agent: string;

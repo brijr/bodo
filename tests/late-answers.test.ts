@@ -1,9 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
 import type { NeedsYouItem, Post, T3ActionRequest, T3Thread } from "../src/shared/types";
+import { newSendKey, replyToPost } from "../src/web/api";
+import { withReply } from "../src/web/feed";
 
 const GRACE = 20;
 const key = (n: number) => `k3y00000000000000000${n}`;
@@ -63,6 +65,34 @@ test("an answer written before a newer one is turned down, and says why", async 
   const on = { replies: [`rep_${key(1)}`], open: false };
   expect((await b.reply(id, "Yes after all", { key: key(3), seen: on })).status).toBe(201);
   expect(b.said(id)).toEqual(["No, keep it", "Yes after all"]);
+});
+
+test("a few quick replies on a post in the feed all arrive, before the feed has the first one", async () => {
+  const b = start();
+  const id = b.make({ state: "note", message: "Moved the photos" });
+  const old = b.db.getPost(id)!;
+  const real = fetch;
+  const page = spyOn(globalThis, "fetch").mockImplementation(((path: string, init: RequestInit = {}) =>
+    real(`${b.base}${path}`, { ...init, headers: { ...init.headers, origin: b.base } })) as typeof fetch);
+  stops.push(() => page.mockRestore());
+  const keys: string[] = [];
+  let shown = old;
+  for (const text of ["Thanks", "And the videos?", "No rush"]) {
+    const key = newSendKey();
+    // `old` is all the feed has until its pages load again
+    const back = await replyToPost(old, text, false, key, keys);
+    keys.push(key);
+    shown = withReply(old, back);
+    expect(shown.replies.map((r) => r.id)).toEqual(keys.map((k) => `rep_${k}`));
+  }
+  expect(b.said(id)).toEqual(["Thanks", "And the videos?", "No rush"]);
+  // What Bodo gave back is enough by itself
+  await replyToPost(shown, "Bye", false, newSendKey(), []);
+  await expect(replyToPost(old, "Hello?", false, newSendKey(), [])).rejects.toThrow("You already wrote “Bye”.");
+
+  // Once the feed has caught up it knows better, such as whether the agent has seen it
+  const now = { ...b.db.getPost(id)!, pickup: "picked-up" } as Post;
+  expect(withReply(now, shown)).toBe(now);
 });
 
 test("two answers at the same moment: one arrives", async () => {

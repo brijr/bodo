@@ -852,11 +852,6 @@ export function App() {
     filtered.waiting + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
-  const refreshFeed = () => {
-    void fetchState();
-    void older.refresh();
-  };
-
   const tab: Tab = page ?? (searchOpen || hasSearch ? "search" : "home");
   const toTop = (smooth: boolean) =>
     window.scrollTo({
@@ -1244,7 +1239,7 @@ export function App() {
               posts={filtered.stream.filter((p) => !undeliveredIds.has(p.id))}
               kind={kind}
               repoFilter={activeRepo}
-              onRefresh={refreshFeed}
+              onRefresh={() => void fetchState()}
             />
             <FeedEnd
               status={older.status}
