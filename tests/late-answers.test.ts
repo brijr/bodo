@@ -117,11 +117,12 @@ test("what an agent wrote, or two replies in a row, don't stand in the way", asy
   const b = start();
   const id = b.make({ state: "todo", message: "Send the address" });
   await b.reply(id, "Any news?", { author: "claude", source: "mcp", resolve: false }, {});
-  const both = await Promise.all([
-    b.reply(id, "1 Main Street", { resolve: false, key: key(1), seen: NOTHING }),
-    // The first was still on its way, and in front of you
-    b.reply(id, "Second floor", { resolve: false, key: key(2), seen: { replies: [`rep_${key(1)}`], open: true } }),
-  ]);
+  // One after the other: sent together, either could get there first
+  const both = [
+    await b.reply(id, "1 Main Street", { resolve: false, key: key(1), seen: NOTHING }),
+    // You wrote it with the first in front of you, before the feed had that one
+    await b.reply(id, "Second floor", { resolve: false, key: key(2), seen: { replies: [`rep_${key(1)}`], open: true } }),
+  ];
   expect(both.map((r) => r.status)).toEqual([201, 201]);
   // One you took back never arrives, and isn't missed
   const next = { replies: [`rep_${key(2)}`, `rep_${key(3)}`], open: true };
