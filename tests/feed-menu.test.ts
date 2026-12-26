@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { PostKind } from "../src/shared/kinds";
 import { FeedMenu } from "../src/web/components/FeedMenu";
-import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../src/web/components/ui/dropdown-menu";
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../src/web/components/ui/dropdown-menu";
 
 interface Group {
   value: string;
@@ -24,6 +24,15 @@ function lists(node: ReactNode, group?: Group, found: Group[] = []): Group[] {
   return found;
 }
 
+/** The first of these in the menu, wherever it is. */
+function find(node: ReactNode, wanted: unknown): ReactElement<{ children?: ReactNode; className?: string; onClick?: () => void }> | undefined {
+  for (const child of Children.toArray(node)) {
+    if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+    const found = child.type === wanted ? child : find(child.props.children, wanted);
+    if (found) return found;
+  }
+}
+
 test("picking a project never picks a kind of post, whatever the project is called", () => {
   const repos = ["docs", "done", "notes", "kind:", "project:docs"];
   let picks: Array<[string, string | null]> = [];
@@ -34,6 +43,7 @@ test("picking a project never picks a kind of post, whatever the project is call
         onRepo: (r) => picks.push(["project", r]),
         onKind: (k) => picks.push(["kind", k]),
         onEverything: () => {},
+        onCompose: () => {},
       })
     );
   const [projects, kinds] = menu(null, null);
@@ -50,4 +60,21 @@ test("picking a project never picks a kind of post, whatever the project is call
   const chosen = menu("done", "done");
   expect(chosen.map((g) => g.rows.indexOf(g.value))).toEqual([2, 1]);
   expect(menu(null, null).map((g) => g.rows.indexOf(g.value))).toEqual([0, 0]);
+});
+
+test("on a phone the last row starts something new", () => {
+  let composed = 0;
+  const nothing = () => {};
+  const menu = FeedMenu({
+    repos: ["docs"], repo: null, kind: null, pulse: new Map(), onRepo: nothing, onKind: nothing, onEverything: nothing,
+    onCompose: () => composed++,
+  });
+  const last = Children.toArray(find(menu, DropdownMenuContent)!.props.children).at(-1);
+  const row = find(menu, DropdownMenuItem)!;
+  expect(isValidElement(last) && last.type).toBe(DropdownMenuItem);
+  expect(row.props.children).toBe("New thread or note");
+  // A wider header has a button for it
+  expect(row.props.className).toContain("sm:hidden");
+  row.props.onClick!();
+  expect(composed).toBe(1);
 });

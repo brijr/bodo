@@ -7,6 +7,7 @@ import { Button } from "./ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -40,10 +41,11 @@ interface FeedMenuProps {
   kind: PostKind | null;
   onKind: (kind: PostKind | null) => void;
   onEverything: () => void;
+  onCompose: () => void;
 }
 
 /** What the page shows: one project or all of them, and one kind of post or all of them. */
-export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverything }: FeedMenuProps) {
+export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverything, onCompose }: FeedMenuProps) {
   const narrowed = repo !== null || kind !== null;
   const label = [repo, KINDS.find((k) => k.id === kind)?.label].filter(Boolean).join(", ");
   return (
@@ -117,6 +119,11 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
+          {/* On a phone the header has no button for this */}
+          <DropdownMenuSeparator className="shrink-0 sm:hidden" />
+          <DropdownMenuItem inset className="shrink-0 sm:hidden" onClick={onCompose}>
+            New thread or note
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {narrowed && (

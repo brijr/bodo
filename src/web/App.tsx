@@ -996,6 +996,7 @@ export function App() {
                   })
                 }
                 onEverything={() => look(showEverything)}
+                onCompose={() => openComposer()}
               />
             )}
             {state && (
@@ -1022,12 +1023,12 @@ export function App() {
                 variant="ghost"
                 size="sm"
                 data-shortcut="c"
-                className="gap-1.5 text-muted-foreground max-sm:-mr-2"
+                className="gap-1.5 text-muted-foreground max-sm:hidden"
                 onClick={() => openComposer()}
               >
-                <Plus className="size-3.5 max-sm:size-5" aria-hidden="true" />
-                <span className="max-sm:sr-only">New</span>
-                <Kbd aria-hidden="true" className="pointer-coarse:hidden max-sm:hidden">
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>New</span>
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden">
                   C
                 </Kbd>
               </Button>
