@@ -30,7 +30,7 @@ import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { executeLocalT3Action } from "../t3/actions";
 import type { PushSender } from "./push";
-import { closingSentences, refersToBodo, splitQuestion, waitingPhrase } from "./waiting";
+import { closingAsk, refersToBodo, splitQuestion } from "./waiting";
 import {
   sendWebhook,
   summarizePost,
@@ -310,19 +310,16 @@ export class BoardHub {
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
-            !refersToBodo((t.latestMessageFull || t.latestMessage)!) &&
-            waitingPhrase((t.latestMessageFull || t.latestMessage)!)
+            !refersToBodo((t.latestMessageFull || t.latestMessage)!)
           ) {
             const stopId = stopAlertId(t);
-            if (dismissedItems.has(stopId)) {
-              // Human already dismissed this stop card
+            const ask = closingAsk(t.latestMessageFull, t.latestMessage);
+            if (!ask || dismissedItems.has(stopId)) {
+              // It asked nothing, or the human already dismissed this stop card
             } else if (this.isHumanActiveThread(t, nowMs)) {
               sawGracedStop = true;
             } else {
               // The agent ended its turn on a question in T3 and never asked on the board.
-              const split = t.latestMessageFull
-                ? splitQuestion(t.latestMessageFull)
-                : { summary: closingSentences(t.latestMessage!), details: null };
               needsYou.push({
                 id: stopId,
                 kind: "t3-request",
@@ -332,8 +329,8 @@ export class BoardHub {
                 actor: `T3/${t.provider}`,
                 state: "needs-you",
                 title: t.title,
-                message: split.summary,
-                details: split.details,
+                message: ask.summary,
+                details: ask.details,
                 createdAt: t.latestMessageAt || t.updatedAt,
                 threadId: t.id,
                 t3Url: t.t3Url,

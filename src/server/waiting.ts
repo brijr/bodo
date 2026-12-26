@@ -121,6 +121,20 @@ export function splitQuestion(text: string): { summary: string; details: string 
   return { summary: closingSentences(trimmed, 220), details: trimmed };
 }
 
+/**
+ * The card for a thread that stopped, or null when it asks nothing. Only the closing words count, and
+ * they are what the card shows: the same phrase earlier in a report is the agent describing its work.
+ * `snippet` is the cut-down message older relays send instead of the full one.
+ */
+export function closingAsk(
+  full: string | null | undefined,
+  snippet: string | null | undefined
+): { summary: string; details: string | null } | null {
+  const card = full ? splitQuestion(full) : { summary: closingSentences(snippet ?? ""), details: null };
+  // The mark for text cut off in front isn't part of what was said
+  return waitingPhrase(card.summary.replace(/^…/, "")) ? card : null;
+}
+
 /** The closing sentences of `text`, up to about `max` characters: where an agent puts its question. */
 export function closingSentences(text: string, max = 140): string {
   const flat = text.trim().replace(/\s+/g, " ");
