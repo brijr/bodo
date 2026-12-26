@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerOutlet, DrawerTitle } from "@ui-sdk/react/drawer";
-import { keepsHistory } from "../back";
+import { keepsHistory, useEdgeOverRows } from "../back";
 
 interface PostPageProps {
   open: boolean;
@@ -62,6 +62,7 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
   // A drawer that is open from the start is simply there; opened a moment later, it slides in
   const [shown, setShown] = useState(false);
   useLayoutEffect(() => setShown(open), [open]);
+  useEdgeOverRows(shown, scroller);
 
   useEffect(() => {
     if (!open) return;

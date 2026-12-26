@@ -28,6 +28,45 @@ export function goesBack(x: number, velocity: number, width: number): boolean {
   return x + projectDistance(velocity, RATE) > width / 2;
 }
 
+/** What a touch on `target` would scroll sideways within `page`, such as a row of pictures. */
+function sidewaysRow(target: Element, page: Element): HTMLElement | null {
+  for (let el: Element | null = target; el && el !== page; el = el.parentElement) {
+    if (el instanceof HTMLElement && el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return el;
+  }
+  return null;
+}
+
+/**
+ * Keeps rows in `page` still under a finger that came in from the screen's edge. A drawer leaves a swipe
+ * to a row that can scroll back, and with that row scrolled to the edge there would be no way to swipe the post away.
+ */
+export function useEdgeOverRows(enabled: boolean, page: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!enabled) return;
+    let row: HTMLElement | null = null;
+    const onStart = (e: TouchEvent) => {
+      const target = e.target as Element;
+      if (row || e.touches.length !== 1 || e.touches[0]!.clientX >= EDGE || !page.current?.contains(target)) return;
+      row = sidewaysRow(target, page.current);
+      if (row) row.style.overflowX = "hidden";
+    };
+    const onEnd = (e?: TouchEvent) => {
+      if (e?.touches.length) return;
+      row?.style.removeProperty("overflow-x");
+      row = null;
+    };
+    window.addEventListener("touchstart", onStart, { passive: true, capture: true });
+    window.addEventListener("touchend", onEnd, true);
+    window.addEventListener("touchcancel", onEnd, true);
+    return () => {
+      window.removeEventListener("touchstart", onStart, true);
+      window.removeEventListener("touchend", onEnd, true);
+      window.removeEventListener("touchcancel", onEnd, true);
+      onEnd();
+    };
+  }, [enabled, page]);
+}
+
 /** The board as it looked when you left it. */
 export interface BoardCopy {
   el: HTMLElement;
@@ -83,7 +122,7 @@ export function useSwipeBack(enabled: boolean, board: RefObject<BoardCopy | null
     if (!enabled || !main) return;
     const still = matchMedia("(prefers-reduced-motion: reduce)");
     const speed = createVelocityTracker();
-    let touch: { id: number; x: number; y: number; edge: boolean } | null = null;
+    let touch: { id: number; x: number; y: number; edge: boolean; row: boolean } | null = null;
     let shown: BoardCopy | null = null;
     let dragging = false;
     let x = 0;
@@ -156,7 +195,7 @@ export function useSwipeBack(enabled: boolean, board: RefObject<BoardCopy | null
           if (getComputedStyle(el).touchAction.includes("pan-y")) return;
         }
       }
-      touch = { id: t.identifier, x: t.clientX, y: t.clientY, edge };
+      touch = { id: t.identifier, x: t.clientX, y: t.clientY, edge, row: edge && sidewaysRow(target, main) !== null };
       speed.reset();
       speed.add(e.timeStamp, t.clientX);
     };
@@ -167,6 +206,8 @@ export function useSwipeBack(enabled: boolean, board: RefObject<BoardCopy | null
       const dx = t.clientX - touch.x;
       const dy = t.clientY - touch.y;
       if (!dragging) {
+        // iOS gives the whole touch to the row unless its very first move is refused
+        if (touch.row && dx > 0 && dx >= Math.abs(dy)) e.preventDefault();
         if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP) return;
         if (dx <= 0 || Math.abs(dy) > Math.abs(dx) * (touch.edge ? 1.5 : 1)) return void (touch = null);
         dragging = true;
