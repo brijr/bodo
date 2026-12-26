@@ -49,13 +49,16 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 
 const LayoutContext = createContext({
   animate: (change: () => void) => change(),
-  followStack: () => {},
+  followStack: (_still?: boolean) => {},
 });
 
 /** Runs a state change and glides whatever it moves, instead of letting it jump. */
 export const useAnimateLayout = () => useContext(LayoutContext).animate;
 
-/** Call before the board changes the card on top of the stack for you, to see the next one from its start. */
+/**
+ * Call before the board changes the card on top of the stack for you, to see the next one from its start.
+ * With true nothing glides, which is for a key.
+ */
 export const useFollowStack = () => useContext(LayoutContext).followStack;
 
 /** Where layout puts an element in the viewport, leaving out motion already in flight. */
@@ -136,6 +139,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   private root = React.createRef<HTMLDivElement>();
   private unseen = new Set<string>();
   private following = false;
+  private still = false;
 
   private measureAll(): Map<string, Box> {
     const out = new Map<string, Box>();
@@ -171,8 +175,9 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
   private motion = {
     animate: this.animateLayout,
-    followStack: () => {
+    followStack: (still = false) => {
       this.following = true;
+      this.still = still;
     },
   };
 
@@ -193,8 +198,8 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   }
 
   override componentDidUpdate(prev: BoardMotionProps, _state: unknown, { boxes, anchor: anchors }: Snapshot) {
-    const following = this.following;
-    this.following = false;
+    const { following, still } = this;
+    this.following = this.still = false;
     if (prev.scope !== this.props.scope) return;
 
     let after = this.measureAll();
@@ -221,7 +226,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       }
     }
 
-    this.play(before, after, arrived);
+    if (!still) this.play(before, after, arrived);
 
     // A post open as a page hides the board, wherever its rows are
     const covered = document.querySelector("[data-post-page]") !== null;

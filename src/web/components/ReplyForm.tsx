@@ -7,7 +7,7 @@ interface ReplyFormProps {
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (byKey: boolean) => void;
   busy?: boolean;
   error?: string;
   notice?: string;
@@ -62,8 +62,8 @@ export function ReplyForm({
     return () => ro.disconnect();
   }, [syncHeight]);
 
-  const submit = () => {
-    if (canSend && !busy) onSend();
+  const submit = (byKey: boolean) => {
+    if (canSend && !busy) onSend(byKey);
   };
 
   return (
@@ -71,7 +71,7 @@ export function ReplyForm({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          submit(false);
         }}
       >
         <div
@@ -110,7 +110,7 @@ export function ReplyForm({
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
               if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
               e.preventDefault();
-              submit();
+              submit(true);
             }}
             className="subtle-scroll max-h-36 min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] text-base leading-[22px] text-foreground caret-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px]"
           />
