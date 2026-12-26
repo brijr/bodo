@@ -20,10 +20,12 @@ extension AppDelegate {
         let center = UNUserNotificationCenter.current()
         for shown in await center.deliveredNotifications().sorted(by: { $0.date < $1.date }) {
             let (id, plain) = (shown.request.identifier, shown.request.content)
-            guard let message = Message(userInfo: plain.userInfo, keys: keys), id != message.tag, message.title != nil else { continue }
+            guard let message = Message(userInfo: plain.userInfo, keys: keys), message.title != nil else { continue }
+            let name = message.tag ?? "test"
+            if id == name { continue }
             let content = await message.unwrapped(from: plain, keys: keys)
             center.removeDeliveredNotifications(withIdentifiers: [id])
-            try? await center.add(UNNotificationRequest(identifier: message.tag ?? "test", content: content, trigger: nil))
+            try? await center.add(UNNotificationRequest(identifier: name, content: content, trigger: nil))
         }
     }
 }
