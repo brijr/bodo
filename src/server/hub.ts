@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
@@ -574,15 +575,13 @@ export class BoardHub {
     );
   }
 
-  /** Every post with all the words of `q` in it, not only those recent enough to be in the state. */
-  search(
-    { q, ...opts }: { q: string; repo?: string; limit?: number; cursor?: string },
+  /** Every post there is, or those with all the words of `q` in them: the state has only the newest. */
+  posts(
+    { q = "", ...opts }: { q?: string; repo?: string; kind?: PostKind; limit?: number; cursor?: string },
     scope?: ScopeContext
   ): { posts: Post[]; next: string | null } {
     const policy = scope?.policy;
-    const words = searchWords(q);
-    if (words.length === 0) return { posts: [], next: null };
-    const { posts, next } = this.db.searchPosts({ ...opts, words, policy });
+    const { posts, next } = this.db.pagePosts({ ...opts, words: searchWords(q), policy });
     const nodes = this.db.listT3Nodes().filter((n) => !policy || policy.allowsNode(n));
     return { posts: this.asStream(posts, nodes), next };
   }

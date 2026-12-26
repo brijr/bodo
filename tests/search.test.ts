@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { startBoardServer } from "../src/server";
 import { containsPattern } from "../src/server/db";
+import { kindOf, POST_KINDS } from "../src/shared/kinds";
 import type { BoardState, CreatePostInput, Post, T3Thread } from "../src/shared/types";
 import { narrows, withOlder } from "../src/web/search";
 
@@ -34,10 +35,13 @@ function start(opts: { deliveryGraceMs?: number } = {}) {
       hub.db.db.query("UPDATE posts SET created_at = ? WHERE id = ?").run(at, post.id);
       return { ...post, createdAt: at };
     },
-    async search(params: Record<string, string>, at = base): Promise<Results> {
-      const res = await fetch(`${at}/api/search?${new URLSearchParams(params)}`);
+    async page(path: "search" | "posts", params: Record<string, string>, at = base): Promise<Results> {
+      const res = await fetch(`${at}/api/${path}?${new URLSearchParams(params)}`);
       expect(res.status).toBe(200);
       return (await res.json()) as Results;
+    },
+    search(params: Record<string, string>, at = base) {
+      return this.page("search", params, at);
     },
   };
 }
@@ -256,6 +260,86 @@ test("a restricted board can't find a post it may not see: not by its words, its
     });
     expect(res.status).toBe(201);
     expect(messages(await look({ q: "written" }))).toEqual(["Written here"]);
+  } finally {
+    b.stop();
+  }
+});
+
+test("the feed goes on past what the board loads, to the very first post", async () => {
+  const b = start();
+  try {
+    const all = Array.from({ length: 75 }, (_, i) => b.post({ message: `Nightly run ${i} went through`, repo: i % 5 ? "shop" : "docs" }));
+    // The board ends in the middle of several from the same moment
+    const { stream } = (await (await fetch(`${b.base}/api/state`)).json()) as BoardState;
+    const edge = all.findIndex((p) => p.id === stream.at(-1)!.id);
+    b.hub.db.db.query("UPDATE posts SET created_at = ? WHERE id IN (?, ?)").run(all[edge]!.createdAt, all[edge - 1]!.id, all[edge - 2]!.id);
+
+    const board = ((await (await fetch(`${b.base}/api/state`)).json()) as BoardState).stream;
+    // Everything from that moment, so none is left out. The board has some of it already
+    let cursor: string | null = `${board.at(-1)!.createdAt},~`;
+    const older: Post[] = [];
+    while (cursor) {
+      const page: Results = await b.page("posts", { cursor, limit: "4" });
+      older.push(...page.posts);
+      cursor = page.next;
+    }
+    expect(new Set(older.map((p) => p.id)).size).toBe(older.length);
+    const feed = withOlder(board, older);
+    expect(new Set(feed.map((p) => p.id))).toEqual(new Set(all.map((p) => p.id)));
+    expect(feed).toHaveLength(75);
+    expect(feed.map((p) => p.createdAt)).toEqual(feed.map((p) => p.createdAt).toSorted().reverse());
+
+    expect((await b.page("posts", { repo: "docs" })).posts).toHaveLength(15);
+    expect(messages(await b.page("posts", { repo: "docs", q: "nightly 70" }))).toEqual(["Nightly run 70 went through"]);
+    for (const params of ["cursor=nonsense", "kind=nonsense", `q=${"a".repeat(501)}`]) {
+      expect((await fetch(`${b.base}/api/posts?${params}`)).status).toBe(400);
+    }
+  } finally {
+    b.stop();
+  }
+});
+
+test("the feed narrowed to one kind has the same posts the board would sort there", async () => {
+  const b = start();
+  try {
+    for (const state of ["done", "working", "note", "needs-you", "blocked", "todo"] as const) {
+      const [open, closed, saved] = ["open", "closed", "saved"].map((m) => b.post({ state, message: `${m} ${state}` }));
+      b.hub.resolvePost(closed!.id, "you");
+      b.hub.deferToTodo(saved!.id);
+      expect(open).toBeTruthy();
+    }
+    const { posts } = await b.page("posts", {});
+    expect(posts).toHaveLength(18);
+    for (const kind of POST_KINDS) {
+      const found = (await b.page("posts", { kind })).posts;
+      expect(found.length).toBeGreaterThan(0);
+      expect(found).toEqual(posts.filter((p) => kindOf(p) === kind));
+    }
+    // What still waits on you is in none of them
+    expect(posts.filter((p) => !kindOf(p)).every((p) => !p.resolvedAt)).toBe(true);
+    expect((await b.page("posts", { kind: "answered", limit: "2" })).next).not.toBeNull();
+  } finally {
+    b.stop();
+  }
+});
+
+test("a restricted board's feed has only what it may see, however it is narrowed", async () => {
+  const b = start();
+  try {
+    const mine = Array.from({ length: 3 }, (_, i) => b.post({ host: "laptop", message: `Ours ${i}` }));
+    const look = (params: Record<string, string>) => b.page("posts", params, b.work);
+    const queries: Array<Record<string, string>> = [{}, { limit: "2" }, { limit: "3" }, { kind: "done" }, { kind: "notes" }, { repo: "shop" }, { repo: "diary" }];
+    const before = await Promise.all(queries.map(look));
+    expect(messages(before[0]!)).toEqual(["Ours 2", "Ours 1", "Ours 0"]);
+    expect(before[2]!.next).toBeNull();
+
+    for (const extra of [{ host: "studio" }, { host: "laptop", repo: "diary" }, { host: "laptop", scope: "other" }, { host: "" }]) {
+      const post = b.post({ message: "Not theirs", ...extra });
+      b.post({ message: "Not theirs", state: "note", ...extra });
+      b.hub.db.db.query("UPDATE posts SET created_at = ? WHERE id = ?").run(mine[1]!.createdAt, post.id);
+    }
+    expect(await Promise.all(queries.map(look))).toEqual(before);
+    expect((await b.page("posts", {})).posts).toHaveLength(11);
   } finally {
     b.stop();
   }

@@ -1,4 +1,5 @@
 import type { AlwaysKind, AlwaysRule } from "../shared/always";
+import type { PostKind } from "../shared/kinds";
 import { Database } from "bun:sqlite";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -123,6 +124,13 @@ const owesAnswer = (t = "posts") =>
 /** The human wrote something on this post that its agent has neither read nor been sent. */
 const HAS_UNHAD = `EXISTS (SELECT 1 FROM replies r
    WHERE r.post_id = posts.id AND r.source IN ('human', 'cli') AND r.had_at IS NULL)`;
+/** `kindOf`, for the database. */
+const IS_KIND: Record<PostKind, string> = {
+  done: `state = 'done'`,
+  answered: `(state IN ('needs-you', 'blocked', 'todo') AND resolved_at IS NOT NULL)`,
+  progress: `state = 'working'`,
+  notes: `state = 'note'`,
+};
 /** What SQLite takes a negative limit to mean. */
 const NO_LIMIT = -1;
 /** A handoff nobody finishes closes by itself after this long. */
@@ -1005,9 +1013,10 @@ export class BoardDb {
    * Every stored post with all of `words` in it or in its replies, newest first. `next` picks up
    * after the last one, and is null when there are no more.
    */
-  searchPosts(opts: {
+  pagePosts(opts: {
     words: string[];
     repo?: string;
+    kind?: PostKind;
     limit?: number;
     cursor?: string;
     policy?: ScopePolicy;
@@ -1027,6 +1036,7 @@ export class BoardDb {
       clauses.push(`lower(repo) = lower(?)`);
       params.push(normalizeRepo(opts.repo) ?? opts.repo);
     }
+    if (opts.kind) clauses.push(IS_KIND[opts.kind]);
     if (opts.cursor) {
       const at = opts.cursor.indexOf(",");
       clauses.push(`(created_at, id) < (?, ?)`);

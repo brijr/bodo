@@ -1,5 +1,6 @@
 import { ALWAYS_AUTHOR, ALWAYS_KINDS } from "../shared/always";
 import { validRexBlock } from "../shared/rex";
+import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
 import type {
   AgentEvent,
@@ -176,15 +177,17 @@ export async function handleApiRequest(
     return json(hub.getState({ repo, host, limit, since }, scope));
   }
 
-  // The state has only the newest posts; this looks through all of them
-  if (pathname === "/api/search" && req.method === "GET") {
+  // The state has only the newest posts; this goes through all of them, a page at a time
+  if ((pathname === "/api/posts" || pathname === "/api/search") && req.method === "GET") {
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
     const query = q("q");
-    if (!query) return badRequest("Query param `q` is required, e.g. /api/search?q=webhook+retry");
-    if (query.length > MAX_SEARCH) return badRequest(`\`q\` can be up to ${MAX_SEARCH} characters.`);
+    if (!query && pathname === "/api/search") return badRequest("Query param `q` is required, e.g. /api/search?q=webhook+retry");
+    if (query && query.length > MAX_SEARCH) return badRequest(`\`q\` can be up to ${MAX_SEARCH} characters.`);
     const cursor = q("cursor");
-    if (cursor && !/^[^,]+,[^,]+$/.test(cursor)) return badRequest("`cursor` must be the `next` of an earlier search.");
-    return json(hub.search({ q: query, repo: q("repo"), limit: Number(q("limit")) || undefined, cursor }, scope));
+    if (cursor && !/^[^,]+,[^,]+$/.test(cursor)) return badRequest("`cursor` must be the `next` of an earlier page.");
+    const kind = POST_KINDS.find((k) => k === q("kind"));
+    if (q("kind") && !kind) return badRequest(`\`kind\` must be one of: ${POST_KINDS.join(", ")}.`);
+    return json(hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope));
   }
 
   // The same plain-text summary MCP agents get from bodo_read
