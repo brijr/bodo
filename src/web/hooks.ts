@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { toast } from "@ui-sdk/react/toast";
 import { errorText } from "./api";
 import { haptic } from "./haptics";
+import { oldestFirst } from "./utils";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -38,6 +39,16 @@ export function useNewestFirst<T>(items: T[], keyOf: (item: T) => string, scope 
     // keyOf is a pure accessor; only the items and scope matter
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, scope]);
+}
+
+/** The longest waiting on top. A card keeps its place for as long as it is on the list. */
+export function useOldestFirst<T extends { id: string; createdAt: string }>(items: T[]): T[] {
+  const cameAt = useRef<ReadonlyMap<string, string>>(new Map());
+  return useMemo(() => {
+    const { sorted, at } = oldestFirst(items, cameAt.current);
+    cameAt.current = at;
+    return sorted;
+  }, [items]);
 }
 
 const UNDO_MS = 6000;

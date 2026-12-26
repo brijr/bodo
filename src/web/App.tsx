@@ -13,7 +13,7 @@ import { Logo } from "./components/Logo";
 import { ProjectIcon, ProjectIconsContext } from "./components/Icons";
 import { NeedsYou } from "./components/NeedsYou";
 import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
-import { BoardMotion } from "./components/BoardMotion";
+import { BoardMotion, pageBottom } from "./components/BoardMotion";
 import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
@@ -48,7 +48,7 @@ import {
   useDrafts,
   useKeyboardInset,
   useLastSeen,
-  useNewestFirst,
+  useOldestFirst,
   usePullToRefresh,
   useStableOrder,
   useUndoableActions,
@@ -419,8 +419,7 @@ export function App() {
     }
   }
 
-  // The server sends these newest first
-  const orderedNeedsYou = useNewestFirst(state?.needsYou ?? NO_ITEMS, (i) => i.id);
+  const orderedNeedsYou = useOldestFirst(state?.needsYou ?? NO_ITEMS);
   const openNeedsYou = useMemo(
     () => orderedNeedsYou.filter((i) => !hidden.has(i.id)),
     [orderedNeedsYou, hidden]
@@ -746,7 +745,7 @@ export function App() {
     return [rowFor(id), rowFor(`p:${postFor.get(id)}`)].some((row) => {
       if (!row?.offsetParent) return false;
       const { top } = row.getBoundingClientRect();
-      return top >= 0 && top + 48 <= innerHeight;
+      return top >= 0 && top + 48 <= pageBottom();
     });
   };
   // Came in above where you had scrolled to

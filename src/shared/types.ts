@@ -348,6 +348,7 @@ export interface BoardState {
   boardUrl: string;
   mcpUrl: string;
   hubHost: string;
+  /** What waits on the human, oldest first. */
   needsYou: NeedsYouItem[];
   /** Open personal tasks (state="todo"), newest first. */
   todos: Post[];

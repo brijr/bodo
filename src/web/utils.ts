@@ -187,3 +187,16 @@ export function latestAssistantMessage(messages: ThreadMessage[]): ThreadMessage
 export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+/**
+ * Oldest first, by the time each item had when it came (`cameAt`, from the last call): T3 stamps a
+ * waiting thread again on every sync, and that must not move its card. One that left the list and
+ * came back is placed afresh.
+ */
+export function oldestFirst<T extends { id: string; createdAt: string }>(
+  items: readonly T[],
+  cameAt: ReadonlyMap<string, string> = new Map()
+): { sorted: T[]; at: Map<string, string> } {
+  const at = new Map(items.map((i) => [i.id, cameAt.get(i.id) ?? i.createdAt]));
+  return { sorted: [...items].sort((a, b) => at.get(a.id)!.localeCompare(at.get(b.id)!)), at };
+}

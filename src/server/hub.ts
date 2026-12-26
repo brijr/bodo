@@ -389,7 +389,7 @@ export class BoardHub {
       return provider ? { ...x, provider } : x;
     };
 
-    for (const p of attentionPosts) {
+    for (const p of attentionPosts.toReversed()) {
       const always = scope ? null : this.alwaysKindOf(p);
       const alwaysOn = Boolean(always && this.hasAlwaysYes(p.repo!, always));
       const waiting = this.waiters.has(p.id) || nowMs - (this.lastWaited.get(p.id) ?? 0) < 60_000;
@@ -422,7 +422,8 @@ export class BoardHub {
       });
     }
 
-    needsYou.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    // Whoever has waited longest is first, and a new question goes to the end
+    needsYou.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
     const onlineHosts = new Set(nodes.filter((n) => n.online).map((n) => n.host));
     const quietCutoffMs = nowMs - this.quietAfterMinutes * 60 * 1000;
